@@ -368,7 +368,7 @@ fn a_file_is_frozen_while_its_link_lives_and_unsafe_sources_are_refused() {
     ] {
         assert_eq!(code(create(&s, &refused)), "share.not_shareable");
     }
-    let engine_file = s.data.join("queue-v1.json");
+    let engine_file = s.data.join("queue-v1.sqlite3");
     assert!(engine_file.exists());
     assert_eq!(code(create(&s, &engine_file)), "share.not_shareable");
 
@@ -443,14 +443,9 @@ fn a_credentialed_download_is_never_linked() {
     // flag gone (as a login-bearing download's record is) is not, by job or
     // by path, and neither is a copy of its bytes.
     let queue = s.data.join("queue-v1.json");
-    let saved = std::fs::read_to_string(&queue).unwrap();
-    let stripped = saved
-        .replace("\"publicOrigin\": true,", "")
-        .replace("\"publicOrigin\": true", "\"publicOrigin\": false")
-        .replace("\"publicOrigin\":true,", "")
-        .replace("\"publicOrigin\":true", "\"publicOrigin\":false");
-    assert_ne!(saved, stripped, "the flag is persisted");
-    std::fs::write(&queue, stripped).unwrap();
+    let db = rusqlite::Connection::open(queue.with_file_name("queue-v1.sqlite3")).unwrap();
+    assert!(db.execute("UPDATE jobs SET body=CAST(json_remove(CAST(body AS TEXT),'$.publicOrigin') AS BLOB) WHERE json_extract(CAST(body AS TEXT),'$.publicOrigin')=1", []).unwrap() > 0, "the flag is persisted");
+    drop(db);
     let restarted = setup_again(&s);
     restarted.engine.tick();
     enabled(&restarted);

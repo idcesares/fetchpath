@@ -49,12 +49,9 @@ use fetchpath_protocol::model::JobPriority;
 use fetchpath_protocol::principal::{AgentName, AgentPolicy, ApprovalReason, Principal};
 #[cfg(test)]
 use fetchpath_torrent::JobState as TorrentJobState;
-use persist::{
-    ENGINE_FILE, Loaded, PersistedQueue, load_engine, load_persisted, newer_queue_explanation,
-    write_json_atomically, write_queue,
-};
 #[cfg(test)]
-use persist::{PersistedRecord, save_persisted};
+use persist::{ENGINE_FILE, PersistedQueue, PersistedRecord, load_persisted, save_persisted};
+use persist::{Loaded, newer_queue_explanation, write_json_atomically};
 #[cfg(test)]
 use rate::RateEstimate;
 use record::{
@@ -90,6 +87,59 @@ const MAX_SOURCE_LENGTH: usize = 8_192;
 /// Upper bound for a destination path. Windows long paths stop well below this.
 pub const MAX_DESTINATION_LENGTH: usize = 4_096;
 
+type ProvenanceWorker = (OutputIdentity, std::thread::JoinHandle<(bool, bool)>);
+
+#[derive(Clone)]
+struct OutputIdentity {
+    destination: PathBuf,
+    job_revision: u64,
+    observed_sha256: Option<String>,
+}
+
+impl OutputIdentity {
+    fn of(record: &QueueRecord) -> Self {
+        Self {
+            destination: record.destination.clone(),
+            job_revision: record.durable.job_revision,
+            observed_sha256: record.view.observed_sha256.clone(),
+        }
+    }
+
+    fn matches(&self, record: &QueueRecord) -> bool {
+        record.view.state == "completed"
+            && self.destination == record.destination
+            && self.job_revision == record.durable.job_revision
+            && self.observed_sha256 == record.view.observed_sha256
+    }
+}
+
+fn needs_output_marker(record: &QueueRecord) -> bool {
+    record.view.state == "completed"
+        && !record.provenance_marked
+        && (!record.public_origin
+            || record
+                .restart_url
+                .as_deref()
+                .is_some_and(policy::has_userinfo))
+}
+
+enum ReadOnlyQueue {
+    Newer(String),
+    Corrupt,
+}
+
+impl ReadOnlyQueue {
+    fn message(&self) -> &str {
+        match self {
+            Self::Newer(message) => message,
+            Self::Corrupt => {
+                "The SQLite download list is damaged and Fetchpath has paused the queue. \
+                Keep queue-v1.sqlite3 and its WAL together for recovery or restore them from a known-good backup before restarting."
+            }
+        }
+    }
+}
+
 pub struct Session {
     inner: Mutex<QueueState>,
     /// Coalesced wakeups for commands and settled transfers. No queue or
@@ -98,7 +148,9 @@ pub struct Session {
     state_path: Option<PathBuf>,
     /// Hashes of credentialed outputs (contract D8, FP-121). Locked after
     /// `inner`, never before it.
-    provenance: Mutex<provenance::Provenance>,
+    provenance: Arc<Mutex<provenance::Provenance>>,
+    provenance_work: Mutex<HashMap<String, ProvenanceWorker>>,
+    directory_work: Mutex<HashMap<PathBuf, std::thread::JoinHandle<()>>>,
     settings_path: Option<PathBuf>,
     /// Guarded separately from the queue so reading a setting never waits on a
     /// transfer, and so a settings write cannot deadlock against the poll.
@@ -124,7 +176,7 @@ pub struct Session {
     /// Set when the queue was written by a newer Fetchpath (FP-070): the
     /// saved list is shown as it is, nothing starts, and nothing is written
     /// over it. Holds the explanation.
-    read_only: Option<String>,
+    read_only: Option<ReadOnlyQueue>,
     /// What each configured agent may do without asking (contract D1).
     agents: Mutex<BTreeMap<AgentName, AgentPolicy>>,
     agents_path: Option<PathBuf>,
@@ -238,16 +290,21 @@ impl Session {
         max_active: usize,
         browser_download_dir: Option<PathBuf>,
     ) -> io::Result<Self> {
-        let (persisted, newer) = match load_persisted(&state_path)? {
-            Loaded::Current(queue) => (Some(queue), None),
-            Loaded::Newer { version, queue } => (None, Some((version, queue))),
-            Loaded::Missing => (None, None),
+        let (loaded_queue, loaded_engine, store) = persist::open_store(&state_path)?;
+        let (persisted, displayed, read_only) = match loaded_queue {
+            Loaded::Current(queue) => (Some(queue), None, None),
+            Loaded::Newer { version, queue } => (
+                None,
+                queue,
+                Some(ReadOnlyQueue::Newer(newer_queue_explanation(version))),
+            ),
+            Loaded::Corrupt => (None, None, Some(ReadOnlyQueue::Corrupt)),
+            Loaded::Missing => (None, None, None),
         };
         let (generation, cursor) = persisted.as_ref().map_or((0, 0), |queue| {
             (queue.engine_generation, queue.engine_cursor)
         });
-        let engine_path = state_path.with_file_name(ENGINE_FILE);
-        let (engine, discarded, seen) = load_engine(&engine_path).committed(generation, cursor);
+        let (engine, discarded, seen) = loaded_engine.committed(generation, cursor);
         let now = now_ms();
         let browser_store = state_path
             .parent()
@@ -282,14 +339,9 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default();
-        let mut records = records;
-        let read_only = newer.map(|(version, queue)| {
-            // Shown as the newer build saved them: no download is prepared
-            // and no browser secret is opened for them.
-            records = queue
-                .map(|queue| queue.records.into_iter().map(QueueRecord::shown).collect())
-                .unwrap_or_default();
-            newer_queue_explanation(version)
+        // Show newer rows as saved, without preparing jobs or opening secrets.
+        let mut records = displayed.map_or(records, |queue| {
+            queue.records.into_iter().map(QueueRecord::shown).collect()
         });
         for record in &mut records {
             seen.advance(record);
@@ -301,7 +353,11 @@ impl Session {
                 records,
                 ..QueueState::default()
             }),
-            provenance: Mutex::new(provenance::Provenance::load(state_path.parent())),
+            provenance: Arc::new(Mutex::new(provenance::Provenance::load(
+                state_path.parent(),
+            ))),
+            provenance_work: Mutex::default(),
+            directory_work: Mutex::default(),
             state_path: Some(state_path),
             settings_path: Some(settings_path),
             settings: Mutex::new(stored),
@@ -311,6 +367,7 @@ impl Session {
             browser_download_dir,
             media_tools: Mutex::new(media_tools),
             durable: Mutex::new(Durable {
+                store,
                 engine,
                 // Rewrite the engine file once without what never committed.
                 engine_changed: discarded,
@@ -345,7 +402,9 @@ impl Session {
         Self {
             wake: Arc::default(),
             inner: Mutex::new(QueueState::default()),
-            provenance: Mutex::default(),
+            provenance: Arc::default(),
+            provenance_work: Mutex::default(),
+            directory_work: Mutex::default(),
             state_path: None,
             settings_path: None,
             settings: Mutex::new(stored),
@@ -417,7 +476,7 @@ impl Session {
     /// Why the queue cannot be changed, when it was written by a newer
     /// Fetchpath (FP-070).
     pub fn read_only(&self) -> Option<&str> {
-        self.read_only.as_deref()
+        self.read_only.as_ref().map(ReadOnlyQueue::message)
     }
 
     /// Media pages sent from the browser, each handed out once. Only now is
@@ -2366,71 +2425,145 @@ impl Session {
     /// best-effort pass, sets the row's flag. Until then the live row still
     /// refuses by path. Returns whether any marker holds for the output.
     fn mark_credentialed_output(&self, record: &mut QueueRecord) -> bool {
-        let destination = std::fs::canonicalize(&record.destination)
-            .unwrap_or_else(|_| record.destination.clone());
-        let Ok(files) = provenance::files_under(&destination) else {
-            return false;
-        };
-        if files.len() == 1 && files[0] == destination {
-            let saved = record
-                .view
-                .observed_sha256
-                .as_deref()
-                .and_then(normalize_sha256)
-                .or_else(|| provenance::hash_file(&destination).ok())
-                .is_some_and(|hash| {
-                    self.provenance
-                        .lock()
-                        .expect("provenance poisoned")
-                        .remember(&hash)
-                        .is_ok()
-                });
-            let streamed = provenance::mark_if_needed(&destination);
-            record.provenance_marked = saved;
-            return saved || streamed;
+        let mut pending = self
+            .provenance_work
+            .lock()
+            .expect("provenance work poisoned");
+        if let Some((identity, worker)) = pending.get(&record.id) {
+            let matches = identity.matches(record);
+            if matches && !worker.is_finished() {
+                return false;
+            }
+            let (_, worker) = pending.remove(&record.id).expect("pending worker");
+            if matches && let Ok((marked, holds)) = worker.join() {
+                record.provenance_marked = marked && holds;
+                return holds;
+            }
         }
-        // A torrent's folder has no single hash, so each file carries the
-        // stream. One pass: a volume that refuses streams would otherwise be
-        // retried at every reconcile. The path stays refused through the row.
-        // Every file is tried, not just until one succeeds.
-        let marked: Vec<bool> = files
-            .iter()
-            .map(|file| provenance::mark_if_needed(file))
-            .collect();
-        let streamed = marked.contains(&true);
-        record.provenance_marked = true;
-        streamed
+        if pending.len() >= 2 {
+            return false;
+        }
+        let identity = OutputIdentity::of(record);
+        let path = identity.destination.clone();
+        let observed = identity.observed_sha256.clone();
+        let provenance = Arc::clone(&self.provenance);
+        let wake = Arc::clone(&self.wake);
+        let worker = std::thread::spawn(move || {
+            let result = provenance::mark_output(&path, observed.as_deref(), &provenance);
+            wake.notify();
+            result
+        });
+        pending.insert(record.id.clone(), (identity, worker));
+        false
+    }
+
+    /// Directory creation is a bounded preflight off the queue lock. A job
+    /// stays queued until preparation completes and still obeys scheduling.
+    fn directory_ready(&self, parent: &Path, limit: usize) -> bool {
+        if parent.is_dir() {
+            return true;
+        }
+        let mut pending = self.directory_work.lock().expect("directory work poisoned");
+        if let Some(worker) = pending.get(parent) {
+            if !worker.is_finished() {
+                return false;
+            }
+            let worker = pending.remove(parent).expect("directory worker");
+            let _ = worker.join();
+            return true;
+        }
+        pending.retain(|_, worker| !worker.is_finished());
+        if pending.len() >= limit {
+            return false;
+        }
+        let path = parent.to_path_buf();
+        let wake = Arc::clone(&self.wake);
+        pending.insert(
+            parent.to_path_buf(),
+            std::thread::spawn(move || {
+                let _ = fs::create_dir_all(path);
+                wake.notify();
+            }),
+        );
+        false
     }
 
     /// Makes sure a finished credentialed job's output carries a marker
     /// before its row is removed (contract D8, FP-121). A job that is public,
     /// not finished, or already marked needs nothing.
     pub(crate) fn ensure_output_marked(&self, job_id: &str) -> Result<(), String> {
-        let mut state = self.inner.lock().expect("desktop jobs poisoned");
-        let Some(record) = state.records.iter_mut().find(|record| record.id == job_id) else {
-            return Ok(());
+        let identity = {
+            let state = self.inner.lock().expect("desktop jobs poisoned");
+            let Some(record) = state.records.iter().find(|record| record.id == job_id) else {
+                return Ok(());
+            };
+            if !needs_output_marker(record) {
+                return Ok(());
+            }
+            OutputIdentity::of(record)
         };
-        if record.view.state != "completed"
-            || record.provenance_marked
-            || (record.public_origin
-                && !record
-                    .restart_url
-                    .as_deref()
-                    .is_some_and(policy::has_userinfo))
-        {
-            return Ok(());
-        }
-        if self.mark_credentialed_output(record) {
+        if self.mark_current_output(job_id, &identity)?.1 {
             Ok(())
         } else {
-            Err("This download's file could not be marked as coming from a login, so it was                  not removed from the list. Try again."
-                .into())
+            Err("This download's file could not be marked as coming from a login, so it was not removed from the list. Try again.".into())
         }
+    }
+
+    fn mark_current_output(
+        &self,
+        job_id: &str,
+        identity: &OutputIdentity,
+    ) -> Result<(bool, bool), String> {
+        let result @ (marked, holds) = provenance::mark_output(
+            &identity.destination,
+            identity.observed_sha256.as_deref(),
+            &self.provenance,
+        );
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if let Some(record) = state.records.iter_mut().find(|r| r.id == job_id) {
+            if !identity.matches(record) {
+                return Err(
+                    "This download changed while its output was being marked. Try again.".into(),
+                );
+            }
+            record.provenance_marked |= marked && holds;
+        }
+        Ok(result)
     }
 
     /// True when these bytes are those of a credentialed output (contract D8,
     /// FP-121), whatever the file is now called or where it sits.
     pub(crate) fn is_credentialed_content(&self, sha256: &str) -> bool {
+        let pending = {
+            let state = self.inner.lock().expect("desktop jobs poisoned");
+            let mut unresolved = Vec::new();
+            for record in state
+                .records
+                .iter()
+                .filter(|record| needs_output_marker(record))
+            {
+                match record.view.observed_sha256.as_deref() {
+                    Some(hash) if hash.eq_ignore_ascii_case(sha256) => return true,
+                    Some(_) => {}
+                    None => unresolved.push((record.id.clone(), OutputIdentity::of(record))),
+                }
+            }
+            unresolved
+        };
+        for (id, identity) in pending {
+            match identity.destination.try_exists() {
+                Ok(false) => continue,
+                Err(_) => return true,
+                Ok(true) => {}
+            }
+            if !self
+                .mark_current_output(&id, &identity)
+                .is_ok_and(|(marked, holds)| marked && holds)
+                && !matches!(identity.destination.try_exists(), Ok(false))
+            {
+                return true;
+            }
+        }
         self.provenance
             .lock()
             .expect("provenance poisoned")
@@ -2789,16 +2922,17 @@ impl Session {
         }
         let settings = self.settings();
         let max_active = settings.max_active_downloads;
+        self.provenance_work
+            .lock()
+            .expect("provenance work poisoned")
+            .retain(|id, (identity, _)| {
+                state.records.iter().any(|record| {
+                    record.id == *id && identity.matches(record) && needs_output_marker(record)
+                })
+            });
         for record in &mut state.records {
             refresh_record(record);
-            if record.view.state == "completed"
-                && !record.provenance_marked
-                && !(record.public_origin
-                    && !record
-                        .restart_url
-                        .as_deref()
-                        .is_some_and(policy::has_userinfo))
-            {
+            if needs_output_marker(record) {
                 self.mark_credentialed_output(record);
             }
             if record.view.state == "completed"
@@ -2933,6 +3067,15 @@ impl Session {
                     continue;
                 }
             }
+            // Prepare a file's folder after approval and before reserving disk space.
+            if (matches!(record.job, Some(JobHandle::File(_)))
+                || (record.job.is_none() && record.live_url.is_some()))
+                && let Some(parent) = record.destination.parent()
+                && !parent.as_os_str().is_empty()
+                && !self.directory_ready(parent, max_active)
+            {
+                continue;
+            }
             // The disk reserve (FP-101): a download starts only when its
             // drive has room for what it still needs above the reserve,
             // after what running downloads there still need. Otherwise it
@@ -3033,14 +3176,6 @@ impl Session {
                     .and_then(|rule| rule.spec.then.max_connections)
                 {
                     let _ = file.limit_connections(connections as usize);
-                }
-                // A download into a folder that does not exist yet, such as
-                // a repository's subfolder, gets it as it starts: after any
-                // approval, never while it waits for one.
-                if let Some(parent) = record.destination.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    let _ = fs::create_dir_all(parent);
                 }
                 if !matches!(record.principal, Principal::Agent(_))
                     && let Some(root) = self.cache_root.lock().expect("cache poisoned").clone()
@@ -3220,99 +3355,73 @@ impl Session {
             return Ok(());
         }
         durable.derive_events(&mut state.records, now_ms());
-        durable.prune_ledger(now_ms());
         self.write_locked(state, &mut durable)
     }
 
     /// Writes the queue and engine state, then hands the committed events to
     /// subscribers. Events are never shown before they are on disk.
     ///
-    /// Ordering: the engine file (ledger and events, tagged with the new
-    /// generation) is written first and the queue file, which names that
-    /// generation, second. The queue file's rename is the commit point: until
-    /// it happens, a load discards the new generation's entries.
+    /// SQLite COMMIT publishes records, retained events, ledger entries, and
+    /// generation metadata together. Subscribers receive events only afterward.
     fn write_locked(&self, state: &QueueState, durable: &mut Durable) -> Result<(), String> {
         // The last line of defense: a newer build's queue is never written
         // over, whatever path got here.
-        if let Some(reason) = &self.read_only {
-            return Err(reason.clone());
+        if let Some(reason) = self.read_only() {
+            return Err(reason.to_owned());
         }
+        let cutoff = durable::ledger_cutoff(now_ms());
         if let Some(path) = self.state_path.as_ref() {
+            let mut engine = durable.engine.clone();
+            engine.prune_ledger(cutoff);
+            engine.schema_version = ENGINE_SCHEMA_VERSION;
             if durable.engine_changed {
-                let mut engine = durable.engine.clone();
-                engine.schema_version = ENGINE_SCHEMA_VERSION;
                 engine.generation = durable.pending_generation();
-                let engine_path = path.with_file_name(ENGINE_FILE);
-                write_json_atomically(&engine_path, &engine).map_err(|error| {
+            }
+            durable
+                .store
+                .as_mut()
+                .ok_or("Queue store unavailable")?
+                .commit(state, &engine, cutoff)
+                .map_err(|error| {
                     format!(
-                        "Could not save the engine journal at {}: {error}",
-                        engine_path.display()
+                        "Could not save download history at {}: {error}",
+                        path.display()
                     )
                 })?;
-                durable.engine.generation = engine.generation;
-                durable.engine_changed = false;
-            }
-            write_queue(
-                path,
-                state,
-                durable.engine.generation,
-                durable.engine.cursor,
-            )
-            .map_err(|error| {
-                format!(
-                    "Could not save download history at {}: {error}",
-                    path.display()
-                )
-            })?;
+            durable.engine.generation = engine.generation;
+            durable.engine.ledger = engine.ledger;
+            durable.engine_changed = false;
             let mut retired = self
                 .retired_torrent_metadata
                 .lock()
                 .expect("torrent cleanup poisoned");
             if !retired.is_empty() {
-                // The previous queue remains as a recovery backup. Do not
-                // remove metadata it still names; the next successful save
-                // rotates that reference away.
-                let backup_refs = match fs::read(path.with_extension("json.bak")) {
-                    Ok(bytes) => {
-                        serde_json::from_slice::<PersistedQueue>(&bytes)
-                            .ok()
-                            .map(|queue| {
-                                queue
-                                    .records
-                                    .into_iter()
-                                    .filter(|record| record.torrent_metadata_sha256.is_some())
-                                    .map(|record| record.id)
-                                    .collect::<HashSet<_>>()
-                            })
+                retired.retain(|snapshot| {
+                    let id = snapshot
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or_default();
+                    if state
+                        .records
+                        .iter()
+                        .any(|record| record.id == id && record.torrent_metadata_sha256.is_some())
+                    {
+                        return true;
                     }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => Some(HashSet::new()),
-                    Err(_) => None,
-                };
-                if let Some(backup_refs) = backup_refs {
-                    retired.retain(|snapshot| {
-                        let id = snapshot
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .unwrap_or_default();
-                        if backup_refs.contains(id)
-                            || state.records.iter().any(|record| {
-                                record.id == id && record.torrent_metadata_sha256.is_some()
-                            })
-                        {
-                            return true;
-                        }
-                        match fs::remove_file(snapshot) {
-                            Ok(()) => false,
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                            Err(_) => true,
-                        }
-                    });
-                }
+                    match fs::remove_file(snapshot) {
+                        Ok(()) => false,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                        Err(_) => true,
+                    }
+                });
             }
-        } else if durable.engine_changed {
-            // Nothing to write to: everything in memory counts as committed.
-            durable.engine.generation = durable.pending_generation();
-            durable.engine_changed = false;
+        } else {
+            durable.engine.prune_ledger(cutoff);
+            if durable.engine_changed {
+                // Nothing to write to: everything in memory counts as committed.
+                durable.engine.generation = durable.pending_generation();
+                durable.engine_changed = false;
+            }
         }
         // Publication recovery evidence outlives the helper. Only the queue
         // commit above makes the completed row and its final path durable.

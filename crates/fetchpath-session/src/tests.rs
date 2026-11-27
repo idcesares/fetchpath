@@ -1,6 +1,98 @@
 use super::*;
 
 #[test]
+fn missing_credentialed_output_does_not_block_unrelated_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("credentialed.bin");
+    let session = Session::in_memory(1);
+    let mut record = QueueRecord::new("https://example.test/file".into(), output.clone(), None);
+    record.public_origin = false;
+    record.view.state = "completed".into();
+    record.view.observed_sha256 = None;
+    session.inner.lock().unwrap().records.push(record);
+    let unrelated = "a".repeat(64);
+
+    fs::write(&output, b"private bytes").unwrap();
+    fs::remove_file(&output).unwrap();
+    assert!(!session.is_credentialed_content(&unrelated));
+
+    // An existing output with no resolvable bytes or marker fails closed.
+    fs::create_dir(&output).unwrap();
+    assert!(session.is_credentialed_content(&unrelated));
+    assert!(session.is_credentialed_content(&unrelated));
+    {
+        let mut state = session.inner.lock().unwrap();
+        state.records[0].view.observed_sha256 = Some("b".repeat(64));
+    }
+    assert!(!session.is_credentialed_content(&unrelated));
+    assert!(session.is_credentialed_content(&"b".repeat(64)));
+}
+
+#[test]
+fn stale_provenance_workers_cannot_mark_a_same_path_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("retry.bin");
+    fs::write(&output, b"new bytes").unwrap();
+    let session = Session::in_memory(1);
+    let mut record = QueueRecord::new("https://example.test/file".into(), output, None);
+    record.public_origin = false;
+    record.job = None;
+    record.view.state = "completed".into();
+    record.durable.job_revision = 1;
+    record.view.observed_sha256 = Some("a".repeat(64));
+    let old_identity = OutputIdentity::of(&record);
+    let old_worker = std::thread::spawn(|| (true, true));
+    while !old_worker.is_finished() {
+        std::thread::yield_now();
+    }
+    session
+        .provenance_work
+        .lock()
+        .unwrap()
+        .insert(record.id.clone(), (old_identity.clone(), old_worker));
+    record.durable.job_revision = 2;
+    record.view.observed_sha256 = Some("b".repeat(64));
+    assert!(!session.mark_credentialed_output(&mut record));
+    assert!(!record.provenance_marked);
+    let (identity, worker) = session
+        .provenance_work
+        .lock()
+        .unwrap()
+        .remove(&record.id)
+        .unwrap();
+    assert!(identity.matches(&record));
+    worker.join().unwrap();
+
+    // Reconciliation must also discard an older worker that has yet to finish.
+    let (release, wait) = std::sync::mpsc::channel();
+    let old_worker = std::thread::spawn(move || {
+        wait.recv().unwrap();
+        (true, true)
+    });
+    session
+        .provenance_work
+        .lock()
+        .unwrap()
+        .insert(record.id.clone(), (old_identity, old_worker));
+    let mut state = QueueState {
+        records: vec![record],
+        ..QueueState::default()
+    };
+    session.reconcile_locked(&mut state);
+    release.send(()).unwrap();
+    let record = &state.records[0];
+    let (identity, worker) = session
+        .provenance_work
+        .lock()
+        .unwrap()
+        .remove(&record.id)
+        .unwrap();
+    assert!(identity.matches(record));
+    assert!(worker.join().unwrap().0);
+    assert!(!record.provenance_marked);
+}
+
+#[test]
 fn the_opening_probe_byte_is_never_reported_as_the_rate() {
     const MIB: u64 = 1024 * 1024;
     let mut rate = RateEstimate::default();
@@ -629,14 +721,9 @@ fn refreshing_a_local_torrent_retires_its_metadata_before_using_the_new_link() {
     durable.defer = false;
     session.write_locked(&state, &mut durable).unwrap();
     assert!(
-        snapshot.exists(),
-        "the backup queue still names the old metadata"
+        !snapshot.exists(),
+        "an atomic SQLite commit retires unreferenced metadata"
     );
-    let backup: PersistedQueue =
-        serde_json::from_slice(&fs::read(queue.with_extension("json.bak")).unwrap()).unwrap();
-    assert!(backup.records[0].torrent_metadata_sha256.is_some());
-    session.write_locked(&state, &mut durable).unwrap();
-    assert!(!snapshot.exists());
 }
 
 #[test]
@@ -1267,7 +1354,8 @@ fn browser_inbox_is_consumed_once_into_the_persistent_queue() {
     assert_eq!(completed.state, "completed");
     assert_eq!(fs::read(download_dir.join("archive.bin")).unwrap(), body);
     assert!(store.pending().unwrap().is_empty());
-    let persisted = fs::read_to_string(&state_path).unwrap();
+    let persisted =
+        serde_json::to_string(&load_persisted(&state_path).unwrap().current().unwrap()).unwrap();
     assert!(!persisted.contains("token=private"));
 
     let restored = Session::load_with_browser(state_path, 1, Some(download_dir))

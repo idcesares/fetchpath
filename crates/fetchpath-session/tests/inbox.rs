@@ -510,14 +510,9 @@ fn a_download_offers_nothing_and_a_credentialed_one_is_never_offerable() {
     let secret = s.granted.join("secret.bin");
     let other = download(&s, &s.user, &format!("http://{address}/other.bin"), &secret);
     let queue = s.data.join("queue-v1.json");
-    let saved = std::fs::read_to_string(&queue).unwrap();
-    let stripped = saved
-        .replace("\"publicOrigin\": true,", "")
-        .replace("\"publicOrigin\": true", "\"publicOrigin\": false")
-        .replace("\"publicOrigin\":true,", "")
-        .replace("\"publicOrigin\":true", "\"publicOrigin\":false");
-    assert_ne!(saved, stripped, "the flag is persisted");
-    std::fs::write(&queue, stripped).unwrap();
+    let db = rusqlite::Connection::open(queue.with_file_name("queue-v1.sqlite3")).unwrap();
+    assert!(db.execute("UPDATE jobs SET body=CAST(json_remove(CAST(body AS TEXT),'$.publicOrigin') AS BLOB) WHERE json_extract(CAST(body AS TEXT),'$.publicOrigin')=1", []).unwrap() > 0, "the flag is persisted");
+    drop(db);
     let engine = engine_in(&s.data);
     let (user, agent) = clients(&engine);
     let by_job = send(
@@ -655,14 +650,9 @@ fn credentialed_download(s: &Setup, address: &str, name: &str) -> (PathBuf, JobI
     let secret = s.granted.join(name);
     let job = download(s, &s.user, &format!("http://{address}/{name}"), &secret);
     let queue = s.data.join("queue-v1.json");
-    let saved = std::fs::read_to_string(&queue).unwrap();
-    let stripped = saved
-        .replace("\"publicOrigin\": true,", "")
-        .replace("\"publicOrigin\": true", "\"publicOrigin\": false")
-        .replace("\"publicOrigin\":true,", "")
-        .replace("\"publicOrigin\":true", "\"publicOrigin\":false");
-    assert_ne!(saved, stripped, "the flag is persisted");
-    std::fs::write(&queue, stripped).unwrap();
+    let db = rusqlite::Connection::open(queue.with_file_name("queue-v1.sqlite3")).unwrap();
+    assert!(db.execute("UPDATE jobs SET body=CAST(json_remove(CAST(body AS TEXT),'$.publicOrigin') AS BLOB) WHERE json_extract(CAST(body AS TEXT),'$.publicOrigin')=1", []).unwrap() > 0, "the flag is persisted");
+    drop(db);
     (secret, job)
 }
 
@@ -799,11 +789,10 @@ fn a_damaged_inbox_file_starts_empty_with_a_visible_notice() {
 /// A crash between the inbox save and the ledger commit: the engine journal
 /// cannot be written, so the offer is on disk but the command is not ledgered.
 fn without_ledger(s: &Setup, command: Command) -> (CommandEnvelope, ProtocolError) {
-    let blocker = s.data.join("engine-v1.json.new");
-    std::fs::create_dir(&blocker).unwrap();
+    let blocker = block_commits(&s.data);
     let envelope = CommandEnvelope::new(ClientId::random(), command);
     let failure = s.agent.execute(&envelope).unwrap_err();
-    std::fs::remove_dir(&blocker).unwrap();
+    blocker.execute_batch("DROP TRIGGER fail_commit").unwrap();
     (envelope, failure)
 }
 
@@ -872,8 +861,7 @@ fn a_crash_before_the_ledger_commit_does_not_replay_an_answer() {
     let path = s.granted.join("a.txt");
     std::fs::write(&path, b"a").unwrap();
     let offer = offered(offer_path(&s.agent, &path, Principal::User));
-    let blocker = s.data.join("engine-v1.json.new");
-    std::fs::create_dir(&blocker).unwrap();
+    let blocker = block_commits(&s.data);
     let envelope = CommandEnvelope::new(
         ClientId::random(),
         Command::DeclineOffer {
@@ -881,7 +869,7 @@ fn a_crash_before_the_ledger_commit_does_not_replay_an_answer() {
         },
     );
     assert!(s.user.execute(&envelope).is_err());
-    std::fs::remove_dir(&blocker).unwrap();
+    blocker.execute_batch("DROP TRIGGER fail_commit").unwrap();
 
     let (_, user, _) = restart(&s);
     let again = offered(user.execute(&envelope));
@@ -958,4 +946,10 @@ fn a_folder_swapped_for_a_link_out_of_the_grant_is_not_copied_at_accept() {
     assert_eq!(done.state, OfferState::Failed);
     assert_eq!(done.reason.as_deref(), Some("send.changed"));
     assert_eq!(std::fs::read_dir(&saved_in).unwrap().count(), 0);
+}
+
+fn block_commits(data: &std::path::Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(data.join("queue-v1.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_commit BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'injected commit failure'); END;").unwrap();
+    db
 }

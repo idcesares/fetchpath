@@ -548,7 +548,6 @@ impl Engine {
             generation: 0,
             result: result.clone(),
         });
-        durable.prune_ledger(now_ms());
         durable.dirty = false;
         self.session
             .write_locked(&state, &mut durable)
@@ -1195,7 +1194,14 @@ impl Engine {
 
     /// The refusal every change gets while the queue is a newer build's.
     fn read_only_error(&self) -> Option<ProtocolError> {
-        self.session.read_only().map(newer_queue)
+        match self.session.read_only.as_ref()? {
+            super::ReadOnlyQueue::Newer(reason) => Some(newer_queue(reason)),
+            reason @ super::ReadOnlyQueue::Corrupt => Some(error(
+                "storage.queue_corrupt",
+                ErrorScope::Engine,
+                reason.message(),
+            )),
+        }
     }
 
     fn cancel(&self, job_id: &str) -> Result<Outcome, ProtocolError> {

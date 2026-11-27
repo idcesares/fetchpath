@@ -47,6 +47,11 @@ Only the latest release receives security fixes.
   are checked and published safely.
 - HTTP download redirects exposing source credentials or cookies to another origin.
 - Secrets or private URLs written to logs.
+- The SQLite queue uses `secure_delete=ON` and attempts to truncate its WAL at
+  clean shutdown. On legacy migration, Fetchpath strips URL userinfo from the
+  temporary JSON backups, removes the old `.bak` files, and replaces the live
+  legacy files with version guards. The next clean open removes the migration
+  backups. An interrupted shutdown or a busy reader can leave WAL frames on disk.
 
 ## Dependency validation
 

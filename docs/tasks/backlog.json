@@ -5030,7 +5030,7 @@
       "dependsOn": [
         "FP-150"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "modelTier": "astra-high",
@@ -5049,7 +5049,9 @@
       ],
       "acceptance": "Migrates queue, command ledger, and durable event persistence from O(N) full-file pretty JSON rewrites to an indexed transactional store (SQLite WAL or append-log with automatic migration from 0.1-0.4 JSON queues and read-only newer-schema guard preserved); moves blocking provenance hashing and directory creation off the Session queue mutex; 5,000-job queue commits stay under 5 ms p95.",
       "verification": "Migration tests from 0.1.0 and 0.4.x queue fixtures, crash/rollback/idempotency tests, newer-schema read-only tests, and 5,000-job commit latency benchmark.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     }
   ]
 }

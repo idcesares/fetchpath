@@ -187,3 +187,34 @@ pub(crate) fn files_under(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     }
     Ok(found)
 }
+
+/// Runs without the Session queue lock. Returns (durable row flag, any marker).
+pub(crate) fn mark_output(
+    path: &Path,
+    observed: Option<&str>,
+    provenance: &std::sync::Mutex<Provenance>,
+) -> (bool, bool) {
+    let destination = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let Ok(files) = files_under(&destination) else {
+        return (false, false);
+    };
+    if files.len() == 1 && files[0] == destination {
+        let saved = observed
+            .and_then(fetchpath_core::normalize_sha256)
+            .or_else(|| hash_file(&destination).ok())
+            .is_some_and(|hash| {
+                provenance
+                    .lock()
+                    .expect("provenance poisoned")
+                    .remember(&hash)
+                    .is_ok()
+            });
+        let streamed = mark_if_needed(&destination);
+        return (saved, saved || streamed);
+    }
+    let mut streamed = false;
+    for file in files {
+        streamed |= mark_if_needed(&file);
+    }
+    (true, streamed)
+}

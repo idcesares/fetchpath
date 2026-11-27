@@ -115,7 +115,7 @@ pub struct MediaDraft {
     pub not_before_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentPolicy {
     pub discover_peers: bool,
@@ -134,7 +134,7 @@ pub struct TorrentDraft {
     pub auto: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobSnapshot {
     pub job_id: String,
