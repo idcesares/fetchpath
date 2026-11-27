@@ -4995,7 +4995,7 @@
       "dependsOn": [
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "modelTier": "terra-medium",
@@ -5003,7 +5003,12 @@
       "files": [
         "adapters/providers/Cargo.toml",
         "adapters/providers/src/lib.rs",
+        "adapters/providers/src/xet.rs",
+        "adapters/providers/tests/xet.rs",
         "crates/fetchpath-cache/src/lib.rs",
+        "crates/fetchpath-cache/src/id.rs",
+        "crates/fetchpath-cache/tests/cache_behaviour.rs",
+        "Cargo.toml",
         "crates/fetchpath-session/src/lib.rs",
         "docs/development/ENGINE-REDESIGN.md"
       ],
@@ -5014,7 +5019,9 @@
       ],
       "acceptance": "Evaluates and integrates Hugging Face Xet chunk reconstruction metadata with verified local chunk reuse via fetchpath-cache for related model/dataset revisions, falling back cleanly to pinned HTTP when Xet metadata is unavailable, with paired comparison against hf_xet.",
       "verification": "Provider chunk-verification tests and paired version-update transfer benchmark recorded in docs/development/ENGINE-REDESIGN.md.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-156",

@@ -16,6 +16,9 @@ pub enum ContentId {
     FlatSha256([u8; 32]),
     /// SHA-256 over the canonical encoding of a trusted piece map.
     PieceMapSha256([u8; 32]),
+    /// SHA-256 over a single verified Xet content chunk (FP-155). Never
+    /// interchangeable with whole-file `FlatSha256` or `PieceMapSha256`.
+    XetChunkSha256([u8; 32]),
 }
 
 impl ContentId {
@@ -23,12 +26,15 @@ impl ContentId {
         match self {
             Self::FlatSha256(_) => "sha256",
             Self::PieceMapSha256(_) => "pieces-sha256",
+            Self::XetChunkSha256(_) => "xet-chunk-sha256",
         }
     }
 
     fn digest(&self) -> &[u8; 32] {
         match self {
-            Self::FlatSha256(bytes) | Self::PieceMapSha256(bytes) => bytes,
+            Self::FlatSha256(bytes) | Self::PieceMapSha256(bytes) | Self::XetChunkSha256(bytes) => {
+                bytes
+            }
         }
     }
 
@@ -52,6 +58,7 @@ impl ContentId {
         match label {
             "sha256" => Some(Self::FlatSha256(digest)),
             "pieces-sha256" => Some(Self::PieceMapSha256(digest)),
+            "xet-chunk-sha256" => Some(Self::XetChunkSha256(digest)),
             _ => None,
         }
     }
@@ -60,6 +67,16 @@ impl ContentId {
     /// metadata. Returns `None` for anything that is not 64 hex characters.
     pub fn from_expected_sha256(hex: &str) -> Option<Self> {
         decode_hex32(hex).map(Self::FlatSha256)
+    }
+
+    /// Builds a chunk identity from a 64-hex SHA-256 digest of a Xet chunk.
+    pub fn from_xet_chunk_sha256(hex: &str) -> Option<Self> {
+        decode_hex32(hex).map(Self::XetChunkSha256)
+    }
+
+    /// Builds a chunk identity from raw 32-byte SHA-256 digest of a Xet chunk.
+    pub fn from_xet_chunk_bytes(digest: [u8; 32]) -> Self {
+        Self::XetChunkSha256(digest)
     }
 
     /// Builds an identity over a trusted piece map. Piece length, total size,
@@ -108,12 +125,20 @@ mod tests {
         let raw = [7_u8; 32];
         let flat = ContentId::FlatSha256(raw);
         let pieces = ContentId::PieceMapSha256(raw);
+        let xet_chunk = ContentId::XetChunkSha256(raw);
 
         assert_ne!(flat, pieces);
+        assert_ne!(flat, xet_chunk);
+        assert_ne!(pieces, xet_chunk);
         assert_ne!(flat.render(), pieces.render());
+        assert_ne!(flat.render(), xet_chunk.render());
+        assert_ne!(pieces.render(), xet_chunk.render());
         assert_eq!(flat.algorithm_label(), "sha256");
         assert_eq!(pieces.algorithm_label(), "pieces-sha256");
+        assert_eq!(xet_chunk.algorithm_label(), "xet-chunk-sha256");
         assert_eq!(flat.hex(), pieces.hex());
+        assert_eq!(flat.hex(), xet_chunk.hex());
+        assert_eq!(ContentId::parse(&xet_chunk.render()), Some(xet_chunk));
     }
 
     #[test]

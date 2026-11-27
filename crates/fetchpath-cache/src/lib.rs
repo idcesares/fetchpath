@@ -96,6 +96,10 @@ pub struct ContentCache {
     /// Holders per entry. A local reuse and a peer upload may hold the same
     /// entry at once, so release by one must not unpin it for the other.
     pinned: BTreeMap<ContentId, u32>,
+    /// While set, inserts and verified-hit touches mark the index dirty instead
+    /// of fsyncing it; [`ContentCache::flush_index`] writes it once.
+    deferred_index: bool,
+    index_dirty: bool,
 }
 
 impl ContentCache {
@@ -117,6 +121,8 @@ impl ContentCache {
             config,
             index: CacheIndex::default(),
             pinned: BTreeMap::new(),
+            deferred_index: false,
+            index_dirty: false,
         };
         let _lock = cache.exclusive()?;
         cache.remove_abandoned_incoming();
@@ -138,6 +144,11 @@ impl ContentCache {
     }
 
     fn reload(&mut self) -> io::Result<()> {
+        if self.deferred_index && self.index_dirty {
+            // Unflushed in-memory changes are newer than the file; reloading
+            // would drop them. A deferred batch assumes a single writer.
+            return Ok(());
+        }
         match fs::read_to_string(self.root.join(INDEX_FILE)) {
             Ok(text) => match CacheIndex::decode(&text) {
                 Some(index) => self.index = index,
@@ -251,6 +262,98 @@ impl ContentCache {
         Ok(InsertOutcome::Inserted)
     }
 
+    /// Inserts already-verified in-memory bytes (such as a verified Xet chunk)
+    /// into the bounded cache through the same incoming temp file, sync, quota
+    /// eviction, and atomic rename path as [`Self::insert`].
+    pub fn insert_bytes(
+        &mut self,
+        id: &ContentId,
+        data: &[u8],
+        verification: CachedVerification,
+        provenance: Provenance,
+    ) -> io::Result<InsertOutcome> {
+        use std::io::Write;
+        drop(self.exclusive()?);
+        if self.index.get(id).is_some() {
+            return Ok(InsertOutcome::AlreadyPresent);
+        }
+        let bytes = data.len() as u64;
+        if bytes > self.config.max_entry_bytes || bytes > self.config.quota_bytes {
+            return Ok(InsertOutcome::RefusedOversize);
+        }
+
+        let incoming = Incoming(self.root.join(format!(
+            "{INCOMING_PREFIX}{}-{}{INCOMING_SUFFIX}",
+            std::process::id(),
+            INCOMING.fetch_add(1, Ordering::Relaxed)
+        )));
+        {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&incoming.0)?;
+            file.write_all(data)?;
+            file.sync_all()?;
+        }
+
+        let _lock = self.exclusive()?;
+        if self.index.get(id).is_some() {
+            return Ok(InsertOutcome::AlreadyPresent);
+        }
+        if !self.make_room_for(bytes)? {
+            return Ok(InsertOutcome::RefusedQuota);
+        }
+        let destination = self.path_for(id);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(&incoming.0, &destination)?;
+
+        let now = now_secs();
+        self.index.insert(CacheEntry {
+            id: *id,
+            bytes,
+            inserted_at_secs: now,
+            last_used_at_secs: now,
+            verification,
+            provenance,
+        });
+        self.persist_or_defer()?;
+        Ok(InsertOutcome::Inserted)
+    }
+
+    /// Starts batching index writes for many small inserts or hits. Entry bytes
+    /// are still synced and renamed per insert; only the index fsync is
+    /// deferred. Tamper eviction, eviction and removal stay immediately durable.
+    /// Callers must end the batch with [`Self::flush_index`], also on error.
+    pub fn begin_deferred_index(&mut self) {
+        self.deferred_index = true;
+    }
+
+    /// Ends deferred mode and writes the index once if anything changed.
+    pub fn flush_index(&mut self) -> io::Result<()> {
+        if !self.index_dirty {
+            self.deferred_index = false;
+            return Ok(());
+        }
+        // Still deferred while locking, so the reload keeps the unflushed index.
+        let result = self.exclusive().and_then(|_lock| self.persist_index());
+        self.deferred_index = false;
+        if result.is_ok() {
+            self.index_dirty = false;
+        }
+        result
+    }
+
+    fn persist_or_defer(&mut self) -> io::Result<()> {
+        if self.deferred_index {
+            self.index_dirty = true;
+            Ok(())
+        } else {
+            self.persist_index()
+        }
+    }
+
     /// Marks an entry as in use and returns its stored path.
     ///
     /// A pinned entry is never chosen for eviction by this handle, so a reuse
@@ -317,7 +420,7 @@ impl ContentCache {
             return Ok(Acquired::FailedCheck);
         }
         self.index.touch(id, now_secs());
-        self.persist_index()?;
+        self.persist_or_defer()?;
         self.hold(id);
         Ok(Acquired::Hit(path))
     }

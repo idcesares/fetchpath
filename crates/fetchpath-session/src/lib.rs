@@ -490,6 +490,27 @@ impl Session {
         })
     }
 
+    /// Reconstructs a public Hugging Face Xet file into `destination` using
+    /// verified chunk reuse from this session's `ContentCache` (FP-155).
+    /// Returns `Ok(Some(report))` on Xet completion or `Ok(None)` when Xet
+    /// reconstruction is unavailable and the caller should fall back to pinned
+    /// commit HTTP via [`Self::enqueue`].
+    pub fn materialize_xet_file(
+        &self,
+        plan: &fetchpath_providers::XetReconstruction,
+        destination: &str,
+    ) -> Result<fetchpath_providers::XetTransferReport, String> {
+        let destination = validated_destination(destination)?;
+        let mut cache = self.open_cache()?;
+        fetchpath_providers::reconstruct_xet_file_http(
+            plan,
+            &destination,
+            &mut cache,
+            fetchpath_core::fetchpath_cache::Provenance::Public,
+        )
+        .map_err(|error| error.to_string())
+    }
+
     /// Keeps paired devices and the sharing switch in `dir`, sharing from
     /// the cache at `cache_root`, and resumes sharing if it was left on.
     pub fn use_lan(&self, dir: PathBuf, cache_root: PathBuf) {

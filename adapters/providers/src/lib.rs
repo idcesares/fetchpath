@@ -13,6 +13,14 @@
 use serde::Deserialize;
 use std::time::Duration;
 
+pub mod xet;
+pub use xet::{
+    MAX_XET_CHUNK_BYTES, MAX_XET_CHUNKS_PER_FILE, MAX_XET_METADATA_BYTES, XetAvailability,
+    XetChunkSpec, XetError, XetReconstruction, XetTransferReport, parse_xet_reconstruction,
+    reconstruct_xet_file_http, reconstruct_xet_file_with, resolve_xet_reconstruction,
+    resolve_xet_reconstruction_with,
+};
+
 /// The most files one repository may list.
 pub const MAX_FILES: usize = 10_000;
 /// The most bytes a listing may take.
@@ -168,6 +176,9 @@ pub struct RepoFile {
     pub size: Option<u64>,
     /// Stated by the provider for large files; lowercase hex.
     pub sha256: Option<String>,
+    /// Optional 64-hex Hugging Face Xet file hash when the repository exposes
+    /// Xet chunk-deduplication metadata (FP-155).
+    pub xet_hash: Option<String>,
     /// Pinned to the commit.
     pub url: String,
 }
@@ -226,6 +237,15 @@ struct Sibling {
     size: Option<u64>,
     #[serde(default)]
     lfs: Option<Lfs>,
+    #[serde(default, alias = "xetHash")]
+    xet_hash: Option<String>,
+    #[serde(default)]
+    xet: Option<XetInfo>,
+}
+
+#[derive(Deserialize)]
+struct XetInfo {
+    hash: String,
 }
 
 #[derive(Deserialize)]
@@ -290,6 +310,11 @@ pub fn resolve_with(
             skipped.push(path);
             continue;
         }
+        let xet_hash = sibling
+            .xet_hash
+            .or_else(|| sibling.xet.map(|x| x.hash))
+            .map(|h| h.to_ascii_lowercase())
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         let sha256 = match sibling.lfs {
             Some(lfs) => {
                 let hex = lfs.sha256.to_ascii_lowercase();
@@ -301,6 +326,7 @@ pub fn resolve_with(
                     url: file_url(reference, &commit, &path),
                     size: lfs.size.or(sibling.size),
                     sha256: Some(hex),
+                    xet_hash,
                     path,
                 });
                 continue;
@@ -311,6 +337,7 @@ pub fn resolve_with(
             url: file_url(reference, &commit, &path),
             size: sibling.size,
             sha256,
+            xet_hash,
             path,
         });
     }
