@@ -6,10 +6,10 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 - [Task packet template](../tasks/TEMPLATE.md).
 - [Retired records](ARCHIVE.md) — removed records and the commit that holds them.
 
-## Active: Engine 2.0 redesign (M20)
+## Engine 2.0
 
 - [Engine 2.0 architecture spec](../architecture/specs/2026-11-26-engine-redesign.md) — M20 blueprint (`FP-145`–`FP-156`): scheduler/H2 repair, single-pass hashing, extent-bitmap checkpoints v2, coalesced async I/O, pacing/priorities, shared host pool, pure-Rust H1/H2/H3 backend, unified multi-source/FTP/SFTP/Xet, and scalable persistence.
-- [Engine 2.0 verification record](ENGINE-REDESIGN.md) — live paired baselines, M20 gate measurements, and remaining limitations.
+- [Engine 2.0 verification record](ENGINE-REDESIGN.md) — completed M20 implementation and verification, with M21 client integration and 0.5.0 readiness tracked as `FP-157`–`FP-159` in the backlog.
 
 ## Control plane & platform
 

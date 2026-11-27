@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-11-27",
   "tasks": [
     {
       "id": "FP-001",
@@ -5052,6 +5052,104 @@
       "evidence": [
         "docs/development/ENGINE-REDESIGN.md"
       ]
+    },
+    {
+      "id": "FP-157",
+      "title": "Expose Engine 2.0 capabilities in the CLI",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-150",
+        "FP-153",
+        "FP-154",
+        "FP-155",
+        "FP-156"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P1",
+      "modelTier": "terra-medium",
+      "review": "strong",
+      "files": [
+        "apps/cli",
+        "docs/user/CLI.md"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A05",
+        "A07",
+        "A11",
+        "A13"
+      ],
+      "acceptance": "The CLI enqueues repeated --mirror URLs and local Metalink .meta4 files through the shared engine. Global and per-job rate limits, job priority and per-host caps use the applicable Protocol v1 EngineSettings and PolicyPatch fields with existing principal checks. FTP, FTPS and SFTP use explicit CredentialRef with secure input and verified TLS or SSH host identity where applicable. Reject URL userinfo and secret-valued arguments before submission, and keep passwords and keys out of argv, logs, output and plaintext persistence. Use the Xet materializer for eligible pinned Hub files and retain pinned HTTP fallback. Report storage.queue_corrupt with a failing exit status for mutations and tell the user to preserve the database and WAL together for recovery.",
+      "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/user/CLI.md. Run CLI behavioral checks for mirror and Metalink enqueue, live policy changes, compatibility auth and rejection, credential redaction and persistence, Xet selection and fallback, and read-only recovery. Obtain independent strong boundary review.",
+      "evidence": [],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-158",
+      "title": "Expose Engine 2.0 capabilities in the desktop",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-150",
+        "FP-153",
+        "FP-154",
+        "FP-156"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P1",
+      "modelTier": "terra-medium",
+      "review": "strong",
+      "files": [
+        "apps/desktop",
+        "docs/user/GUIDE.md"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A05",
+        "A07",
+        "A11",
+        "A13"
+      ],
+      "acceptance": "The desktop enqueues mirror lists and local Metalink .meta4 files over Protocol v1 and displays live global and per-job rate limits, priority and per-host controls backed by engine state. FTP, FTPS and SFTP credential entry uses DPAPI-backed CredentialRef with zero plaintext persistence. Keep secrets out of logs, queue state and Protocol v1 payloads, and preserve verified TLS or SSH host identity where applicable. On storage.queue_corrupt, show a read-only recovery state, disable queue mutations and explain how to preserve the database and WAL together or restore a known-good backup.",
+      "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, docs/development/ENGINE-PROTOCOL.md and SECURITY.md. Exercise submission, settings readback and live edits, compatibility auth, credential lifecycle and redaction, and corrupt-queue UX with Protocol v1 fixtures and a Windows desktop smoke test. Obtain independent strong credential and IPC boundary review.",
+      "evidence": [],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-159",
+      "title": "Verify Engine 2.0 live and assess 0.5.0 release readiness",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-152",
+        "FP-154",
+        "FP-155",
+        "FP-156",
+        "FP-157",
+        "FP-158"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P0",
+      "modelTier": "terra-medium",
+      "review": "standard",
+      "files": [
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/RELEASE-CANDIDATE.md",
+        "tools/bench"
+      ],
+      "acceptanceIds": [
+        "A04",
+        "A06",
+        "A07",
+        "A09",
+        "A11",
+        "A12"
+      ],
+      "acceptance": "Repeat the 64 MiB unshaped and no-ETag loopback engine-versus-transfer pairs after SQLite WAL and record verified usable-file time, incremental overhead and comparison to the FP-148 baseline. Run live Hub CAS paired Fetchpath and hf_xet transfers for the same pinned revisions with comparable cold and warm cache states, recording timings, fetched and reused bytes where observable, and output hashes. Smoke-test live HTTP/3 negotiation, blocked-UDP fallback and FTP/FTPS/SFTP transfers with verified outputs and expected trust failures. Record the 0.5.0 release-candidate revision, supported Windows package and upgrade checks, queue migration and recovery results, unresolved gates and release-readiness verdict. For unavailable prerequisites, record the exact blocker and the checks still pending.",
+      "verification": "Use tools/bench/README.md, docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/development/RELEASE-CANDIDATE.md. Record revisions, commands, endpoint and binary prerequisites, fixture settings and raw paired results where claims rely on them. Distinguish live results, controlled evidence and environment-limited checks.",
+      "evidence": [],
+      "blockedReason": null
     }
   ]
 }
