@@ -2990,6 +2990,73 @@
             "credential_ref"
           ],
           "type": "object"
+        },
+        {
+          "description": "Multi-source download across explicit HTTP(S) mirrors with optional\ntrusted SHA-256 piece hashes for concurrent striping and selective repair (FP-153).",
+          "properties": {
+            "expected_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mirrors": {
+              "items": {
+                "$ref": "#/$defs/MirrorInput"
+              },
+              "type": "array"
+            },
+            "piece_length": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "piece_sha256s": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "mirrors",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mirrors"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A local Metalink 4 (`.meta4`) XML file whose file entry supplies mirror\nURLs and optional trusted whole-file/piece SHA-256 hashes (FP-153).",
+          "properties": {
+            "file_index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "metalink_file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3673,6 +3740,33 @@
         "unknown"
       ],
       "type": "string"
+    },
+    "MirrorInput": {
+      "description": "One mirror source supplied in a multi-source `JobInput::Mirrors` request (FP-153).",
+      "properties": {
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "description": "Lower advisory priority is preferred; measured behavior overrides it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "url": {
+          "$ref": "#/$defs/SensitiveUrl"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
     },
     "OfferSource": {
       "description": "What an offer points at. The engine decides whether the source is\nofferable; the caller only names it.",

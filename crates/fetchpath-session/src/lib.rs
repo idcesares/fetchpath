@@ -25,7 +25,8 @@ mod wire;
 pub(crate) use record::{error_code, failure_code};
 pub use types::{
     APPROVAL_EXPIRY_MS, CancelResponse, JobDetails, JobDraft, JobSnapshot, MAX_CACHE_QUOTA_BYTES,
-    MIN_CACHE_QUOTA_BYTES, MediaDraft, QueueStats, TorrentDraft, TorrentPolicy,
+    MIN_CACHE_QUOTA_BYTES, MediaDraft, MultiSourceDraft, MultiSourceSpec, PersistedMirror,
+    QueueStats, TorrentDraft, TorrentPolicy,
 };
 pub(crate) use types::{Origin, PublishedOutput, SegmentView};
 pub(crate) use validation::plain_path;
@@ -52,9 +53,10 @@ use persist::{PersistedRecord, save_persisted};
 #[cfg(test)]
 use rate::RateEstimate;
 use record::{
-    JobHandle, QueueRecord, UNREADABLE_CHECKSUM, checked_checksum, discover_media_tools, file_job,
-    find_record, find_record_mut, has_checksum, is_terminal, now_ms, refresh_record,
-    remaining_bytes, retried_automatically, sample_rate, show_waiting_for_space, torrent_job,
+    JobHandle, QueueRecord, UNREADABLE_CHECKSUM, checked_checksum, discover_media_tools,
+    file_job_for_record, find_record, find_record_mut, has_checksum, is_terminal, now_ms,
+    refresh_record, remaining_bytes, retried_automatically, sample_rate, show_waiting_for_space,
+    torrent_job,
 };
 #[cfg(test)]
 use record::{action_for_error, recovery_action};
@@ -714,6 +716,173 @@ impl Session {
             .filter(|record| created_ids.contains(&record.id))
             .map(|record| record.view.clone())
             .collect())
+    }
+
+    /// Enqueues a multi-source / Metalink file download backed by concurrent
+    /// extent striping (FP-153).
+    pub(crate) fn enqueue_multi_source_for(
+        &self,
+        draft: MultiSourceDraft,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        if draft.mirrors.is_empty() {
+            return Err("Add at least one mirror address.".into());
+        }
+        if draft.mirrors.len() > fetchpath_core::MAX_MIRRORS {
+            return Err(format!(
+                "A multi-source download supports at most {} mirrors.",
+                fetchpath_core::MAX_MIRRORS
+            ));
+        }
+        let mut mirrors = Vec::with_capacity(draft.mirrors.len());
+        for mirror in draft.mirrors {
+            let url = validated_source(&mirror.url)?;
+            mirrors.push(PersistedMirror {
+                url,
+                priority: mirror.priority,
+                location: mirror.location,
+            });
+        }
+        let destination = validated_destination(&draft.destination)?;
+        let checksum = match draft.checksum.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let piece_sha256s = draft
+            .piece_sha256s
+            .into_iter()
+            .map(|digest| {
+                normalize_sha256(&digest).ok_or_else(|| {
+                    "Each piece checksum must be a 64-character SHA-256 hex digest.".to_string()
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let spec = MultiSourceSpec {
+            mirrors,
+            expected_bytes: draft.expected_bytes,
+            piece_length: draft.piece_length,
+            piece_sha256s,
+        };
+        let mut record =
+            QueueRecord::new_multi_source(spec, destination, draft.not_before_ms, checksum)?;
+        record.apply(origin);
+        let id = record.id.clone();
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        self.reconcile_locked(&mut state);
+        state.records.push(record);
+        self.reconcile_locked(&mut state);
+        self.save_locked(&mut state)?;
+        Ok(find_record(&state, &id)?.view.clone())
+    }
+
+    /// Parses a local Metalink 4 (`.meta4` / `.metalink`) file under bounded
+    /// XML limits and enqueues the selected entry for concurrent striping (FP-153).
+    pub(crate) fn enqueue_metalink_file_for(
+        &self,
+        source: &Path,
+        destination: &str,
+        file_index: Option<usize>,
+        not_before_ms: Option<u64>,
+        checksum_override: Option<String>,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        if !source.is_absolute() {
+            return Err("Choose a Metalink file by its full path.".into());
+        }
+        let limits = fetchpath_core::ParseLimits::default();
+        let attributes =
+            fs::symlink_metadata(source).map_err(|_| "That Metalink file could not be read.")?;
+        let valid_ext = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.ends_with(".meta4") || lower.ends_with(".metalink")
+            });
+        if !attributes.file_type().is_file()
+            || attributes.len() > limits.max_bytes as u64
+            || !valid_ext
+        {
+            return Err("Choose a regular .meta4 or .metalink file of at most 4 MiB.".into());
+        }
+        let bytes = fs::read(source).map_err(|_| "That Metalink file could not be read.")?;
+        if bytes.len() > limits.max_bytes {
+            return Err("Choose a Metalink file of at most 4 MiB.".into());
+        }
+        let document = fetchpath_core::parse_metalink(&bytes).map_err(|error| error.to_string())?;
+        if document.files.is_empty() {
+            return Err("metalink.malformed: Metalink document contains no files.".into());
+        }
+        let index = file_index.unwrap_or(0);
+        let entry = document.files.get(index).ok_or_else(|| {
+            format!(
+                "metalink.invalid_file_index: file_index {index} is out of range ({} file(s) in document).",
+                document.files.len()
+            )
+        })?;
+        let mut mirrors = Vec::new();
+        for candidate in entry.mirrors_by_priority() {
+            if mirrors.len() >= fetchpath_core::MAX_MIRRORS {
+                break;
+            }
+            if let Ok(valid_url) = validated_source(&candidate.url) {
+                mirrors.push(PersistedMirror {
+                    url: valid_url,
+                    priority: candidate.priority.unwrap_or(100),
+                    location: candidate.location.clone(),
+                });
+            }
+        }
+        if mirrors.is_empty() {
+            return Err(
+                "metalink.no_usable_mirrors: Metalink entry has no supported HTTP or HTTPS mirrors."
+                    .into(),
+            );
+        }
+        let override_sha = match checksum_override.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let meta_sha = entry.expected_sha256().map(str::to_owned);
+        let checksum = match (override_sha, meta_sha) {
+            (Some(supplied), Some(declared)) if supplied != declared => {
+                return Err(
+                    "integrity.checksum_conflict: supplied SHA-256 does not match the Metalink file's SHA-256."
+                        .into(),
+                );
+            }
+            (Some(supplied), _) => Some(supplied),
+            (None, declared) => declared,
+        };
+        let (piece_length, piece_sha256s) = match entry.pieces.as_ref() {
+            Some(pieces) => {
+                let mut hashes = Vec::with_capacity(pieces.piece_count());
+                for idx in 0..pieces.piece_count() {
+                    if let Some(digest) = pieces.piece_hash(idx) {
+                        let mut hex = String::with_capacity(64);
+                        for byte in digest {
+                            use std::fmt::Write as _;
+                            let _ = write!(&mut hex, "{byte:02x}");
+                        }
+                        hashes.push(hex);
+                    }
+                }
+                (Some(pieces.piece_length()), hashes)
+            }
+            None => (None, Vec::new()),
+        };
+        self.enqueue_multi_source_for(
+            MultiSourceDraft {
+                mirrors,
+                destination: destination.to_owned(),
+                not_before_ms,
+                checksum,
+                expected_bytes: entry.size,
+                piece_length,
+                piece_sha256s,
+            },
+            origin,
+        )
     }
 
     pub fn inspect_media(&self, source: &str) -> Result<MediaInspection, String> {
@@ -1458,6 +1627,8 @@ impl Session {
             record.view.source = record.display_url.clone();
             record.restart_url = restartable_url(&url);
             record.live_url = Some(url);
+            record.live_multi_source = None;
+            record.persisted_multi_source = None;
             record.live_context = RequestContext::default();
             if let Some(credential_ref) = record.credential_ref.take()
                 && let Some(store) = self.browser_store.as_ref()
@@ -1501,12 +1672,7 @@ impl Session {
                     tools,
                 ))
             } else {
-                JobHandle::File(file_job(
-                    live_url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )?)
+                JobHandle::File(file_job_for_record(record, live_url)?)
             });
             record.not_before_ms = None;
             record.finished_at_ms = None;
@@ -1631,12 +1797,7 @@ impl Session {
             // A recoverable job validates the retained checkpoint against the
             // source before reusing a single byte of it, so a source that
             // changed while paused restarts instead of splicing.
-            record.job = Some(JobHandle::File(file_job(
-                url,
-                record.destination.clone(),
-                record.live_context.clone(),
-                record.view.expected_sha256.as_deref(),
-            )?));
+            record.job = Some(JobHandle::File(file_job_for_record(record, url)?));
         }
         record.view.state = "queued".into();
         record.view.error = None;
@@ -1768,14 +1929,9 @@ impl Session {
                     )),
                 // A recoverable job validates any retained checkpoint against
                 // the source before reusing a byte of it.
-                None => file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )
-                .map(JobHandle::File)
-                .map_err(|_| ("failed", UNREADABLE_CHECKSUM, "check_checksum")),
+                None => file_job_for_record(record, url)
+                    .map(JobHandle::File)
+                    .map_err(|_| ("failed", UNREADABLE_CHECKSUM, "check_checksum")),
             },
         };
         match prepared {
@@ -2492,14 +2648,7 @@ impl Session {
                         ))
                     })
                 } else {
-                    file_job(
-                        url,
-                        record.destination.clone(),
-                        record.live_context.clone(),
-                        record.view.expected_sha256.as_deref(),
-                    )
-                    .ok()
-                    .map(JobHandle::File)
+                    file_job_for_record(record, url).ok().map(JobHandle::File)
                 };
                 record.view.state = if record.not_before_ms.is_some_and(|due| due > now_ms()) {
                     "scheduled".into()
@@ -2701,12 +2850,7 @@ impl Session {
                     record.view.action = Some("edit_link".into());
                     continue;
                 };
-                match file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                ) {
+                match file_job_for_record(record, url) {
                     Ok(job) => record.job = Some(JobHandle::File(job)),
                     Err(message) => {
                         record.view.waiting_for_space = false;
@@ -2866,14 +3010,7 @@ impl Session {
                     tools,
                 )))
             } else {
-                file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )
-                .ok()
-                .map(JobHandle::File)
+                file_job_for_record(record, url).ok().map(JobHandle::File)
             };
             record.not_before_ms = Some(due_at);
             record.retry_at_ms = Some(due_at);

@@ -1422,3 +1422,439 @@ fn queue_enforces_per_host_fairness_and_optional_per_host_cap() {
     srv_a.join().unwrap();
     srv_b.join().unwrap();
 }
+
+fn spawn_range_mirror(
+    body: Vec<u8>,
+    corrupt_byte_offset: Option<usize>,
+    hits: Arc<std::sync::atomic::AtomicUsize>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let mut range: Option<(usize, usize)> = None;
+                    for line in req.lines() {
+                        if let Some(rest) = line
+                            .strip_prefix("Range: bytes=")
+                            .or_else(|| line.strip_prefix("range: bytes="))
+                            && let Some((a, b)) = rest.trim().split_once('-')
+                            && let (Ok(start), Ok(end)) = (a.parse::<usize>(), b.parse::<usize>())
+                        {
+                            range = Some((start, end.min(body.len().saturating_sub(1))));
+                        }
+                    }
+                    hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let mut slice = if let Some((start, end)) = range {
+                        body[start..=end].to_vec()
+                    } else {
+                        body.clone()
+                    };
+                    let slice_start = range.map_or(0, |(s, _)| s);
+                    if let Some(bad) = corrupt_byte_offset
+                        && bad >= slice_start
+                        && bad < slice_start + slice.len()
+                    {
+                        slice[bad - slice_start] ^= 0xff;
+                    }
+                    let header = if let Some((start, end)) = range {
+                        format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            body.len(),
+                            slice.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            slice.len()
+                        )
+                    };
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&slice);
+                    let _ = stream.flush();
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (format!("http://{addr}/payload.bin"), handle)
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(data))
+}
+
+#[test]
+fn multi_source_mirrors_stripe_concurrently_and_repair_corrupt_mirror_through_engine() {
+    use fetchpath_protocol::MirrorInput;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let destination = dir.path().join("striped.bin");
+
+    let piece_len = 64 * 1024usize;
+    let payload: Vec<u8> = (0..(piece_len * 3))
+        .map(|i| ((i.wrapping_mul(31) ^ (i >> 5)) & 0xff) as u8)
+        .collect();
+    let full_sha = sha256_hex(&payload);
+    let piece_hashes: Vec<String> = payload.chunks(piece_len).map(sha256_hex).collect();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits_bad = Arc::new(AtomicUsize::new(0));
+    let hits_good1 = Arc::new(AtomicUsize::new(0));
+    let hits_good2 = Arc::new(AtomicUsize::new(0));
+
+    let (url_bad, srv_bad) = spawn_range_mirror(
+        payload.clone(),
+        Some(128),
+        Arc::clone(&hits_bad),
+        Arc::clone(&stop),
+    );
+    let (url_good1, srv_good1) = spawn_range_mirror(
+        payload.clone(),
+        None,
+        Arc::clone(&hits_good1),
+        Arc::clone(&stop),
+    );
+    let (url_good2, srv_good2) = spawn_range_mirror(
+        payload.clone(),
+        None,
+        Arc::clone(&hits_good2),
+        Arc::clone(&stop),
+    );
+
+    let engine = open_transfer(&queue_path);
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::Mirrors {
+                            mirrors: vec![
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_bad).unwrap(),
+                                    priority: Some(1),
+                                    location: Some("us".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_good1).unwrap(),
+                                    priority: Some(2),
+                                    location: Some("eu".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_good2).unwrap(),
+                                    priority: Some(3),
+                                    location: Some("ap".into()),
+                                },
+                            ],
+                            expected_bytes: Some(payload.len() as u64),
+                            piece_length: Some(piece_len as u64),
+                            piece_sha256s: piece_hashes,
+                        },
+                        destination: DestinationIntent {
+                            path: destination.display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: None,
+                        expected_sha256: Some(full_sha.clone()),
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut final_job = created;
+    while Instant::now() < deadline {
+        final_job = jobs(&engine).into_iter().next().unwrap();
+        if final_job.state.is_terminal() || final_job.state == JobState::Failed {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    srv_bad.join().unwrap();
+    srv_good1.join().unwrap();
+    srv_good2.join().unwrap();
+
+    assert_eq!(final_job.state, JobState::Completed, "job: {final_job:?}");
+    assert_eq!(
+        final_job.observed_sha256.as_deref(),
+        Some(full_sha.as_str())
+    );
+    assert_eq!(std::fs::read(&destination).unwrap(), payload);
+    assert!(
+        hits_good1.load(Ordering::Relaxed) >= 1 && hits_good2.load(Ordering::Relaxed) >= 1,
+        "both healthy mirrors should serve extents (good1={}, good2={})",
+        hits_good1.load(Ordering::Relaxed),
+        hits_good2.load(Ordering::Relaxed)
+    );
+}
+
+#[test]
+fn metalink_file_creates_striped_verified_job_through_engine() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let destination = dir.path().join("release.bin");
+    let meta_path = dir.path().join("release.meta4");
+
+    let piece_len = 64 * 1024usize;
+    let payload: Vec<u8> = (0..(piece_len * 2))
+        .map(|i| ((i.wrapping_mul(17) + 9) & 0xff) as u8)
+        .collect();
+    let full_sha = sha256_hex(&payload);
+    let piece_hashes: Vec<String> = payload.chunks(piece_len).map(sha256_hex).collect();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits1 = Arc::new(AtomicUsize::new(0));
+    let hits2 = Arc::new(AtomicUsize::new(0));
+    let (url1, srv1) =
+        spawn_range_mirror(payload.clone(), None, Arc::clone(&hits1), Arc::clone(&stop));
+    let (url2, srv2) =
+        spawn_range_mirror(payload.clone(), None, Arc::clone(&hits2), Arc::clone(&stop));
+
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="release.bin">
+    <size>{}</size>
+    <hash type="sha-256">{full_sha}</hash>
+    <pieces length="{piece_len}" type="sha-256">
+      <hash>{}</hash>
+      <hash>{}</hash>
+    </pieces>
+    <url priority="1" location="us">{url1}</url>
+    <url priority="2" location="eu">{url2}</url>
+  </file>
+</metalink>"#,
+        payload.len(),
+        piece_hashes[0],
+        piece_hashes[1]
+    );
+    std::fs::write(&meta_path, xml).unwrap();
+
+    let engine = open_transfer(&queue_path);
+
+    // Conflicting checksum override must fail closed before queuing.
+    let conflict = engine
+        .execute(&CommandEnvelope::new(
+            client(),
+            Command::CreateJob {
+                request: JobRequest::File {
+                    input: JobInput::MetalinkFile {
+                        path: meta_path.display().to_string(),
+                        file_index: Some(0),
+                    },
+                    destination: DestinationIntent {
+                        path: destination.display().to_string(),
+                        conflict: ConflictPolicy::Ask,
+                    },
+                    not_before: None,
+                    expected_sha256: Some("00".repeat(32)),
+                },
+            },
+        ))
+        .unwrap_err();
+    assert_eq!(code(&conflict), "input.invalid_request");
+
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::MetalinkFile {
+                            path: meta_path.display().to_string(),
+                            file_index: Some(0),
+                        },
+                        destination: DestinationIntent {
+                            path: destination.display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: None,
+                        expected_sha256: None,
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut final_job = created;
+    while Instant::now() < deadline {
+        final_job = jobs(&engine).into_iter().next().unwrap();
+        if final_job.state.is_terminal() || final_job.state == JobState::Failed {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    srv1.join().unwrap();
+    srv2.join().unwrap();
+
+    assert_eq!(final_job.state, JobState::Completed, "job: {final_job:?}");
+    assert_eq!(
+        final_job.observed_sha256.as_deref(),
+        Some(full_sha.as_str())
+    );
+    assert_eq!(std::fs::read(&destination).unwrap(), payload);
+}
+
+#[test]
+fn agent_and_device_refused_metalink_file_and_credentialed_mirrors() {
+    use fetchpath_protocol::MirrorInput;
+    use fetchpath_protocol::principal::{AgentName, Principal};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let engine_core = Engine::new(Arc::new(fixture_session(queue_path, 3, None).unwrap()));
+    let agent = InProcessClient::manual(Arc::clone(&engine_core))
+        .with_principal(Principal::Agent(AgentName::try_from("helper").unwrap()));
+    let device =
+        InProcessClient::manual(Arc::clone(&engine_core)).with_principal(Principal::Device(
+            fetchpath_protocol::principal::DeviceId::try_from("device01".to_owned()).unwrap(),
+        ));
+
+    let metalink_cmd = Command::CreateJob {
+        request: JobRequest::File {
+            input: JobInput::MetalinkFile {
+                path: dir.path().join("release.meta4").display().to_string(),
+                file_index: None,
+            },
+            destination: DestinationIntent {
+                path: dir.path().join("out.bin").display().to_string(),
+                conflict: ConflictPolicy::Ask,
+            },
+            not_before: None,
+            expected_sha256: None,
+        },
+    };
+    let cred_mirrors_cmd = Command::CreateJob {
+        request: JobRequest::File {
+            input: JobInput::Mirrors {
+                mirrors: vec![MirrorInput {
+                    url: SensitiveUrl::try_from(
+                        "https://user:secret@mirror.example.test/file.bin".to_owned(),
+                    )
+                    .unwrap(),
+                    priority: Some(1),
+                    location: None,
+                }],
+                expected_bytes: None,
+                piece_length: None,
+                piece_sha256s: Vec::new(),
+            },
+            destination: DestinationIntent {
+                path: dir.path().join("out2.bin").display().to_string(),
+                conflict: ConflictPolicy::Ask,
+            },
+            not_before: None,
+            expected_sha256: None,
+        },
+    };
+
+    for (principal_client, expected_meta_code) in [
+        (&agent, "policy.not_permitted"),
+        (&device, "policy.credentials_not_allowed"),
+    ] {
+        let err1 = principal_client
+            .execute(&CommandEnvelope::new(client(), metalink_cmd.clone()))
+            .unwrap_err();
+        assert_eq!(code(&err1), expected_meta_code);
+        let err2 = principal_client
+            .execute(&CommandEnvelope::new(client(), cred_mirrors_cmd.clone()))
+            .unwrap_err();
+        assert_eq!(code(&err2), "policy.credentials_not_allowed");
+    }
+}
+
+#[test]
+fn multi_source_queue_persistence_strips_signed_mirrors_and_preserves_public_mirrors() {
+    use fetchpath_protocol::MirrorInput;
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let future = Timestamp::from_unix_ms(Timestamp::now().unix_ms() + 3_600_000);
+
+    let engine = open(&queue_path);
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::Mirrors {
+                            mirrors: vec![
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(
+                                        "https://signed.example.test/pkg.bin?token=topsecret123"
+                                            .to_owned(),
+                                    )
+                                    .unwrap(),
+                                    priority: Some(1),
+                                    location: Some("us".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(
+                                        "https://public.example.test/pkg.bin".to_owned(),
+                                    )
+                                    .unwrap(),
+                                    priority: Some(2),
+                                    location: Some("eu".into()),
+                                },
+                            ],
+                            expected_bytes: Some(131_072),
+                            piece_length: None,
+                            piece_sha256s: Vec::new(),
+                        },
+                        destination: DestinationIntent {
+                            path: dir.path().join("pkg.bin").display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: Some(future),
+                        expected_sha256: Some("ab".repeat(32)),
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+    assert_eq!(created.state, JobState::Queued);
+    assert!(created.not_before.is_some());
+    drop(engine);
+
+    let persisted = std::fs::read_to_string(&queue_path).unwrap();
+    assert!(
+        !persisted.contains("topsecret123"),
+        "signed mirror query must never be written to queue persistence"
+    );
+    assert!(persisted.contains("https://public.example.test/pkg.bin"));
+    assert!(
+        persisted.contains("\"publicOrigin\": false")
+            || !persisted.contains("\"publicOrigin\": true")
+    );
+
+    let reopened = open(&queue_path);
+    let listed = jobs(&reopened);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].job_id, created.job_id);
+    assert_eq!(listed[0].state, JobState::Queued);
+    assert!(listed[0].not_before.is_some());
+}

@@ -4933,7 +4933,7 @@
         "FP-147",
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "modelTier": "terra-medium",
@@ -4954,7 +4954,9 @@
       ],
       "acceptance": "Replaces single-mirror sequential MAX_CONCURRENT_MIRROR_ATTEMPTS=1 with concurrent multi-mirror striping on the unified extent planner; bad pieces are localized and selectively repaired from healthy mirrors when trusted PieceMap is present, and conservative whole-file restart applies for final-hash-only; exposed through fetchpath-session and fetchpath-protocol.",
       "verification": "Corrupt/slow/offline multi-mirror striping tests, selective piece repair tests, and session integration tests.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-154",

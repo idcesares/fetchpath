@@ -26,7 +26,8 @@ pub use share::RelayPlan;
 
 use crate::policy::{self, RateWindow};
 use crate::{
-    JobDraft, MediaDraft, Origin, Session, TorrentDraft, TorrentPolicy, error_code, now_ms, wire,
+    JobDraft, MediaDraft, MultiSourceDraft, Origin, PersistedMirror, Session, TorrentDraft,
+    TorrentPolicy, error_code, now_ms, wire,
 };
 use fetchpath_protocol::client::{EngineClient, EventStream, StreamItem, Subscription};
 use fetchpath_protocol::command::{
@@ -580,17 +581,19 @@ impl Engine {
         expected_sha256: &Option<String>,
         media: bool,
     ) -> Result<DestinationIntent, ProtocolError> {
-        let JobInput::Url { url } = source else {
-            return Ok(destination.clone());
+        let url = match source {
+            JobInput::Url { url } => url.expose(),
+            JobInput::Mirrors { mirrors, .. } => {
+                let Some(first) = mirrors.first() else {
+                    return Ok(destination.clone());
+                };
+                first.url.expose()
+            }
+            _ => return Ok(destination.clone()),
         };
         let path = self
             .session
-            .apply_rules(
-                url.expose(),
-                &destination.path,
-                expected_sha256.as_deref(),
-                media,
-            )
+            .apply_rules(url, &destination.path, expected_sha256.as_deref(), media)
             .map_err(ruled)?;
         Ok(DestinationIntent {
             path,
@@ -715,27 +718,66 @@ impl Engine {
                     let destination =
                         &self.ruled_destination(source, destination, expected_sha256, false)?;
                     let origin = self.origin(principal, source, destination)?;
-                    let JobInput::Url { url } = source else {
-                        return Err(unsupported("Creating a job from a stored request"));
-                    };
                     if destination.conflict != ConflictPolicy::Ask {
                         return Err(unsupported("Replacing an existing file"));
                     }
-                    let created = session
-                        .enqueue_for(
-                            vec![JobDraft {
-                                url: url.expose().to_owned(),
-                                destination: destination.path.clone(),
-                                not_before_ms: not_before.map(millis).transpose()?,
-                                checksum: expected_sha256.clone(),
-                            }],
-                            &origin,
-                        )
-                        .map_err(input)?;
-                    let job = created
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| input("The download was not queued.".into()))?;
+                    let due = not_before.map(millis).transpose()?;
+                    let job = match source {
+                        JobInput::Url { url } => {
+                            let created = session
+                                .enqueue_for(
+                                    vec![JobDraft {
+                                        url: url.expose().to_owned(),
+                                        destination: destination.path.clone(),
+                                        not_before_ms: due,
+                                        checksum: expected_sha256.clone(),
+                                    }],
+                                    &origin,
+                                )
+                                .map_err(input)?;
+                            created
+                                .into_iter()
+                                .next()
+                                .ok_or_else(|| input("The download was not queued.".into()))?
+                        }
+                        JobInput::Mirrors {
+                            mirrors,
+                            expected_bytes,
+                            piece_length,
+                            piece_sha256s,
+                        } => session
+                            .enqueue_multi_source_for(
+                                MultiSourceDraft {
+                                    mirrors: mirrors
+                                        .iter()
+                                        .map(|mirror| PersistedMirror {
+                                            url: mirror.url.expose().to_owned(),
+                                            priority: mirror.priority.unwrap_or(100),
+                                            location: mirror.location.clone(),
+                                        })
+                                        .collect(),
+                                    destination: destination.path.clone(),
+                                    not_before_ms: due,
+                                    checksum: expected_sha256.clone(),
+                                    expected_bytes: *expected_bytes,
+                                    piece_length: *piece_length,
+                                    piece_sha256s: piece_sha256s.clone(),
+                                },
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        JobInput::MetalinkFile { path, file_index } => session
+                            .enqueue_metalink_file_for(
+                                std::path::Path::new(path),
+                                &destination.path,
+                                *file_index,
+                                due,
+                                expected_sha256.clone(),
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        _ => return Err(unsupported("Creating a job from a stored request")),
+                    };
                     self.created(principal);
                     Ok(Outcome::Job(job.job_id))
                 }

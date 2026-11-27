@@ -530,6 +530,17 @@ pub enum JobRequest {
     },
 }
 
+/// One mirror source supplied in a multi-source `JobInput::Mirrors` request (FP-153).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MirrorInput {
+    pub url: SensitiveUrl,
+    /// Lower advisory priority is preferred; measured behavior overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
 /// Where a job's bytes come from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -546,6 +557,24 @@ pub enum JobInput {
     /// secret stays where it is stored.
     CredentialRef {
         credential_ref: CredentialRef,
+    },
+    /// Multi-source download across explicit HTTP(S) mirrors with optional
+    /// trusted SHA-256 piece hashes for concurrent striping and selective repair (FP-153).
+    Mirrors {
+        mirrors: Vec<MirrorInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        piece_length: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        piece_sha256s: Vec<String>,
+    },
+    /// A local Metalink 4 (`.meta4`) XML file whose file entry supplies mirror
+    /// URLs and optional trusted whole-file/piece SHA-256 hashes (FP-153).
+    MetalinkFile {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_index: Option<usize>,
     },
 }
 

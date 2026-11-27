@@ -367,6 +367,7 @@ fn an_unreadable_saved_checksum_fails_closed_after_a_restart() {
         provenance_marked: false,
         priority: fetchpath_protocol::JobPriority::Normal,
         max_bytes_per_second: None,
+        multi_source: None,
         view,
     };
     let restored = QueueRecord::restore(saved, now_ms(), None, None, Path::new("queue-v1.json"));
@@ -376,6 +377,44 @@ fn an_unreadable_saved_checksum_fails_closed_after_a_restart() {
     );
     assert_eq!(restored.view.state, "failed");
     assert_eq!(restored.view.action.as_deref(), Some("check_checksum"));
+}
+
+#[test]
+fn multi_source_debug_redacts_query_fragment_and_userinfo() {
+    let secret_url =
+        "https://alice:hunter2@mirror.example.test/release.bin?token=signed-secret#frag-secret";
+    let mirror = PersistedMirror {
+        url: secret_url.to_owned(),
+        priority: 1,
+        location: Some("us".into()),
+    };
+    let spec = MultiSourceSpec {
+        mirrors: vec![mirror.clone()],
+        expected_bytes: Some(128),
+        piece_length: None,
+        piece_sha256s: Vec::new(),
+    };
+    let draft = MultiSourceDraft {
+        mirrors: vec![mirror.clone()],
+        destination: "C:\\Downloads\\release.bin".into(),
+        not_before_ms: None,
+        checksum: None,
+        expected_bytes: Some(128),
+        piece_length: None,
+        piece_sha256s: Vec::new(),
+    };
+    for rendered in [
+        format!("{mirror:?}"),
+        format!("{spec:?}"),
+        format!("{draft:?}"),
+    ] {
+        for secret in ["alice", "hunter2", "signed-secret", "frag-secret"] {
+            assert!(
+                !rendered.contains(secret),
+                "debug output leaked `{secret}`: {rendered}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Atomic JSON persistence for `queue.json` and `engine-v1.json`.
 
 use crate::durable::{DurableEngine, RecordDurable};
-use crate::types::{Approval, JobSnapshot, TorrentPolicy, is_false};
+use crate::types::{Approval, JobSnapshot, MultiSourceSpec, TorrentPolicy, is_false};
 use crate::{ENGINE_SCHEMA_VERSION, QUEUE_SCHEMA_VERSION, QueueState};
 use fetchpath_protocol::model::JobPriority;
 use fetchpath_protocol::principal::Principal;
@@ -69,6 +69,8 @@ pub(crate) struct PersistedRecord {
     pub(crate) priority: JobPriority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_bytes_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) multi_source: Option<MultiSourceSpec>,
     pub(crate) view: JobSnapshot,
 }
 
@@ -146,6 +148,7 @@ pub(crate) fn write_queue(
                 provenance_marked: record.provenance_marked,
                 priority: record.priority,
                 max_bytes_per_second: record.max_bytes_per_second,
+                multi_source: record.persisted_multi_source.clone(),
                 view: record.view.clone(),
             })
             .collect(),

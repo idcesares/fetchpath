@@ -174,6 +174,34 @@ fn every_command() -> Vec<Command> {
             },
         },
         Command::CreateJob {
+            request: JobRequest::File {
+                input: JobInput::Mirrors {
+                    mirrors: vec![MirrorInput {
+                        url: secret_url(),
+                        priority: Some(10),
+                        location: Some("us".into()),
+                    }],
+                    expected_bytes: Some(262_144),
+                    piece_length: Some(131_072),
+                    piece_sha256s: vec!["ab".repeat(32), "cd".repeat(32)],
+                },
+                destination: destination(),
+                not_before: None,
+                expected_sha256: Some("ab".repeat(32)),
+            },
+        },
+        Command::CreateJob {
+            request: JobRequest::File {
+                input: JobInput::MetalinkFile {
+                    path: "C:\\Users\\person\\Downloads\\release.meta4".into(),
+                    file_index: Some(0),
+                },
+                destination: destination(),
+                not_before: None,
+                expected_sha256: None,
+            },
+        },
+        Command::CreateJob {
             request: JobRequest::Media {
                 input: JobInput::CredentialRef {
                     credential_ref: id("0b7f4a4e-1e1f-4c52-9d4e-6a3b2c1d0e9f"),

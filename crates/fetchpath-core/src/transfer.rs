@@ -104,6 +104,7 @@ pub fn download_with_faults(
                         expected,
                         observed: record.local_sha256.clone(),
                         published: Some(request.destination.clone()),
+                        staging: None,
                     });
                 }
                 return Ok(completed(&request, record, None));
@@ -128,11 +129,15 @@ pub fn download_with_faults(
                     ));
                 }
                 if let Some(expected) = mismatch(&request, &record.local_sha256) {
-                    let _ = store.remove_all();
+                    let staging = store
+                        .remove_all()
+                        .err()
+                        .map(|_| store.staging().to_path_buf());
                     return Err(DownloadError::ChecksumMismatch {
                         expected,
                         observed: record.local_sha256.clone(),
                         published: None,
+                        staging,
                     });
                 }
                 return publish(&request, &store, record, faults);
@@ -257,11 +262,15 @@ pub fn download_with_faults(
     let digest = attempt.digest;
     if let Some(expected) = mismatch(&request, &digest) {
         // Known-bad bytes are discarded, not retained for a resume to build on.
-        let _ = store.remove_all();
+        let staging = store
+            .remove_all()
+            .err()
+            .map(|_| store.staging().to_path_buf());
         return Err(DownloadError::ChecksumMismatch {
             expected,
             observed: digest,
             published: None,
+            staging,
         });
     }
     // `attempt.headers.etag` carries the already-validated strong validator
@@ -1324,10 +1333,12 @@ mod tests {
                 expected,
                 observed,
                 published,
+                staging,
             } => {
                 assert_eq!(expected, wrong);
                 assert_eq!(observed, sha256_hex(&body));
                 assert_eq!(published, None);
+                assert_eq!(staging, None);
             }
             other => panic!("expected a checksum mismatch, got {other:?}"),
         }
