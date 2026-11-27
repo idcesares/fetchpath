@@ -2060,6 +2060,17 @@ fn from_download_error(error: DownloadError) -> VerifiedDownloadError {
                 staging: None,
             }
         }
+        rejected @ DownloadError::SecurityRejected { .. } => {
+            let staging = match &rejected {
+                DownloadError::SecurityRejected { staging, .. } => staging.clone(),
+                _ => None,
+            };
+            VerifiedDownloadError::MirrorsExhausted {
+                detail: rejected.to_string(),
+                mirrors: Vec::new(),
+                staging,
+            }
+        }
     }
 }
 

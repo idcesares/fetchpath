@@ -6,6 +6,11 @@
 //! transport types; every client reaches it through `fetchpath-protocol`.
 
 pub use fetchpath_browser_inbox as browser_inbox;
+pub use fetchpath_core::{
+    Authentication, CompatibilityCapabilities, CompatibilityContext, CompatibilityProtocol,
+    CredentialSecret,
+};
+mod compat_store;
 mod durable;
 pub mod engine;
 pub mod lan;
@@ -71,8 +76,8 @@ use std::time::Duration;
 use validation::published_inside;
 use validation::{
     display_url, is_media_page, redact_userinfo, restartable_url, torrent_metadata_path,
-    unique_browser_destination, validated_destination, validated_source,
-    validated_torrent_destination, validated_torrent_source,
+    unique_browser_destination, validated_compatibility_source, validated_destination,
+    validated_source, validated_torrent_destination, validated_torrent_source,
 };
 
 const QUEUE_SCHEMA_VERSION: u32 = 2;
@@ -101,6 +106,7 @@ pub struct Session {
     /// True when the stored settings file had to be repaired on load.
     settings_repaired: bool,
     browser_store: Option<BridgeStore>,
+    compat_store: compat_store::CompatCredentialStore,
     browser_download_dir: Option<PathBuf>,
     media_tools: Mutex<Option<MediaTools>>,
     /// The ledger, the event log and the subscribers (FP-051). Locked after
@@ -246,6 +252,7 @@ impl Session {
         let browser_store = state_path
             .parent()
             .map(|parent| BridgeStore::new(parent.to_path_buf()));
+        let compat_store = compat_store::CompatCredentialStore::for_state_path(Some(&state_path));
         let settings_path = state_path.with_file_name("settings-v1.json");
         let agents_path = state_path.with_file_name(policy::AGENTS_FILE);
         let loaded = settings::load(&settings_path);
@@ -267,6 +274,7 @@ impl Session {
                             saved,
                             now,
                             browser_store.as_ref(),
+                            Some(&compat_store),
                             media_tools.as_ref(),
                             &state_path,
                         )
@@ -299,6 +307,7 @@ impl Session {
             settings: Mutex::new(stored),
             settings_repaired: loaded.repaired,
             browser_store,
+            compat_store,
             browser_download_dir,
             media_tools: Mutex::new(media_tools),
             durable: Mutex::new(Durable {
@@ -342,6 +351,7 @@ impl Session {
             settings: Mutex::new(stored),
             settings_repaired: false,
             browser_store: None,
+            compat_store: compat_store::CompatCredentialStore::for_state_path(None),
             browser_download_dir: None,
             media_tools: Mutex::new(None),
             durable: Mutex::new(Durable::default()),
@@ -716,6 +726,90 @@ impl Session {
             .filter(|record| created_ids.contains(&record.id))
             .map(|record| record.view.clone())
             .collect())
+    }
+
+    /// Registers explicit FTP, FTPS, or SFTP transport credentials and trust
+    /// settings in the sealed credential store and returns an opaque
+    /// `CredentialRef` for use with `JobInput::CredentialRef` (FP-154).
+    ///
+    /// Credentials are validated eagerly (refusing embedded URL userinfo,
+    /// missing SFTP `known_hosts`, or invalid protocol/auth combinations) and
+    /// are never persisted in plaintext or logged.
+    pub fn register_compatibility_credential(
+        &self,
+        url: &str,
+        context: CompatibilityContext,
+    ) -> Result<fetchpath_protocol::CredentialRef, String> {
+        let url = validated_compatibility_source(url)?;
+        fetchpath_core::validate_compatibility_request(&url, &context)
+            .map_err(|error| error.to_string())?;
+        let id = self.compat_store.store(url, &context)?;
+        fetchpath_protocol::CredentialRef::try_from(id)
+    }
+
+    /// Enqueues a file download backed by an opaque sealed `CredentialRef`
+    /// (compatibility FTP/FTPS/SFTP credentials or a browser capture secret).
+    pub(crate) fn enqueue_credential_ref_for(
+        &self,
+        credential_ref: &str,
+        destination: &str,
+        not_before_ms: Option<u64>,
+        checksum: Option<String>,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        let (url, context) = if let Ok((url, compat)) = self.compat_store.load(credential_ref) {
+            let url = validated_compatibility_source(&url)?;
+            fetchpath_core::validate_compatibility_request(&url, &compat)
+                .map_err(|err| err.to_string())?;
+            (
+                url,
+                RequestContext::default()
+                    .with_compatibility(compat)
+                    .with_credential_id(credential_ref.to_owned()),
+            )
+        } else if let Some(secret) = self
+            .browser_store
+            .as_ref()
+            .and_then(|store| store.load_secret(credential_ref).ok())
+        {
+            let url = validated_source(&secret.url)?;
+            let ctx = RequestContext::new(secret.cookie_lines, secret.referer)
+                .map_err(|_| "The stored browser context could not be read.".to_string())?;
+            (url, ctx)
+        } else {
+            return Err("The stored credential reference is missing or cannot be unlocked.".into());
+        };
+        let destination = validated_destination(destination)?;
+        let checksum = match checksum.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let mut record = QueueRecord::new_with_context(
+            url,
+            destination,
+            not_before_ms,
+            Some(credential_ref.to_owned()),
+            context,
+            checksum,
+        );
+        record.apply(origin);
+        let id = record.id.clone();
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if state
+            .records
+            .iter()
+            .any(|existing| existing.credential_ref.as_deref() == Some(credential_ref))
+        {
+            return Err(
+                "That credential reference is already bound to another download. Register a fresh credential reference for each job."
+                    .into(),
+            );
+        }
+        self.reconcile_locked(&mut state);
+        state.records.push(record);
+        self.reconcile_locked(&mut state);
+        self.save_locked(&mut state)?;
+        Ok(find_record(&state, &id)?.view.clone())
     }
 
     /// Enqueues a multi-source / Metalink file download backed by concurrent
@@ -1630,10 +1724,11 @@ impl Session {
             record.live_multi_source = None;
             record.persisted_multi_source = None;
             record.live_context = RequestContext::default();
-            if let Some(credential_ref) = record.credential_ref.take()
-                && let Some(store) = self.browser_store.as_ref()
-            {
-                let _ = store.remove_secret(&credential_ref);
+            if let Some(credential_ref) = record.credential_ref.take() {
+                let _ = self.compat_store.remove(&credential_ref);
+                if let Some(store) = self.browser_store.as_ref() {
+                    let _ = store.remove_secret(&credential_ref);
+                }
             }
         }
         // An unchanged destination keeps an automatic torrent automatic.
@@ -1828,10 +1923,11 @@ impl Session {
                     last_seq: record.durable.last_seq,
                 });
         }
-        if let Some(credential_ref) = record.credential_ref.as_deref()
-            && let Some(store) = self.browser_store.as_ref()
-        {
-            let _ = store.remove_secret(credential_ref);
+        if let Some(credential_ref) = record.credential_ref.as_deref() {
+            let _ = self.compat_store.remove(credential_ref);
+            if let Some(store) = self.browser_store.as_ref() {
+                let _ = store.remove_secret(credential_ref);
+            }
         }
         if let Some(job) = record.job {
             job.cancel();
@@ -2686,9 +2782,11 @@ impl Session {
             }
             if record.view.state == "completed"
                 && let Some(credential_ref) = record.credential_ref.take()
-                && let Some(store) = self.browser_store.as_ref()
             {
-                let _ = store.remove_secret(&credential_ref);
+                let _ = self.compat_store.remove(&credential_ref);
+                if let Some(store) = self.browser_store.as_ref() {
+                    let _ = store.remove_secret(&credential_ref);
+                }
             }
         }
         // A download being stopped at the disk reserve reads as waiting for

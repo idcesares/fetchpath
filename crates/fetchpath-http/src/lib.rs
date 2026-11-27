@@ -27,6 +27,7 @@ pub use single::{SingleTransferError, fetch_single_request};
 pub use compatibility::{
     Authentication, CompatibilityCapabilities, CompatibilityContext, CompatibilityProtocol,
     CompatibilityTransferReport, CredentialSecret, transfer_compatibility,
+    validate_compatibility_request,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

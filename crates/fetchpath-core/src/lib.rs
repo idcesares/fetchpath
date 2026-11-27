@@ -21,8 +21,10 @@ pub(crate) fn storage_code(detail: &str) -> &'static str {
 }
 
 pub use fetchpath_http::{
-    BandwidthPacer, ConnectionPartition, ConnectionPool, CredentialScope, LinkFacts,
-    MIN_BANDWIDTH_BYTES_PER_SECOND, PoolKey, SegmentProgress, TokenBucket,
+    Authentication, BandwidthPacer, CompatibilityCapabilities, CompatibilityContext,
+    CompatibilityProtocol, ConnectionPartition, ConnectionPool, CredentialScope, CredentialSecret,
+    LinkFacts, MIN_BANDWIDTH_BYTES_PER_SECOND, PoolKey, SegmentProgress, TokenBucket,
+    validate_compatibility_request,
 };
 
 /// Looks at an HTTP(S) link's headers without downloading it. Errors carry
@@ -160,6 +162,10 @@ pub struct RequestContext {
     user_agent: Option<String>,
     custom_headers: Vec<(String, String)>,
     proxy: Option<String>,
+    compatibility: Option<CompatibilityContext>,
+    /// Opaque caller-assigned credential reference (e.g. UUID) used to scope
+    /// checkpoint filenames without hashing low-entropy passwords onto disk.
+    credential_id: Option<String>,
 }
 
 impl RequestContext {
@@ -178,6 +184,8 @@ impl RequestContext {
             user_agent: None,
             custom_headers: Vec::new(),
             proxy: None,
+            compatibility: None,
+            credential_id: None,
         })
     }
 
@@ -211,10 +219,32 @@ impl RequestContext {
         Ok(self)
     }
 
+    /// Attaches explicit compatibility transport credentials / trust settings
+    /// (FTP, FTPS, or SFTP, FP-154).
+    pub fn with_compatibility(mut self, compatibility: CompatibilityContext) -> Self {
+        self.compatibility = Some(compatibility);
+        self
+    }
+
+    /// Attaches an opaque non-secret credential identifier (such as a random
+    /// `CredentialRef` UUID) so checkpoint filenames separate accounts without
+    /// hashing passwords or passphrases onto disk.
+    pub fn with_credential_id(mut self, credential_id: impl Into<String>) -> Self {
+        self.credential_id = Some(credential_id.into());
+        self
+    }
+
+    pub fn compatibility(&self) -> Option<&CompatibilityContext> {
+        self.compatibility.as_ref()
+    }
+
     /// True when no credential-bearing context is attached. Used to decide
     /// cache provenance; it must stay consistent with `fingerprint`.
     pub fn is_credential_free(&self) -> bool {
-        self.cookie_lines.is_empty() && self.referer.is_none() && self.custom_headers.is_empty()
+        self.cookie_lines.is_empty()
+            && self.referer.is_none()
+            && self.custom_headers.is_empty()
+            && self.compatibility.is_none()
     }
 
     /// True when an explicit proxy override is attached.
@@ -242,6 +272,48 @@ impl RequestContext {
             digest.update(name.as_bytes());
             digest.update(value.len().to_le_bytes());
             digest.update(value.as_bytes());
+        }
+        if let Some(compat) = &self.compatibility {
+            // Never mix passwords or passphrases into the checkpoint key
+            // fingerprint (it derives visible staging filenames on disk).
+            // Separate contexts using the opaque credential_id and non-secret
+            // account/trust metadata instead.
+            digest.update(b"compat:v2");
+            if let Some(id) = &self.credential_id {
+                digest.update(b"ref");
+                digest.update(id.len().to_le_bytes());
+                digest.update(id.as_bytes());
+            }
+            match &compat.authentication {
+                None => digest.update(b"none"),
+                Some(Authentication::Password { username, .. }) => {
+                    digest.update(b"pass");
+                    digest.update(username.len().to_le_bytes());
+                    digest.update(username.as_bytes());
+                }
+                Some(Authentication::SshKey {
+                    username,
+                    private_key,
+                    ..
+                }) => {
+                    digest.update(b"sshkey");
+                    digest.update(username.len().to_le_bytes());
+                    digest.update(username.as_bytes());
+                    let path = private_key.to_string_lossy();
+                    digest.update(path.len().to_le_bytes());
+                    digest.update(path.as_bytes());
+                }
+            }
+            if let Some(ca) = &compat.tls_ca_pem {
+                digest.update(b"ca");
+                digest.update(Sha256::digest(ca));
+            }
+            if let Some(kh) = &compat.ssh_known_hosts {
+                let path = kh.to_string_lossy();
+                digest.update(b"kh");
+                digest.update(path.len().to_le_bytes());
+                digest.update(path.as_bytes());
+            }
         }
         format!("{:x}", digest.finalize())
     }
@@ -325,13 +397,20 @@ pub enum DownloadError {
         published: Option<PathBuf>,
         staging: Option<PathBuf>,
     },
+    /// Rejected by an explicit authentication, TLS certificate, SSH host-key,
+    /// or URL boundary on a compatibility transport (never retried automatically).
+    SecurityRejected {
+        code: &'static str,
+        detail: String,
+        staging: Option<PathBuf>,
+    },
 }
 impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidUrl => write!(
                 f,
-                "input.invalid_url: only http:// and https:// URLs are supported"
+                "input.invalid_url: only http://, https://, ftp://, ftps://, and sftp:// URLs are supported"
             ),
             Self::InvalidDestination(path) => write!(
                 f,
@@ -393,6 +472,14 @@ impl std::fmt::Display for DownloadError {
                     "integrity.checksum_mismatch: expected sha256 {expected}, but {} holds {observed}",
                     path.display()
                 )?;
+                write_retained(f, staging)
+            }
+            Self::SecurityRejected {
+                code,
+                detail,
+                staging,
+            } => {
+                write!(f, "{code}: {detail}")?;
                 write_retained(f, staging)
             }
         }
@@ -934,6 +1021,7 @@ fn retained_staging(error: &DownloadError) -> Option<PathBuf> {
         | DownloadError::Transport { staging, .. }
         | DownloadError::Storage { staging, .. }
         | DownloadError::ChecksumMismatch { staging, .. }
+        | DownloadError::SecurityRejected { staging, .. }
         | DownloadError::Cancelled { staging } => staging.clone(),
         DownloadError::InvalidUrl | DownloadError::InvalidDestination(_) => None,
     }
@@ -995,6 +1083,39 @@ mod tests {
             RequestContext::new(Vec::new(), Some("https://example.test/".to_owned()))
                 .expect("valid");
         assert!(!with_referer.is_credential_free());
+
+        // Compatibility passwords/passphrases must never influence the checkpoint
+        // fingerprint (which derives visible staging filenames on disk).
+        let ctx_a = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("password-one"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-1");
+        let ctx_b = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("totally-different-password"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-1");
+        let ctx_c = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("password-one"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-2");
+        assert!(!ctx_a.is_credential_free());
+        assert_eq!(ctx_a.fingerprint(), ctx_b.fingerprint());
+        assert_ne!(ctx_a.fingerprint(), ctx_c.fingerprint());
     }
 
     fn temp_dir(label: &str) -> PathBuf {

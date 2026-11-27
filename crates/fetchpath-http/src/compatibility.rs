@@ -32,6 +32,13 @@ impl CredentialSecret {
         Self(value.into())
     }
 
+    /// Exposes the secret for explicit transport authentication or sealed vault
+    /// serialization. Callers must never log or persist the returned slice in
+    /// plaintext.
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+
     fn expose(&self) -> &str {
         &self.0
     }
@@ -110,6 +117,28 @@ pub struct CompatibilityTransferReport {
     pub transferred_bytes: u64,
     pub total_bytes: u64,
     pub resumed_from: u64,
+}
+
+/// Validates a compatibility URL and context eagerly before queueing or
+/// connecting, enforcing scheme, userinfo, auth, TLS CA, and SFTP known_hosts
+/// contracts without performing network I/O.
+pub fn validate_compatibility_request(
+    raw_url: &str,
+    context: &CompatibilityContext,
+) -> Result<CompatibilityProtocol, TransferError> {
+    let (url, protocol) = parse_url(raw_url)?;
+    validate_context(protocol, context)?;
+    if protocol == CompatibilityProtocol::Sftp {
+        let decoded_path = percent_decode_str(url.path())
+            .decode_utf8()
+            .map_err(|_| TransferError::InvalidUrl("the SFTP path is not valid UTF-8".into()))?;
+        if decoded_path.is_empty() || decoded_path == "/" {
+            return Err(TransferError::InvalidUrl(
+                "an SFTP file path is required".into(),
+            ));
+        }
+    }
+    Ok(protocol)
 }
 
 pub fn transfer_compatibility<F, C>(
@@ -222,7 +251,10 @@ where
     easy.ssl_verify_peer(true).map_err(map_curl_error)?;
     easy.ssl_verify_host(true).map_err(map_curl_error)?;
     easy.connect_timeout(timeout).map_err(map_curl_error)?;
-    easy.timeout(timeout).map_err(map_curl_error)?;
+    // Use inactivity/stall bounds rather than a whole-transfer deadline so
+    // long healthy FTP/FTPS downloads do not get cut off after `timeout`.
+    easy.low_speed_limit(1).map_err(map_curl_error)?;
+    easy.low_speed_time(timeout).map_err(map_curl_error)?;
     easy.progress(true).map_err(map_curl_error)?;
     easy.buffer_size(IO_BUFFER_BYTES).map_err(map_curl_error)?;
     if start_offset > 0 {
@@ -234,9 +266,15 @@ where
     }
     if let Some(ca) = &context.tls_ca_pem {
         easy.ssl_cainfo_blob(ca).map_err(map_curl_error)?;
+        // Windows Schannel rejects local/test CAs without online CRL endpoints
+        // unless best-effort revocation is enabled; peer and hostname checks stay on.
+        let mut ssl_opt = curl::easy::SslOpt::new();
+        ssl_opt.revoke_best_effort(true);
+        easy.ssl_options(&ssl_opt).map_err(map_curl_error)?;
     }
 
     let current_offset = std::cell::Cell::new(start_offset);
+    let total_known = std::cell::Cell::new(None::<u64>);
     let callback_error = std::cell::RefCell::new(None);
     let result = {
         let mut transfer = easy.transfer();
@@ -247,7 +285,7 @@ where
                     offset,
                     bytes,
                     strong_etag: None,
-                    total_bytes: None,
+                    total_bytes: total_known.get(),
                 }) {
                     *callback_error.borrow_mut() = Some(error);
                     return Ok(0);
@@ -257,7 +295,12 @@ where
             })
             .map_err(map_curl_error)?;
         transfer
-            .progress_function(|_, _, _, _| !cancelled())
+            .progress_function(|dltotal, _, _, _| {
+                if dltotal > 0.0 && dltotal.is_finite() {
+                    total_known.set(Some(start_offset.saturating_add(dltotal as u64)));
+                }
+                !cancelled()
+            })
             .map_err(map_curl_error)?;
         transfer.perform()
     };
@@ -267,7 +310,7 @@ where
     if cancelled() {
         return Err(TransferError::Cancelled);
     }
-    result.map_err(map_curl_error)?;
+    result.map_err(|error| map_curl_error_with_offset(error, start_offset))?;
     let total_bytes = current_offset.get();
     Ok(CompatibilityTransferReport {
         protocol,
@@ -341,6 +384,9 @@ where
     F: FnMut(Chunk<'_>) -> io::Result<()>,
     C: Fn() -> bool,
 {
+    if cancelled() {
+        return Err(TransferError::Cancelled);
+    }
     let host_key_status = Arc::new(AtomicU8::new(HOST_KEY_NOT_CHECKED));
     let handler = SftpClient {
         host: host.to_owned(),
@@ -449,13 +495,32 @@ where
     let mut offset = start_offset;
     while offset < total_bytes {
         if cancelled() {
+            let _ = sftp.close().await;
+            let _ = session
+                .disconnect(russh::Disconnect::ByApplication, "cancelled", "en")
+                .await;
             return Err(TransferError::Cancelled);
         }
         let remaining = (total_bytes - offset).min(buffer.len() as u64) as usize;
-        let read = remote
-            .read(&mut buffer[..remaining])
-            .await
-            .map_err(|_| TransferError::Transport("SFTP read failed".into()))?;
+        let read_fut = remote.read(&mut buffer[..remaining]);
+        tokio::pin!(read_fut);
+        let read = loop {
+            tokio::select! {
+                res = &mut read_fut => {
+                    break res.map_err(|_| TransferError::Transport("SFTP read failed".into()))?;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                    if cancelled() {
+                        drop(remote);
+                        let _ = sftp.close().await;
+                        let _ = session
+                            .disconnect(russh::Disconnect::ByApplication, "cancelled", "en")
+                            .await;
+                        return Err(TransferError::Cancelled);
+                    }
+                }
+            }
+        };
         if read == 0 {
             return Err(TransferError::Transport(format!(
                 "SFTP response ended at {offset} of {total_bytes} bytes"
@@ -518,6 +583,38 @@ impl client::Handler for SftpClient {
 }
 
 fn map_curl_error(error: curl::Error) -> TransferError {
+    map_curl_error_with_offset(error, 0)
+}
+
+fn is_schannel_certificate_error(error: &curl::Error) -> bool {
+    if !error.is_ssl_connect_error() {
+        return false;
+    }
+    let detail = error.to_string().to_ascii_lowercase();
+    // Windows Schannel reports untrusted/invalid certificate chains via
+    // CURLE_SSL_CONNECT_ERROR ([35]) with Win32 CERT_E_*/TRUST_E_*/SEC_E_* codes.
+    detail.contains("0x80096004")
+        || detail.contains("0x800b01")
+        || detail.contains("0x80090322")
+        || detail.contains("0x80090325")
+        || detail.contains("0x80090327")
+        || detail.contains("0x80090328")
+        || detail.contains("certificate")
+        || detail.contains("certificado")
+        || detail.contains("untrusted")
+        || detail.contains("self-signed")
+}
+
+fn map_curl_error_with_offset(error: curl::Error, start_offset: u64) -> TransferError {
+    if start_offset > 0
+        && (error.is_range_error()
+            || error.is_bad_download_resume()
+            || error.code() == curl_sys::CURLE_FTP_COULDNT_USE_REST)
+    {
+        return TransferError::ResumeRejected(
+            "the FTP server rejected resuming from offset".into(),
+        );
+    }
     if error.is_login_denied() || error.is_remote_access_denied() {
         TransferError::Authentication("the FTP server rejected the credentials".into())
     } else if error.is_peer_failed_verification()
@@ -525,6 +622,7 @@ fn map_curl_error(error: curl::Error) -> TransferError {
         || error.is_ssl_cacert()
         || error.is_ssl_cacert_badfile()
         || error.is_ssl_issuer_error()
+        || is_schannel_certificate_error(&error)
     {
         TransferError::Certificate("the FTPS server certificate is not trusted".into())
     } else {

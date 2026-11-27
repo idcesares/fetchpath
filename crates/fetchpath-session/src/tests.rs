@@ -370,7 +370,14 @@ fn an_unreadable_saved_checksum_fails_closed_after_a_restart() {
         multi_source: None,
         view,
     };
-    let restored = QueueRecord::restore(saved, now_ms(), None, None, Path::new("queue-v1.json"));
+    let restored = QueueRecord::restore(
+        saved,
+        now_ms(),
+        None,
+        None,
+        None,
+        Path::new("queue-v1.json"),
+    );
     assert!(
         restored.job.is_none(),
         "never a job that downloads unchecked"

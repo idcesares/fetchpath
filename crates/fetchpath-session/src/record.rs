@@ -221,7 +221,11 @@ impl QueueRecord {
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         let display = display_url(&url);
-        let restart_url = restartable_url(&url);
+        let restart_url = if live_context.compatibility().is_some() {
+            None
+        } else {
+            restartable_url(&url)
+        };
         let public_origin = credential_ref.is_none()
             && live_context.is_credential_free()
             && !policy::has_userinfo(&url);
@@ -571,6 +575,7 @@ impl QueueRecord {
         saved: PersistedRecord,
         now: u64,
         browser_store: Option<&BridgeStore>,
+        compat_store: Option<&crate::compat_store::CompatCredentialStore>,
         media_tools: Option<&MediaTools>,
         state_path: &Path,
     ) -> Self {
@@ -586,19 +591,26 @@ impl QueueRecord {
             .and_then(|result| result.as_ref().err().copied());
         let metadata_path = metadata.and_then(Result::ok);
         let terminal = is_terminal(&saved.view.state);
-        let browser_secret = saved
-            .credential_ref
-            .as_deref()
-            .and_then(|credential_ref| browser_store?.load_secret(credential_ref).ok())
-            .and_then(|secret| {
-                let context = RequestContext::new(secret.cookie_lines, secret.referer).ok()?;
-                Some((secret.url, context))
-            });
+        let stored_secret = saved.credential_ref.as_deref().and_then(|credential_ref| {
+            if let Some((url, compat)) =
+                compat_store.and_then(|store| store.load(credential_ref).ok())
+            {
+                return Some((
+                    url,
+                    RequestContext::default()
+                        .with_compatibility(compat)
+                        .with_credential_id(credential_ref.to_owned()),
+                ));
+            }
+            let secret = browser_store?.load_secret(credential_ref).ok()?;
+            let context = RequestContext::new(secret.cookie_lines, secret.referer).ok()?;
+            Some((secret.url, context))
+        });
         let live_url = saved
             .restart_url
             .clone()
-            .or_else(|| browser_secret.as_ref().map(|(url, _)| url.clone()));
-        let live_context = browser_secret
+            .or_else(|| stored_secret.as_ref().map(|(url, _)| url.clone()));
+        let live_context = stored_secret
             .as_ref()
             .map(|(_, context)| context.clone())
             .unwrap_or_default();
@@ -1188,7 +1200,12 @@ pub(crate) fn action_for_code(code: &str, error: &str) -> &'static str {
         "storage.destination_conflict" | "media.destination_conflict" | "destination.conflict" => {
             "choose_new_path"
         }
-        "torrent.path_invalid" | "torrent.metadata_invalid" | "source.unsupported" => "edit_link",
+        "torrent.path_invalid"
+        | "torrent.metadata_invalid"
+        | "source.unsupported"
+        | "source.authentication_failed"
+        | "source.certificate_untrusted"
+        | "source.host_key_rejected" => "edit_link",
         "media.invalid_source" => "edit_link",
         "source.transfer_failed" if refused_by_server(error) => "edit_link",
         code if code.starts_with("input.") => "edit_link",

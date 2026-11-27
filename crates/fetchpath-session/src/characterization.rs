@@ -62,7 +62,7 @@ fn the_0_1_0_queue_file_is_exactly_what_the_queue_writes() {
 fn a_non_ascii_destination_survives_a_save_and_load() {
     let dir = tempfile::tempdir().unwrap();
     let saved = fixture_record(dir.path(), &id(1));
-    let restored = QueueRecord::restore(saved, NOW, None, None, Path::new("queue-v1.json"));
+    let restored = QueueRecord::restore(saved, NOW, None, None, None, Path::new("queue-v1.json"));
     let path = dir.path().join("queue.json");
     let state = QueueState {
         records: vec![restored],
@@ -271,8 +271,14 @@ fn every_saved_state_comes_back_after_a_restart_as_it_did_in_0_1_0() {
     for (saved, expected) in queue.records.into_iter().zip(&table) {
         assert_eq!(saved.id, id(expected.record), "fixture order");
         let saved_view = saved.view.clone();
-        let restored =
-            QueueRecord::restore(saved, NOW, Some(&store), None, Path::new("queue-v1.json"));
+        let restored = QueueRecord::restore(
+            saved,
+            NOW,
+            Some(&store),
+            None,
+            None,
+            Path::new("queue-v1.json"),
+        );
         let row = format!("record {}", expected.record);
         assert_eq!(restored.view.state, expected.state, "{row}: state");
         assert_eq!(
@@ -326,6 +332,7 @@ fn a_private_link_is_never_restored_as_a_live_source() {
             NOW,
             None,
             None,
+            None,
             &dir.path().join("queue-v1.json"),
         );
         assert_eq!(restored.live_url, None, "record {record}");
@@ -334,6 +341,7 @@ fn a_private_link_is_never_restored_as_a_live_source() {
     let public = QueueRecord::restore(
         fixture_record(dir.path(), &id(7)),
         NOW,
+        None,
         None,
         None,
         &dir.path().join("queue-v1.json"),

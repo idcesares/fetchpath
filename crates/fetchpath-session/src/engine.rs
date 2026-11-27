@@ -776,7 +776,16 @@ impl Engine {
                                 &origin,
                             )
                             .map_err(input)?,
-                        _ => return Err(unsupported("Creating a job from a stored request")),
+                        JobInput::CredentialRef { credential_ref } => session
+                            .enqueue_credential_ref_for(
+                                credential_ref.as_str(),
+                                &destination.path,
+                                due,
+                                expected_sha256.clone(),
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        _ => return Err(unsupported("Creating a job from this input")),
                     };
                     self.created(principal);
                     Ok(Outcome::Job(job.job_id))

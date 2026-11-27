@@ -4965,7 +4965,7 @@
       "dependsOn": [
         "FP-147"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "modelTier": "terra-medium",
@@ -4984,7 +4984,9 @@
       ],
       "acceptance": "FTP, FTPS, and SFTP downloads execute through fetchpath-core and fetchpath-session with resumable checkpoints, explicit credential references (never persisted in plaintext or logs), strict FTPS TLS verification, and fail-closed SFTP known_hosts verification.",
       "verification": "Local FTP/FTPS/SFTP fixture tests through fetchpath-session covering auth, resume, host-key rejection, and cancellation.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-155",

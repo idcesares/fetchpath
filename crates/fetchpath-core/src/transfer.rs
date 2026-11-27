@@ -4,8 +4,9 @@ use crate::checkpoint::{
 };
 use crate::{CancelCleanup, DownloadError, DownloadRequest, DownloadedFile};
 use fetchpath_http::{
-    Chunk, GlobalBudget, RequestContext as HttpRequestContext, ResumePoint, Scheduler,
-    TransferError, TransferLimits, transfer_resumable,
+    Chunk, CompatibilityContext, GlobalBudget, RequestContext as HttpRequestContext, ResumePoint,
+    Scheduler, TransferError, TransferLimits, transfer_compatibility, transfer_resumable,
+    validate_compatibility_request,
 };
 use fetchpath_storage::{
     CheckpointPhase, CheckpointRecord, CheckpointStore, CompletedExtent, FaultInjector, NoFaults,
@@ -50,8 +51,14 @@ enum CallbackFailure {
     Cancelled,
     /// The source answered in a way a second attempt will not change.
     Rejected(String),
+    /// An explicit authentication, TLS trust, or SSH host-key refusal.
+    SecurityRejected(&'static str, String),
     Transport(String),
     Storage(io::Error),
+}
+
+fn is_compatibility_url(url: &str) -> bool {
+    url.starts_with("ftp://") || url.starts_with("ftps://") || url.starts_with("sftp://")
 }
 
 struct AttemptResult {
@@ -70,8 +77,16 @@ pub fn download_with_faults(
     request: DownloadRequest,
     faults: &dyn FaultInjector,
 ) -> Result<DownloadedFile, DownloadError> {
-    if !(request.url.starts_with("http://") || request.url.starts_with("https://")) {
+    let is_compat = is_compatibility_url(&request.url);
+    if !(request.url.starts_with("http://") || request.url.starts_with("https://") || is_compat) {
         return Err(DownloadError::InvalidUrl);
+    }
+    if is_compat {
+        let default_ctx = CompatibilityContext::default();
+        let compat_ctx = request.context.compatibility().unwrap_or(&default_ctx);
+        if let Err(err) = validate_compatibility_request(&request.url, compat_ctx) {
+            return Err(map_compat_validation_error(err));
+        }
     }
     let context_fingerprint = request.context.fingerprint();
     let key = source_key_with_context(&request.url, &context_fingerprint);
@@ -153,7 +168,7 @@ pub fn download_with_faults(
         });
     }
 
-    let mut recovered = recover_download(&store, latest.as_ref())?;
+    let mut recovered = recover_download(&store, latest.as_ref(), is_compat)?;
     let mut expected_total = latest
         .as_ref()
         .filter(|_| recovered.has_retained_bytes())
@@ -173,7 +188,8 @@ pub fn download_with_faults(
 
     // At most two attempts, and one restart from byte zero when the source is
     // not the representation the retained bytes came from. The stream-first
-    // scheduler runs every attempt, resumed ones too.
+    // scheduler runs every HTTP(S) attempt; FTP/FTPS/SFTP run through the
+    // compatibility transport with the same checkpoint/hasher pipeline.
     let mut identity_restarted = false;
     let mut attempts = 0;
     let attempt = loop {
@@ -198,18 +214,31 @@ pub fn download_with_faults(
         attempts += 1;
         let attempt_hasher = std::mem::replace(&mut recovered.hasher, Sha256::new());
         let attempt_extents = std::mem::take(&mut recovered.extents);
-        let failure = match perform_scheduled_attempt(
-            &request,
-            &store,
-            &recovered.file,
-            recovered.offset,
-            attempt_extents,
-            recovered.validator.as_deref(),
-            expected_total,
-            attempt_hasher,
-            identity_restarted,
-            faults,
-        ) {
+        let attempt_outcome = if is_compat {
+            perform_compatibility_attempt(
+                &request,
+                &store,
+                &recovered.file,
+                recovered.offset,
+                expected_total,
+                attempt_hasher,
+                faults,
+            )
+        } else {
+            perform_scheduled_attempt(
+                &request,
+                &store,
+                &recovered.file,
+                recovered.offset,
+                attempt_extents,
+                recovered.validator.as_deref(),
+                expected_total,
+                attempt_hasher,
+                identity_restarted,
+                faults,
+            )
+        };
+        let failure = match attempt_outcome {
             Ok(attempt) => break attempt,
             Err(failure) => failure,
         };
@@ -234,7 +263,7 @@ pub fn download_with_faults(
                 let latest = store
                     .latest()
                     .map_err(|error| storage_error(&store, error))?;
-                recovered = recover_download(&store, latest.as_ref())?;
+                recovered = recover_download(&store, latest.as_ref(), is_compat)?;
                 expected_total = latest
                     .as_ref()
                     .filter(|_| recovered.has_retained_bytes())
@@ -318,6 +347,7 @@ impl RecoveredStaging {
 fn recover_download(
     store: &CheckpointStore,
     latest: Option<&CheckpointRecord>,
+    allow_without_etag: bool,
 ) -> Result<RecoveredStaging, DownloadError> {
     let empty = |file| RecoveredStaging {
         file,
@@ -333,7 +363,9 @@ fn recover_download(
             .map(empty)
             .map_err(|error| storage_error(store, error));
     };
-    let validated = if record.phase == CheckpointPhase::Downloading && record.strong_etag.is_some()
+    let validated = if record.phase == CheckpointPhase::Downloading
+        && (record.strong_etag.is_some()
+            || (allow_without_etag && record.committed_len > 0 && record.expected_total.is_some()))
     {
         store
             .validate_staging_state(record)
@@ -741,6 +773,239 @@ pub(crate) fn storage_detail(store: &CheckpointStore, error: io::Error) -> Downl
     }
 }
 
+fn map_compat_validation_error(error: TransferError) -> DownloadError {
+    match error {
+        TransferError::InvalidUrl(_) => DownloadError::InvalidUrl,
+        TransferError::Authentication(detail) => DownloadError::SecurityRejected {
+            code: "source.authentication_failed",
+            detail,
+            staging: None,
+        },
+        TransferError::Certificate(detail) => DownloadError::SecurityRejected {
+            code: "source.certificate_untrusted",
+            detail,
+            staging: None,
+        },
+        TransferError::HostKey(detail) => DownloadError::SecurityRejected {
+            code: "source.host_key_rejected",
+            detail,
+            staging: None,
+        },
+        TransferError::Cancelled => DownloadError::Cancelled { staging: None },
+        TransferError::ResumeRejected(detail)
+        | TransferError::IdentityChanged(detail)
+        | TransferError::Rejected(detail)
+        | TransferError::Transport(detail) => DownloadError::Transport {
+            detail,
+            staging: None,
+        },
+        TransferError::InvalidLimits => DownloadError::Transport {
+            detail: "invalid compatibility transfer limits".into(),
+            staging: None,
+        },
+        TransferError::Sink(err) => DownloadError::Storage {
+            path: std::path::PathBuf::new(),
+            detail: err.to_string(),
+            staging: None,
+        },
+    }
+}
+
+/// Runs one FTP, FTPS, or SFTP attempt through `fetchpath-http`'s compatibility
+/// transport while sharing `fetchpath-core`'s checkpoint store, single-pass
+/// pipelined SHA-256 hasher, bandwidth pacer, and cancellation semantics (FP-154).
+fn perform_compatibility_attempt(
+    request: &DownloadRequest,
+    store: &CheckpointStore,
+    file: &File,
+    offset: u64,
+    expected_total: Option<u64>,
+    initial_hasher: Sha256,
+    faults: &dyn FaultInjector,
+) -> Result<AttemptResult, CallbackFailure> {
+    let default_ctx = CompatibilityContext::default();
+    let compat_ctx = request.context.compatibility().unwrap_or(&default_ctx);
+    let key = source_key_with_context(&request.url, &request.context.fingerprint());
+    let commit_queue = CommitQueue::new(offset, offset);
+    let written_len = std::cell::Cell::new(offset);
+    let observed_total = std::cell::Cell::new(expected_total);
+    let last_commit_bytes = std::cell::Cell::new(offset);
+    let last_commit_at = std::cell::Cell::new(std::time::Instant::now());
+    let size_changed = std::cell::Cell::new(false);
+    let sink_storage_error: RefCell<Option<io::Error>> = RefCell::new(None);
+
+    let result = std::thread::scope(|scope| {
+        let commit_worker =
+            scope.spawn(|| commit_queue.run(store, offset, initial_hasher, Vec::new(), faults));
+        let transfer_result = transfer_compatibility(
+            &request.url,
+            compat_ctx,
+            offset,
+            || request.cancellation.is_cancelled() || size_changed.get(),
+            |chunk: Chunk<'_>| {
+                if commit_queue.failed() {
+                    commit_queue.check_error()?;
+                }
+                if let Some(total) = chunk.total_bytes {
+                    if offset > 0 && expected_total.is_some_and(|prev| prev != total) {
+                        size_changed.set(true);
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "remote file size changed since checkpoint",
+                        ));
+                    }
+                    observed_total.set(Some(total));
+                    request.cancellation.set_total(Some(total));
+                }
+                if let Some(pacer) = request.pacer.as_ref() {
+                    pacer.consume(chunk.bytes.len(), &|| request.cancellation.is_cancelled());
+                    if request.cancellation.is_cancelled() {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                }
+                let current = written_len.get();
+                if chunk.offset != current {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "non-contiguous compatibility chunk at {} (expected {current})",
+                            chunk.offset
+                        ),
+                    ));
+                }
+                if let Err(err) = store.write_payload_at(file, chunk.offset, chunk.bytes, faults) {
+                    *sink_storage_error.borrow_mut() =
+                        Some(io::Error::new(err.kind(), err.to_string()));
+                    return Err(err);
+                }
+                let next_written = current + chunk.bytes.len() as u64;
+                written_len.set(next_written);
+                request.cancellation.set_received(next_written);
+                commit_queue.advance_prefix(next_written);
+                let now = std::time::Instant::now();
+                if next_written.saturating_sub(last_commit_bytes.get()) >= CHECKPOINT_BYTES
+                    && now.duration_since(last_commit_at.get()) >= CHECKPOINT_INTERVAL
+                {
+                    commit_queue.submit_commit(CommitRequest {
+                        prefix: next_written,
+                        extents: Vec::new(),
+                        source_key: key.clone(),
+                        strong_etag: None,
+                        expected_total: observed_total.get(),
+                        persist_small_extents: false,
+                    });
+                    last_commit_bytes.set(next_written);
+                    last_commit_at.set(now);
+                }
+                Ok(())
+            },
+        );
+
+        let final_written = written_len.get();
+        let remove_cancel = request.cancellation.is_cancelled()
+            && request.cancel_cleanup == CancelCleanup::RemoveStaging;
+        let retain_cancel = request.cancellation.is_cancelled()
+            && request.cancel_cleanup == CancelCleanup::RetainStaging
+            && !commit_queue.failed();
+        if remove_cancel || size_changed.get() {
+            commit_queue.abort();
+        } else if transfer_result.is_ok() {
+            commit_queue.finish(final_written);
+        } else if retain_cancel
+            || (matches!(transfer_result, Err(TransferError::Transport(_)))
+                && final_written > commit_queue.committed()
+                && !commit_queue.failed())
+        {
+            if final_written > commit_queue.committed() {
+                commit_queue.submit_commit(CommitRequest {
+                    prefix: final_written,
+                    extents: Vec::new(),
+                    source_key: key.clone(),
+                    strong_etag: None,
+                    expected_total: observed_total.get(),
+                    persist_small_extents: true,
+                });
+            }
+            commit_queue.close();
+        } else {
+            commit_queue.close();
+        }
+        let _ = commit_worker.join();
+        transfer_result
+    });
+
+    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RemoveStaging
+    {
+        return Err(CallbackFailure::Cancelled);
+    }
+    if size_changed.get() {
+        return Err(CallbackFailure::RestartRequired);
+    }
+    if let Some(error) = sink_storage_error.into_inner() {
+        return Err(CallbackFailure::Storage(error));
+    }
+    if let Some(error) = commit_queue.take_error() {
+        return Err(CallbackFailure::Storage(error));
+    }
+    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RetainStaging
+    {
+        return Err(CallbackFailure::Cancelled);
+    }
+
+    match result {
+        Ok(report) => {
+            let final_written = written_len.get();
+            if final_written != report.total_bytes || commit_queue.hashed() != final_written {
+                return Err(CallbackFailure::Transport(format!(
+                    "compatibility transfer wrote {final_written} bytes, expected {}",
+                    report.total_bytes
+                )));
+            }
+            let Some(digest) = commit_queue.take_final_digest() else {
+                return Err(CallbackFailure::Transport(
+                    "final digest was not produced after compatibility transfer".into(),
+                ));
+            };
+            Ok(AttemptResult {
+                headers: ResponseHeaders {
+                    status: Some(200),
+                    etag: None,
+                    content_length: observed_total.get().or(Some(final_written)),
+                    content_range: None,
+                },
+                final_len: final_written,
+                digest,
+            })
+        }
+        Err(TransferError::Cancelled) => Err(CallbackFailure::Cancelled),
+        Err(TransferError::ResumeRejected(_) | TransferError::IdentityChanged(_)) => {
+            Err(CallbackFailure::RestartRequired)
+        }
+        Err(TransferError::InvalidUrl(detail)) => Err(CallbackFailure::SecurityRejected(
+            "input.invalid_url",
+            detail,
+        )),
+        Err(TransferError::Authentication(detail)) => Err(CallbackFailure::SecurityRejected(
+            "source.authentication_failed",
+            detail,
+        )),
+        Err(TransferError::Certificate(detail)) => Err(CallbackFailure::SecurityRejected(
+            "source.certificate_untrusted",
+            detail,
+        )),
+        Err(TransferError::HostKey(detail)) => Err(CallbackFailure::SecurityRejected(
+            "source.host_key_rejected",
+            detail,
+        )),
+        Err(TransferError::Rejected(detail)) => Err(CallbackFailure::Rejected(detail)),
+        Err(TransferError::InvalidLimits) => {
+            Err(CallbackFailure::Rejected("invalid transfer limits".into()))
+        }
+        Err(TransferError::Transport(detail)) => Err(CallbackFailure::Transport(detail)),
+        Err(TransferError::Sink(error)) => Err(CallbackFailure::Storage(error)),
+    }
+}
+
 fn map_attempt_failure(
     request: &DownloadRequest,
     store: &CheckpointStore,
@@ -752,6 +1017,20 @@ fn map_attempt_failure(
             let _ = store.remove_all();
             DownloadError::Transport {
                 detail: "source refused a safe byte-zero restart".into(),
+                staging: store
+                    .staging()
+                    .exists()
+                    .then(|| store.staging().to_path_buf()),
+            }
+        }
+        CallbackFailure::SecurityRejected(code, detail) => {
+            let reusable = store.latest().ok().flatten().is_some();
+            if !reusable {
+                let _ = store.remove_all();
+            }
+            DownloadError::SecurityRejected {
+                code,
+                detail,
                 staging: store
                     .staging()
                     .exists()

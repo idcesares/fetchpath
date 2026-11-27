@@ -132,8 +132,9 @@ pub(crate) fn redact_userinfo(base: &str) -> String {
     }
 }
 
-/// Validates an address arriving over IPC. Every rejection is a user-facing
-/// sentence and never echoes the raw value, which may carry a signed query.
+/// Validates an HTTP or HTTPS address arriving over IPC. Every rejection is a
+/// user-facing sentence and never echoes the raw value, which may carry a
+/// signed query.
 pub(crate) fn validated_source(raw: &str) -> Result<String, String> {
     let url = raw.trim();
     if url.is_empty() {
@@ -160,6 +161,45 @@ pub(crate) fn validated_source(raw: &str) -> Result<String, String> {
         return Err(
             "Addresses that embed a user name or password are not accepted. Remove the credentials from the link."
                 .into(),
+        );
+    }
+    Ok(url.to_owned())
+}
+
+/// Validates an explicit compatibility transport address (`ftp://`, `ftps://`,
+/// or `sftp://`) bound to a `CredentialRef` (FP-154). Rejects embedded
+/// userinfo, query strings, and fragments before any secret is sealed.
+pub(crate) fn validated_compatibility_source(raw: &str) -> Result<String, String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err("Add at least one download address.".into());
+    }
+    if url.len() > MAX_SOURCE_LENGTH {
+        return Err("That download address is too long to queue safely.".into());
+    }
+    if url.chars().any(char::is_control) {
+        return Err("That download address contains characters Fetchpath cannot use.".into());
+    }
+    if !(url.starts_with("ftp://") || url.starts_with("ftps://") || url.starts_with("sftp://")) {
+        return Err(format!(
+            "{} is not an FTP, FTPS, or SFTP address.",
+            display_url(url)
+        ));
+    }
+    let parsed = url::Url::parse(url)
+        .map_err(|_| "That download address could not be read as a valid address.".to_string())?;
+    if parsed.host_str().is_none() {
+        return Err("That download address is missing a host name.".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(
+            "Addresses that embed a user name or password are not accepted. Supply credentials through the compatibility credential reference."
+                .into(),
+        );
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(
+            "FTP, FTPS, and SFTP addresses cannot include query strings or fragments.".into(),
         );
     }
     Ok(url.to_owned())

@@ -404,7 +404,7 @@ pub fn storage_reason(error: io::Error) -> String {
 }
 
 #[cfg(windows)]
-fn protect_secret(plaintext: &[u8]) -> io::Result<Vec<u8>> {
+pub fn protect_with_entropy(plaintext: &[u8], entropy_bytes: &[u8]) -> io::Result<Vec<u8>> {
     use std::ptr;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
@@ -415,9 +415,8 @@ fn protect_secret(plaintext: &[u8]) -> io::Result<Vec<u8>> {
         cbData: plaintext.len().try_into().map_err(invalid_data)?,
         pbData: plaintext.as_ptr().cast_mut(),
     };
-    let entropy_bytes = b"fetchpath-browser-v1";
     let entropy = CRYPT_INTEGER_BLOB {
-        cbData: entropy_bytes.len() as u32,
+        cbData: entropy_bytes.len().try_into().map_err(invalid_data)?,
         pbData: entropy_bytes.as_ptr().cast_mut(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
@@ -442,7 +441,12 @@ fn protect_secret(plaintext: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn unprotect_secret(protected: &[u8]) -> io::Result<Vec<u8>> {
+fn protect_secret(plaintext: &[u8]) -> io::Result<Vec<u8>> {
+    protect_with_entropy(plaintext, b"fetchpath-browser-v1")
+}
+
+#[cfg(windows)]
+pub fn unprotect_with_entropy(protected: &[u8], entropy_bytes: &[u8]) -> io::Result<Vec<u8>> {
     use std::ptr;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
@@ -453,9 +457,8 @@ fn unprotect_secret(protected: &[u8]) -> io::Result<Vec<u8>> {
         cbData: protected.len().try_into().map_err(invalid_data)?,
         pbData: protected.as_ptr().cast_mut(),
     };
-    let entropy_bytes = b"fetchpath-browser-v1";
     let entropy = CRYPT_INTEGER_BLOB {
-        cbData: entropy_bytes.len() as u32,
+        cbData: entropy_bytes.len().try_into().map_err(invalid_data)?,
         pbData: entropy_bytes.as_ptr().cast_mut(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
@@ -475,12 +478,20 @@ fn unprotect_secret(protected: &[u8]) -> io::Result<Vec<u8>> {
     }
     let plaintext =
         unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
-    unsafe { LocalFree(output.pbData.cast()) };
+    unsafe {
+        ptr::write_bytes(output.pbData, 0, output.cbData as usize);
+        LocalFree(output.pbData.cast());
+    }
     Ok(plaintext)
 }
 
+#[cfg(windows)]
+fn unprotect_secret(protected: &[u8]) -> io::Result<Vec<u8>> {
+    unprotect_with_entropy(protected, b"fetchpath-browser-v1")
+}
+
 #[cfg(not(windows))]
-fn protect_secret(_: &[u8]) -> io::Result<Vec<u8>> {
+pub fn protect_with_entropy(_: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "DPAPI requires Windows",
@@ -488,11 +499,21 @@ fn protect_secret(_: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(not(windows))]
-fn unprotect_secret(_: &[u8]) -> io::Result<Vec<u8>> {
+pub fn unprotect_with_entropy(_: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "DPAPI requires Windows",
     ))
+}
+
+#[cfg(not(windows))]
+fn protect_secret(plaintext: &[u8]) -> io::Result<Vec<u8>> {
+    protect_with_entropy(plaintext, b"fetchpath-browser-v1")
+}
+
+#[cfg(not(windows))]
+fn unprotect_secret(protected: &[u8]) -> io::Result<Vec<u8>> {
+    unprotect_with_entropy(protected, b"fetchpath-browser-v1")
 }
 
 #[cfg(test)]
