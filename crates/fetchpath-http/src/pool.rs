@@ -90,6 +90,7 @@ pub fn is_pool_eligible(context: &RequestContext, url: &Url) -> bool {
         && context.referer.is_none()
         && context.custom_headers.is_empty()
         && context.proxy.is_none()
+        && context.tls_ca_pem.is_none()
         && url.username().is_empty()
         && url.password().is_none()
 }
@@ -115,6 +116,7 @@ pub struct ConnectionPartition {
     id: u64,
     key: PoolKey,
     idle: Mutex<Vec<PooledMulti>>,
+    rust: crate::backend::rust_backend::RustPartitionPool,
 }
 
 impl std::fmt::Debug for ConnectionPartition {
@@ -136,7 +138,12 @@ impl ConnectionPartition {
             id: NEXT_PARTITION_ID.fetch_add(1, Ordering::Relaxed),
             key,
             idle: Mutex::new(Vec::new()),
+            rust: crate::backend::rust_backend::RustPartitionPool::default(),
         })
+    }
+
+    pub(crate) fn rust_pool(&self) -> &crate::backend::rust_backend::RustPartitionPool {
+        &self.rust
     }
 
     /// Opaque monotonic identifier for diagnostics and isolation tests.
@@ -156,7 +163,7 @@ impl ConnectionPartition {
         {
             return Ok(multi);
         }
-        crate::scheduler::new_multi()
+        crate::backend::curl_backend::new_multi()
     }
 
     /// Returns a clean, untainted `Multi` handle (with ZERO attached easy

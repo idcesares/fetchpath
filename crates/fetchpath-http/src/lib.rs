@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+mod backend;
 mod compatibility;
 mod controller;
 mod frontier;
@@ -15,6 +16,7 @@ mod pool;
 mod scheduler;
 mod single;
 
+pub use backend::HttpBackendKind;
 pub use link::{
     LinkFacts, PageHeadResponse, disposition_file_name, fetch_page_head, fetch_small, inspect_link,
 };
@@ -55,11 +57,11 @@ pub struct ProtocolCapabilities {
 
 impl ProtocolCapabilities {
     pub fn detect() -> Self {
-        let version = curl::Version::get();
-        Self {
-            http2: version.feature_http2(),
-            http3: version.feature_http3(),
-        }
+        Self::detect_for(HttpBackendKind::resolve(None))
+    }
+
+    pub fn detect_for(backend: HttpBackendKind) -> Self {
+        backend.capabilities()
     }
 }
 
@@ -108,6 +110,12 @@ pub struct RequestContext {
     /// TLS session pool partition (FP-151). Ignored for credentialed or proxied
     /// requests.
     pub pool: Option<Arc<ConnectionPartition>>,
+    /// Optional explicit HTTP transport backend override (FP-152). `None`
+    /// resolves via `FETCHPATH_HTTP_BACKEND` or the compiled default.
+    pub backend: Option<HttpBackendKind>,
+    /// Optional PEM-encoded root CA bundle for strict TLS verification against
+    /// controlled/enterprise endpoints (never disables certificate checks).
+    pub tls_ca_pem: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for RequestContext {
@@ -141,6 +149,8 @@ impl std::fmt::Debug for RequestContext {
             .field("http2_prior_knowledge", &self.http2_prior_knowledge)
             .field("pacer", &self.pacer.as_ref().map(|p| p.configured_rates()))
             .field("pool_partition", &self.pool.as_ref().map(|p| p.id()))
+            .field("backend", &self.backend)
+            .field("tls_ca_pem_bytes", &self.tls_ca_pem.as_ref().map(Vec::len))
             .finish()
     }
 }
@@ -255,6 +265,11 @@ impl RequestContext {
         }
         if let Some(proxy) = &self.proxy {
             validate_proxy_url(proxy).map_err(|detail| TransferError::Rejected(detail.into()))?;
+        }
+        if let Some(ca_pem) = &self.tls_ca_pem
+            && (ca_pem.is_empty() || ca_pem.len() > 256 * 1024)
+        {
+            return Err(TransferError::Rejected("invalid TLS CA PEM".into()));
         }
         Ok(())
     }
@@ -1107,11 +1122,16 @@ pub(crate) fn http_version_for(
     context: &RequestContext,
     decision: &ProtocolDecision,
 ) -> HttpVersion {
+    let curl_caps = HttpBackendKind::Libcurl.capabilities();
     match decision.preferred {
-        Protocol::Http2 if context.http2_prior_knowledge => HttpVersion::V2PriorKnowledge,
-        Protocol::Http3 => HttpVersion::V3,
-        Protocol::Http2 if url.starts_with("https://") => HttpVersion::V2TLS,
-        Protocol::Http2 | Protocol::Http1 | Protocol::Unknown => HttpVersion::Any,
+        Protocol::Http3 if curl_caps.http3 && url.starts_with("https://") => HttpVersion::V3,
+        Protocol::Http3 | Protocol::Http2 if context.http2_prior_knowledge && curl_caps.http2 => {
+            HttpVersion::V2PriorKnowledge
+        }
+        Protocol::Http3 | Protocol::Http2 if url.starts_with("https://") && curl_caps.http2 => {
+            HttpVersion::V2TLS
+        }
+        _ => HttpVersion::Any,
     }
 }
 
@@ -1358,6 +1378,8 @@ mod tests {
             http2_prior_knowledge: false,
             pacer: None,
             pool: None,
+            backend: None,
+            tls_ca_pem: None,
         };
         assert!(valid.validate().is_ok());
         let debug = format!("{valid:?}");

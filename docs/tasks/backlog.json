@@ -4898,7 +4898,7 @@
         "FP-147",
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "modelTier": "astra-high",
@@ -4920,7 +4920,10 @@
       ],
       "acceptance": "Internal HttpBackend trait decouples scheduler/validator/redirect logic from libcurl; pure-Rust Tokio backend (hyper + h2 + quinn/h3 + rustls with Windows platform verifier) supports HTTP/1.1, HTTP/2, and opportunistic HTTP/3 with Happy Eyeballs fallback and prompt blocked-UDP fallback; reports actual negotiated protocol honestly and passes controlled H1/H2/H3, blocked-UDP, and paired comparative gates before becoming default.",
       "verification": "Controlled H1/H2/H3 + blocked-UDP protocol matrix (A06), TLS verification and redirect secret-stripping tests (A07), and paired benchmark against libcurl/curl/aria2.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/evidence/http-adaptive/fp152-protocol-matrix.json"
+      ]
     },
     {
       "id": "FP-153",

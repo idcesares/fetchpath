@@ -1318,6 +1318,7 @@ fn perform(
         http2_prior_knowledge: false,
         pacer: None,
         pool: None,
+        ..HttpRequestContext::default()
     };
     let headers = RefCell::new(ResponseHeaders::default());
     let offset = Cell::new(range.map_or(0, |(start, _)| start));

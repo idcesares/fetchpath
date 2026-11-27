@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "purpose": "Controlled H1/H2/H3 (QUIC) and blocked-UDP fallback negotiation and parity matrix (FP-152, A06).",
+  "pureRust": {
+    "http1": {
+      "report": {
+        "adaptive": true,
+        "backend": "pure-rust",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 3,
+        "elapsedMs": 27.18,
+        "fallbackReasons": [
+          "negotiated_lower_protocol"
+        ],
+        "negotiatedProtocol": "http/1.1",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h3",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 4,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "5a86080b9c83f04748b3fb82ff9ff96f0666b2a7387d535b788556b9d1b011ac",
+      "expectedSha256": "5a86080b9c83f04748b3fb82ff9ff96f0666b2a7387d535b788556b9d1b011ac"
+    },
+    "http2PriorKnowledge": {
+      "report": {
+        "adaptive": true,
+        "backend": "pure-rust",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 19.23,
+        "fallbackReasons": [
+          "negotiated_lower_protocol"
+        ],
+        "negotiatedProtocol": "h2",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h3",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 3,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    },
+    "httpsHttp2": {
+      "report": {
+        "adaptive": true,
+        "backend": "pure-rust",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 125.83,
+        "fallbackReasons": [
+          "http3_race_fallback_to_tcp",
+          "negotiated_lower_protocol"
+        ],
+        "negotiatedProtocol": "h2",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h3",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 4,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    },
+    "http3Quic": {
+      "report": {
+        "adaptive": true,
+        "backend": "pure-rust",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 84.57,
+        "fallbackReasons": [],
+        "negotiatedProtocol": "h3",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h3",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 3,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    },
+    "blockedUdpFallback": {
+      "report": {
+        "adaptive": true,
+        "backend": "pure-rust",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 99.74,
+        "fallbackReasons": [
+          "http3_race_fallback_to_tcp",
+          "negotiated_lower_protocol"
+        ],
+        "negotiatedProtocol": "h2",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h3",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 4,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    }
+  },
+  "libcurlComparison": {
+    "http1": {
+      "report": {
+        "adaptive": true,
+        "backend": "libcurl",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 14.73,
+        "fallbackReasons": [
+          "http3_unavailable",
+          "negotiated_lower_protocol"
+        ],
+        "negotiatedProtocol": "http/1.1",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h2",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 1,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "5a86080b9c83f04748b3fb82ff9ff96f0666b2a7387d535b788556b9d1b011ac",
+      "expectedSha256": "5a86080b9c83f04748b3fb82ff9ff96f0666b2a7387d535b788556b9d1b011ac"
+    },
+    "http2PriorKnowledge": {
+      "report": {
+        "adaptive": true,
+        "backend": "libcurl",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 17.14,
+        "fallbackReasons": [
+          "http3_unavailable"
+        ],
+        "negotiatedProtocol": "h2",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h2",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 1,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    },
+    "httpsHttp2": {
+      "report": {
+        "adaptive": true,
+        "backend": "libcurl",
+        "budget": {
+          "maxActiveRequests": 16,
+          "maxBufferedBytes": 33554432,
+          "peakActiveRequests": 2,
+          "peakBufferedBytes": 32768
+        },
+        "bytes": 5242880,
+        "connectionsOpened": 1,
+        "elapsedMs": 49.15,
+        "fallbackReasons": [
+          "http3_unavailable"
+        ],
+        "negotiatedProtocol": "h2",
+        "observations": [],
+        "peakConcurrency": 2,
+        "preferredProtocol": "h2",
+        "receiveBufferBytes": 16384,
+        "replacements": 0,
+        "requests": 3,
+        "retries": 0,
+        "scheduler": "Stream",
+        "splits": 0,
+        "throttles": 0,
+        "totalBytes": 5242880,
+        "usedRanges": true
+      },
+      "outputSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29",
+      "expectedSha256": "c036cbb7553a909f8b8877d4461924307f27ecb66cff928eeeafd569c3887e29"
+    },
+    "http3": {
+      "attempted": false,
+      "reason": "packaged static libcurl lacks HTTP/3; pure-Rust backend handles QUIC/HTTP/3 natively"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http2 from 'node:http2';
 import { resolve } from 'node:path';
 import { createFixtureServer } from './fixture-server.mjs';
@@ -19,9 +19,9 @@ function bytes(size) {
 }
 
 function range(value, size) {
-  const match = /^bytes=(\d+)-(\d+)$/.exec(value || '');
+  const match = /^bytes=(\d+)-(\d*)$/.exec(value || '');
   if (!match) return null;
-  const start = Number(match[1]); const end = Number(match[2]);
+  const start = Number(match[1]); const end = match[2] ? Number(match[2]) : size - 1;
   return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start <= end && end < size ? { start, end } : null;
 }
 
@@ -41,32 +41,82 @@ async function h2Server(body, etag) {
   return { url: `http://127.0.0.1:${address.port}/fixture`, close: () => new Promise((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose())) };
 }
 
-const outputDir = resolve(process.argv[2] || 'work/fp015-protocol');
+async function startTlsMatrixServer(client, payloadPath, caPath) {
+  const child = spawn(client, ['--serve-tls-matrix', payloadPath, caPath], { windowsHide: true });
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+  const info = await new Promise((resolveReady, reject) => {
+    let buf = '';
+    child.stdout.on('data', chunk => {
+      buf += chunk.toString();
+      const idx = buf.indexOf('\n');
+      if (idx >= 0) {
+        try { resolveReady(JSON.parse(buf.slice(0, idx))); } catch (e) { reject(e); }
+      }
+    });
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error(`tls matrix server exited (${code}): ${stderr}`)));
+  });
+  return {
+    ...info,
+    close: async () => {
+      try { child.stdin.end('\n'); } catch {}
+      await new Promise(r => {
+        const t = setTimeout(() => { try { child.kill(); } catch {} r(); }, 1000);
+        child.once('exit', () => { clearTimeout(t); r(); });
+      });
+    },
+  };
+}
+
+const outputDir = resolve(process.argv[2] || 'work/fp152-protocol');
 await mkdir(outputDir, { recursive: true });
-const build = await run('cargo', ['build', '--locked', '-p', 'fetchpath-http', '--bin', 'fetchpath-http-bench']);
+const build = await run('cargo', ['build', '--release', '--locked', '-p', 'fetchpath-http', '--features', 'bench-fixtures', '--bin', 'fetchpath-http-bench']);
 if (build.code !== 0) throw new Error(build.stderr);
-const client = resolve('target', 'debug', process.platform === 'win32' ? 'fetchpath-http-bench.exe' : 'fetchpath-http-bench');
+const client = resolve('target', 'release', process.platform === 'win32' ? 'fetchpath-http-bench.exe' : 'fetchpath-http-bench');
 const body = bytes(5 * 1024 * 1024);
 const expectedSha256 = createHash('sha256').update(body).digest('hex');
 const etag = `"sha256-${expectedSha256}"`;
+const payloadPath = resolve(outputDir, 'payload.bin');
+const caPath = resolve(outputDir, 'ca.pem');
+await writeFile(payloadPath, body);
+
 const h1 = await createFixtureServer({ size: body.length });
 const h2 = await h2Server(body, etag);
+const tlsMatrix = await startTlsMatrixServer(client, payloadPath, caPath);
 try {
-  const h1File = resolve(outputDir, 'h1.bin'); const h2File = resolve(outputDir, 'h2.bin');
-  const h1Run = await run(client, [`${h1.baseUrl}/files/stable`, h1File]);
-  const h2Run = await run(client, ['--http2-prior-knowledge', h2.url, h2File]);
-  if (h1Run.code !== 0 || h2Run.code !== 0) throw new Error(`protocol client failed\nh1: ${h1Run.stderr}\nh2: ${h2Run.stderr}`);
   const observed = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+  const runCase = async (name, args, expected) => {
+    const outFile = resolve(outputDir, `${name}.bin`);
+    await rm(outFile, { force: true });
+    const res = await run(client, [...args, outFile]);
+    if (res.code !== 0) throw new Error(`case ${name} failed: ${res.stderr}`);
+    const report = JSON.parse(res.stdout);
+    const sha256 = await observed(outFile);
+    if (sha256 !== expected) throw new Error(`case ${name} hash mismatch`);
+    return { report, outputSha256: sha256, expectedSha256: expected };
+  };
+
   const artifact = {
-    schemaVersion: 1,
-    purpose: 'Controlled packaged-protocol negotiation and fallback evidence.',
-    http1: { report: JSON.parse(h1Run.stdout), outputSha256: await observed(h1File), expectedSha256: h1.hashes.stable },
-    http2PriorKnowledge: { report: JSON.parse(h2Run.stdout), outputSha256: await observed(h2File), expectedSha256 },
-    http3: { attempted: false, reason: 'packaged libcurl reports HTTP/3 unavailable; policy records http3_unavailable and falls back without a false attempt' },
+    schemaVersion: 2,
+    purpose: 'Controlled H1/H2/H3 (QUIC) and blocked-UDP fallback negotiation and parity matrix (FP-152, A06).',
+    pureRust: {
+      http1: await runCase('rust-h1', ['--backend', 'rust', `${h1.baseUrl}/files/stable`], h1.hashes.stable),
+      http2PriorKnowledge: await runCase('rust-h2c', ['--backend', 'rust', '--http2-prior-knowledge', h2.url], expectedSha256),
+      httpsHttp2: await runCase('rust-https-h2', ['--backend', 'rust', '--ca-pem', caPath, tlsMatrix.httpsH2Url], expectedSha256),
+      http3Quic: await runCase('rust-h3', ['--backend', 'rust', '--ca-pem', caPath, tlsMatrix.httpsH3Url], expectedSha256),
+      blockedUdpFallback: await runCase('rust-blocked-udp', ['--backend', 'rust', '--ca-pem', caPath, tlsMatrix.blockedUdpUrl], expectedSha256),
+    },
+    libcurlComparison: {
+      http1: await runCase('curl-h1', ['--backend', 'curl', `${h1.baseUrl}/files/stable`], h1.hashes.stable),
+      http2PriorKnowledge: await runCase('curl-h2c', ['--backend', 'curl', '--http2-prior-knowledge', h2.url], expectedSha256),
+      httpsHttp2: await runCase('curl-https-h2', ['--backend', 'curl', '--ca-pem', caPath, tlsMatrix.httpsH2Url], expectedSha256),
+      http3: { attempted: false, reason: 'packaged static libcurl lacks HTTP/3; pure-Rust backend handles QUIC/HTTP/3 natively' },
+    },
   };
   const path = resolve(outputDir, 'fetchpath-protocol-matrix.json');
   await writeFile(path, `${JSON.stringify(artifact, null, 2)}\n`);
   process.stdout.write(`${path}\n`);
 } finally {
-  await Promise.all([h1.close(), h2.close()]);
+  await Promise.all([h1.close(), h2.close(), tlsMatrix.close()]);
 }

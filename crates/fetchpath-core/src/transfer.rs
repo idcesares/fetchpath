@@ -405,6 +405,7 @@ fn perform_scheduled_attempt(
             && !url_has_userinfo(&request.url))
         .then(|| request.pool.clone())
         .flatten(),
+        ..HttpRequestContext::default()
     };
     let extent_ranges: Vec<(u64, u64)> = initial_extents
         .iter()
