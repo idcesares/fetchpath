@@ -19,6 +19,8 @@ Assessed 28 November 2026 at `951a061` (FP-157 CLI and FP-158 desktop on top of 
 
 **CI fix after the build.** CI on PR #78 found that an FTP or SFTP download paused after its last byte but before completion kept only the last periodic checkpoint, so Resume could start again from byte 0 (the SHA-256 still matched; nothing mixed). The compatibility transfer now commits every written byte on that pause; an independent strong review approved it. A pause that arrives while the final hash is joining can still fall back to the last periodic checkpoint (at most about 1 s of transfer). The 73a19dfe installer predates this fix, so the release build must come from the final commit.
 
+**Retry fix after the reinstall.** Checking the installed build found that a failed automatic retry kept its retry time (an FP-150 regression): the job read as "retrying" with a past time, no further retry ran, and `fetchpath add --wait` never returned. `reconcile_locked` now drops any retry time not still ahead on a scheduled record, whether or not automatic retry is on; a strong review and a repair recheck approved it.
+
 **Next actions.** Get CI green on PR #78, rebuild the installer from the final commit, check the Engine 2.0 desktop views, sign, then re-assess for publishing. The release branch is pushed; nothing was tagged or published.
 
 # 0.4.1 security patch (FP-114)
