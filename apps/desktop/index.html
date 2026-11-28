@@ -151,6 +151,9 @@
         <p id="engine-status-text" class="error"></p>
         <button id="engine-start" class="secondary" type="button" hidden>Start Fetchpath</button>
       </div>
+      <div id="queue-read-only" class="engine-status" hidden>
+        <p id="queue-read-only-text" class="error" role="status"></p>
+      </div>
 
       <div id="queue-error-banner" class="engine-status" hidden>
         <p id="queue-error" class="error"></p>
@@ -230,6 +233,16 @@
             </fieldset>
           </div>
 
+        <div id="file-source-options">
+          <label for="file-source">File source</label>
+          <select id="file-source">
+            <option value="links">Links (one file per link)</option>
+            <option value="mirrors">Mirrors (one file from several links)</option>
+            <option value="metalink">Metalink file (.meta4)</option>
+          </select>
+        </div>
+
+        <div id="link-fields">
         <label for="url">Links <span class="hint">one per line</span></label>
         <textarea
           id="url"
@@ -245,6 +258,57 @@
         <p id="url-hint" class="hint field-note">
           Paste one link, or several for a batch. Fetchpath detects torrent links and video pages for you. <kbd>Esc</kbd> closes this and keeps what you typed.
         </p>
+        </div>
+
+        <section id="metalink-options" class="media-options" aria-label="Metalink source" hidden>
+          <label for="metalink-path">Metalink file</label>
+          <div class="destination-row">
+            <input id="metalink-path" readonly />
+            <button id="metalink-pick" class="secondary" type="button">Choose a .meta4 file…</button>
+          </div>
+          <p class="hint field-note">Fetchpath downloads the first file listed in the Metalink.</p>
+        </section>
+
+        <section id="compatibility-options" class="media-options" aria-label="File server sign-in and verification" hidden>
+          <label for="compat-auth">Sign in</label>
+          <select id="compat-auth">
+            <option value="">Anonymous</option>
+            <option value="password">Password</option>
+            <option value="ssh_key">SSH key</option>
+          </select>
+          <div id="compat-signin" hidden>
+            <label for="compat-user">User name</label>
+            <input id="compat-user" autocomplete="off" spellcheck="false" />
+            <div id="compat-password-group" hidden>
+              <label for="compat-password">Password</label>
+              <input id="compat-password" type="password" autocomplete="off" />
+            </div>
+            <div id="compat-key-group" hidden>
+              <label for="compat-key">SSH private key</label>
+              <div class="destination-row">
+                <input id="compat-key" readonly />
+                <button id="compat-key-pick" class="secondary" type="button">Choose SSH key…</button>
+              </div>
+              <label for="compat-passphrase">Key passphrase (optional)</label>
+              <input id="compat-passphrase" type="password" autocomplete="off" />
+            </div>
+          </div>
+          <div id="compat-ca-group" hidden>
+            <label for="compat-ca">PEM CA bundle (optional)</label>
+            <div class="destination-row">
+              <input id="compat-ca" readonly />
+              <button id="compat-ca-pick" class="secondary" type="button">Choose CA bundle…</button>
+              <button id="compat-ca-clear" class="quiet" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="compat-hosts-group" hidden>
+            <label for="compat-hosts">Trusted known_hosts file (required)</label>
+            <div class="destination-row">
+              <input id="compat-hosts" readonly />
+              <button id="compat-hosts-pick" class="secondary" type="button">Choose known_hosts…</button>
+            </div>
+          </div>
+        </section>
 
         <section id="media-options" class="media-options" aria-labelledby="media-options-heading" hidden>
           <!-- The section's accessible name lives outside both branches below.
@@ -434,6 +498,11 @@
         <fieldset class="settings-group" data-settings-panel="downloads" hidden>
           <legend>Downloads</legend>
 
+          <label for="setting-bandwidth">Total download rate limit (bytes per second)</label>
+          <input id="setting-bandwidth" type="number" min="0" max="9007199254740991" step="1" aria-describedby="transfer-limits-note" />
+          <label for="setting-per-host">Active downloads per host</label>
+          <input id="setting-per-host" type="number" min="0" max="9007199254740991" step="1" aria-describedby="transfer-limits-note" />
+          <p id="transfer-limits-note" class="hint field-note">Set either limit to 0 to remove it. The overall active download limit still applies.</p>
           <label for="setting-concurrency">
             Downloads at the same time
             <span class="hint">More at once is not always faster.</span>
@@ -806,6 +875,7 @@
       </form>
       </div>
       <div class="settings-feedback">
+        <p id="settings-recovery" class="error" hidden></p>
         <p id="settings-error" class="error" hidden></p>
         <p id="settings-status" class="field-note notice" hidden></p>
       </div>

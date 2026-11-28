@@ -12,6 +12,8 @@ export type JobState =
 
 export type ApprovalReason = "ask_mode" | "outside_granted_folders" | "size_limit" | "rate_limit" | "peer_discovery" | "peer_upload" | "unknown";
 
+export type JobPriority = "high" | "normal" | "low";
+
 export interface JobSnapshot {
   jobId: string;
   source: string;
@@ -53,6 +55,8 @@ export interface JobSnapshot {
   reusedFromCache?: boolean;
   /** Fingerprint of the paired computer it came from. */
   fromPairedDevice?: string | null;
+  priority?: JobPriority | "unknown" | null;
+  maxBytesPerSecond?: number | null;
 }
 
 export interface JobDraft {
@@ -86,14 +90,16 @@ export interface SegmentView {
 export interface JobDetails {
   job: JobSnapshot;
   segments: SegmentView[];
+  hubTransfer?: "xet" | "pinned_http" | null;
 }
 
 export interface EngineConnection {
   connected: boolean;
+  checking?: boolean;
   /** Stopped on purpose, or would not start: the window waits for the person. */
   stopped?: boolean;
   message?: string;
-  /** Connected to a queue saved by a newer Fetchpath: shown, never changed. */
+  /** Why the engine's queue is read-only. */
   readOnly?: string;
   /** The offers inbox file was damaged and set aside: it started empty. */
   inboxNotice?: string;

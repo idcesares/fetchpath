@@ -181,6 +181,20 @@ export const detailsDialogMarkup = `
         <h3 id="details-meta-title">Properties</h3>
         <dl id="details-info" class="details-info"></dl>
       </section>
+      <section id="details-policy" class="details-section" aria-labelledby="details-policy-title" hidden>
+        <h3 id="details-policy-title">Download policy</h3>
+        <label for="details-priority">Priority</label>
+        <select id="details-priority">
+          <option value="high">High</option>
+          <option value="normal">Normal</option>
+          <option value="low">Low</option>
+          <option value="unknown" disabled>Unknown</option>
+        </select>
+        <label for="details-rate">Rate limit (bytes per second)</label>
+        <input id="details-rate" type="number" min="0" max="9007199254740991" step="1" aria-describedby="details-rate-note" />
+        <p id="details-rate-note" class="hint field-note">Set to 0 to remove this limit. The overall limit still applies.</p>
+        <p id="details-policy-error" class="error" role="alert" hidden></p>
+      </section>
     </div>
 
     <div class="dialog-actions details-footer">

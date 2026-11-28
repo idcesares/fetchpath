@@ -40,6 +40,10 @@ export interface ActionSpec {
   emphasis?: "primary" | "accent" | "quiet";
 }
 
+export function isQueueMutation(action: string): boolean {
+  return !["details", "open-folder", "copy-path", "copy-hash", "configure-media"].includes(action);
+}
+
 export function actionsFor(job: JobSnapshot, capabilities: QueueCapabilities): ActionSpec[] {
   const actions: ActionSpec[] = [];
   if (job.state === "awaiting_approval") {

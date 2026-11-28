@@ -1,7 +1,8 @@
 import type { EngineApi } from "../engine/api";
-import type { JobDetails, JobSnapshot, SegmentView } from "../engine/types";
-import { type QueueCapabilities, actionButton, actionsFor } from "./actions";
+import type { JobDetails, JobPriority, JobSnapshot, SegmentView } from "../engine/types";
+import { type QueueCapabilities, actionButton, actionsFor, isQueueMutation } from "./actions";
 import { renderSpeedChart } from "./chart";
+import { errorMessage } from "./dialogs";
 import { glyph, required, setStatus } from "./dom";
 import {
   type SpeedSample,
@@ -23,6 +24,8 @@ export interface DetailsContext {
   /** Where focus goes when the row is gone. */
   fallbackFocus: HTMLElement;
   announce(message: string): void;
+  canChangeQueue?(): boolean;
+  updatePolicy?(id: string, patch: { priority?: JobPriority; maxBytesPerSecond?: number }): Promise<JobSnapshot>;
   onAction(job: JobSnapshot, action: string, trigger?: HTMLButtonElement): Promise<void>;
 }
 
@@ -34,6 +37,7 @@ export interface DetailsView {
   open(jobId: string, opener: HTMLElement | null): Promise<void>;
   /** Redraws an open dialog. Returns false when the download is gone, having closed the window. */
   refresh(): Promise<boolean>;
+  renderControls(): void;
 }
 
 /** The details dialog: figures, speed graph, file map and facts. Mount its markup first. */
@@ -55,6 +59,10 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
   const detailsSegmentsNote = required<HTMLElement>("details-segments-note");
   const detailsInfo = required<HTMLElement>("details-info");
   const detailsActions = required<HTMLDivElement>("details-actions");
+  const policy = required<HTMLElement>("details-policy");
+  const priority = required<HTMLSelectElement>("details-priority");
+  const rate = required<HTMLInputElement>("details-rate");
+  const policyError = required<HTMLElement>("details-policy-error");
   const detailsClose = required<HTMLButtonElement>("details-close");
   const detailsCloseX = required<HTMLButtonElement>("details-close-x");
 
@@ -70,6 +78,9 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
   let detailsJobId: string | null = null;
   let currentJob: JobSnapshot | null = null;
   let renderedActionsSignature = "";
+  let savingPolicy = false;
+  let policyEditVersion = 0;
+  const canChangeQueue = () => ctx.canChangeQueue?.() ?? true;
 
   /* Details window ------------------------------------------------------------
      Everything here is drawn from engine-reported values: the smoothed rate the
@@ -93,6 +104,7 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
   async function openDetails(jobId: string, opener: HTMLElement | null): Promise<void> {
     detailsJobId = jobId;
     renderedActionsSignature = "";
+    policyError.hidden = true;
     if (!(await refreshDetails())) return;
     // A click on the card leaves focus on the body; return it to the row instead.
     if (opener === null) ctx.rowDetailsButton(jobId)?.focus({ preventScroll: true });
@@ -133,26 +145,80 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
   /** Returns false when the download is gone, having closed the window. */
   async function refreshDetails(): Promise<boolean> {
     if (!detailsJobId) return false;
+    const id = detailsJobId;
+    const editVersion = policyEditVersion;
     let details: JobDetails;
     try {
-      details = await engine.downloadDetails(detailsJobId);
+      details = await engine.downloadDetails(id);
     } catch {
-      if (detailsDialog.open) detailsDialog.close();
+      if (id === detailsJobId && detailsDialog.open) detailsDialog.close();
       return false;
     }
+    if (id !== detailsJobId) return false;
+    if (editVersion !== policyEditVersion) return true;
     renderDetails(details);
     return true;
   }
 
   function renderDetailsActions(job: JobSnapshot): void {
     const specs = actionsFor(job, ctx.capabilities).filter((spec) => spec.action !== "details");
-    const signature = JSON.stringify([job.jobId, job.state, job.action ?? "", specs.map((s) => `${s.action}:${s.label}`)]);
+    const writable = canChangeQueue();
+    const signature = JSON.stringify([job.jobId, job.state, job.action ?? "", writable, specs.map((s) => `${s.action}:${s.label}`)]);
     if (signature === renderedActionsSignature) return;
     renderedActionsSignature = signature;
-    detailsActions.replaceChildren(...specs.map((spec) => actionButton(job, spec)));
+    detailsActions.replaceChildren(...specs.map((spec) => {
+      const button = actionButton(job, spec);
+      if (!writable && isQueueMutation(spec.action)) button.disabled = true;
+      return button;
+    }));
   }
 
-  function renderDetails({ job, segments }: JobDetails): void {
+  function renderPolicy(job: JobSnapshot, resetFields = false): void {
+    policy.hidden = !ctx.updatePolicy;
+    priority.disabled = rate.disabled = savingPolicy || !canChangeQueue() ||
+      ["completed", "cancelled", "failed"].includes(job.state);
+    if (!savingPolicy) {
+      if (resetFields || document.activeElement !== priority) priority.value = job.priority ?? "normal";
+      if (resetFields || document.activeElement !== rate) rate.value = String(job.maxBytesPerSecond ?? 0);
+    }
+  }
+
+  async function savePolicy(patch: Parameters<NonNullable<DetailsContext["updatePolicy"]>>[1]): Promise<void> {
+    if (!currentJob || !ctx.updatePolicy || !canChangeQueue() || savingPolicy) return;
+    const id = currentJob.jobId;
+    savingPolicy = true;
+    policyError.hidden = true;
+    renderPolicy(currentJob);
+    try {
+      const updated = await ctx.updatePolicy(id, patch);
+      policyEditVersion += 1;
+      if (detailsJobId === id) {
+        currentJob = updated;
+        ctx.announce("Download policy saved.");
+      }
+    } catch (error) {
+      if (detailsJobId === id) {
+        policyError.textContent = errorMessage(error);
+        policyError.hidden = false;
+      }
+    } finally {
+      savingPolicy = false;
+      if (currentJob) renderPolicy(currentJob, true);
+    }
+  }
+
+  priority.addEventListener("change", () => void savePolicy({ priority: priority.value as JobPriority }));
+  rate.addEventListener("change", () => {
+    if (!rate.validity.valid || !Number.isSafeInteger(rate.valueAsNumber)) {
+      policyError.textContent = "Enter a whole number of bytes per second, or 0 for no limit.";
+      policyError.hidden = false;
+      if (currentJob) renderPolicy(currentJob, true);
+      return;
+    }
+    void savePolicy({ maxBytesPerSecond: rate.valueAsNumber });
+  });
+
+  function renderDetails({ job, segments, hubTransfer }: JobDetails): void {
     currentJob = job;
     const name = filename(job.destination) || "Download";
     const meta = fileKindMeta(job);
@@ -163,6 +229,7 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
     detailsSource.title = job.source;
     setStatus(detailsStatus, job);
     renderDetailsActions(job);
+    renderPolicy(job);
 
     const running = job.state === "running";
     const completed = job.state === "completed";
@@ -219,7 +286,7 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
 
     renderSpeedGraph(job);
     renderFileMap(job, segments, known, inFlight);
-    renderDetailsInfo(job);
+    renderDetailsInfo(job, hubTransfer);
   }
 
   function figureGroup(term: string, value: string): HTMLElement {
@@ -326,7 +393,7 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
             : "One connection. Fetchpath splits a download into pieces only when the server supports it and the file is large enough.";
   }
 
-  function renderDetailsInfo(job: JobSnapshot): void {
+  function renderDetailsInfo(job: JobSnapshot, hubTransfer: JobDetails["hubTransfer"]): void {
     const rows: Array<{ term: string; value: string; mono?: boolean; copyValue?: string; copyLabel?: string }> = [
       {
         term: "Saved to",
@@ -345,6 +412,9 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
       },
       { term: "Added", value: new Date(job.createdAtMs).toLocaleString() },
     ];
+    if (hubTransfer === "xet" || hubTransfer === "pinned_http") {
+      rows.push({ term: "Hugging Face transfer", value: hubTransfer === "xet" ? "Xet" : "Pinned HTTP" });
+    }
     if (job.finishedAtMs) {
       rows.push({ term: "Finished", value: new Date(job.finishedAtMs).toLocaleString() });
       // Includes any time spent waiting in the queue, so no average speed is
@@ -407,5 +477,10 @@ export function createDetailsView(ctx: DetailsContext): DetailsView {
     recordSpeeds,
     open: openDetails,
     refresh: refreshDetails,
+    renderControls() {
+      if (!currentJob) return;
+      renderDetailsActions(currentJob);
+      renderPolicy(currentJob);
+    },
   };
 }

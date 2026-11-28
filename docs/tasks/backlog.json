@@ -5108,7 +5108,7 @@
         "FP-154",
         "FP-156"
       ],
-      "status": "in_progress",
+      "status": "done",
       "owner": "claude-lead+codex",
       "priority": "P1",
       "modelTier": "terra-medium",
@@ -5126,7 +5126,11 @@
       ],
       "acceptance": "The desktop enqueues mirror lists and local Metalink .meta4 files over Protocol v1 and displays live global and per-job rate limits, priority and per-host controls backed by engine state. FTP, FTPS and SFTP credential entry uses DPAPI-backed CredentialRef with zero plaintext persistence. Keep secrets out of logs, queue state and Protocol v1 payloads, and preserve verified TLS or SSH host identity where applicable. On storage.queue_corrupt, show a read-only recovery state, disable queue mutations and explain how to preserve the database and WAL together or restore a known-good backup.",
       "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, docs/development/ENGINE-PROTOCOL.md and SECURITY.md. Exercise submission, settings readback and live edits, compatibility auth, credential lifecycle and redaction, and corrupt-queue UX with Protocol v1 fixtures and a Windows desktop smoke test. Obtain independent strong credential and IPC boundary review.",
-      "evidence": [],
+      "evidence": [
+        "apps/desktop/src-tauri/tests/engine.rs",
+        "apps/desktop/tools/ui-smoke.ps1",
+        "docs/user/GUIDE.md"
+      ],
       "blockedReason": null
     },
     {

@@ -31,7 +31,11 @@ const statsGrid = required<HTMLDListElement>("stats-grid");
 const queueErrorBanner = required<HTMLElement>("queue-error-banner");
 const queueError = required<HTMLElement>("queue-error");
 const queueErrorDismiss = required<HTMLButtonElement>("queue-error-dismiss");
+const queueReadOnly = required<HTMLElement>("queue-read-only");
+const queueReadOnlyText = required<HTMLElement>("queue-read-only-text");
 let lastQueueErrorMessage = "";
+let queueWritable = false;
+const canChangeQueue = () => queueWritable;
 
 /** Links sent from the browser for review, waiting for the person to be free. */
 const pendingReviews: string[] = [];
@@ -73,6 +77,7 @@ const inboxPanel = createInboxPanel({
   queueTitle,
   announce: dialogs.announce,
   errorMessage,
+  canChangeQueue,
 });
 
 const settings = createSettingsPanel({
@@ -98,6 +103,7 @@ const composer = createComposer({
     engineDialog.open ||
     details.isOpen() ||
     queue.isConfirmOpen(),
+  canChangeQueue,
   async onSubmitted(count) {
     queue.invalidate();
     queue.setSummary(count === 1 ? "Added 1 download to the queue." : `Added ${count} downloads to the queue.`);
@@ -124,7 +130,7 @@ const rowHandlers: RowHandlers = {
       title: "Choose a new destination",
       defaultPath: job.destination ?? suggestedFilename(job.source),
     });
-    if (selected) await engine.retryDownload(job.jobId, null, selected);
+    if (selected && canChangeQueue()) await engine.retryDownload(job.jobId, null, selected);
   },
   editLink: (job) => composer.beginEdit(job),
   editChecksum: (job) => composer.beginChecksumEdit(job),
@@ -139,6 +145,8 @@ const details = createDetailsView({
   rowDetailsButton: (jobId) => queue.detailsButton(jobId),
   fallbackFocus: queueTitle,
   announce: dialogs.announce,
+  canChangeQueue,
+  updatePolicy: (id, patch) => invoke("update_download_policy", { id, ...patch }),
   onAction: (job, action, trigger) => queue.runAction(job, action, trigger),
 });
 
@@ -155,6 +163,7 @@ const queue = createQueueView({
   restoreDialogFocus: dialogs.restoreDialogFocus,
   powerMode: () => settings.view?.settings.powerMode === true,
   confirmRemoveCompleted: () => settings.view?.settings.confirmRemoveCompleted === true,
+  canChangeQueue,
   showActive(active) {
     activeCount.textContent = String(active);
     activeStatText.textContent =
@@ -207,9 +216,10 @@ async function refreshQueue(): Promise<void> {
     // chosen; the link analysis picks a sensible one on its own.
     // Taking a review consumes it, so one that arrives while the person is busy
     // elsewhere waits here rather than being dropped.
+    if (!canChangeQueue()) return;
     pendingReviews.push(...(await invoke<string[]>("take_link_reviews")));
     const busy = settings.dialog.open || shortcutsDialog.open || stopDialog.open || composer.hasDraft();
-    if (pendingReviews.length && !busy) {
+    if (pendingReviews.length && !busy && canChangeQueue()) {
       details.close();
       composer.open(pendingReviews.splice(0).join("\n"));
       dialogs.announce("A link from your browser is ready to add.");
@@ -406,7 +416,19 @@ inboxNoticeDismiss.addEventListener("click", () => {
 });
 
 function showEngineState(state: EngineConnection): void {
-  engineState = state.connected ? "running" : state.stopped ? "stopped" : "reconnecting";
+  engineState = state.connected ? "running" : state.checking ? "checking" : state.stopped ? "stopped" : "reconnecting";
+  const writable = state.connected && !state.readOnly;
+  queueReadOnly.hidden = !state.readOnly;
+  setText(queueReadOnlyText, state.readOnly ?? "");
+  settings.setQueueWritable(writable, state.readOnly);
+  if (writable !== queueWritable) {
+    queueWritable = writable;
+    composer.setWritable(writable);
+    queue.render();
+    inboxPanel.render();
+    details.renderControls();
+    if (writable) void refreshQueue();
+  }
   renderEngineSummary();
   showInboxNotice(state.connected ? state.inboxNotice : undefined);
   if (state.connected && !settings.view) {
@@ -418,13 +440,6 @@ function showEngineState(state: EngineConnection): void {
       .catch(() => {
         settings.setDefaultDestinationDir(settings.systemDownloadDir);
       });
-  }
-  if (state.connected && state.readOnly) {
-    window.clearTimeout(engineNoticeTimer);
-    engineNoticeTimer = 0;
-    revealEngineNotice(state.readOnly, false);
-    void refreshQueue();
-    return;
   }
   if (state.connected) {
     window.clearTimeout(engineNoticeTimer);
@@ -443,7 +458,7 @@ function showEngineState(state: EngineConnection): void {
     revealEngineNotice(ENGINE_STOPPED, true);
     return;
   }
-  if (!engineStatus.hidden || engineNoticeTimer) return;
+  if (state.checking || !engineStatus.hidden || engineNoticeTimer) return;
   // An engine that is back within a second is not worth an alarm.
   engineNoticeTimer = window.setTimeout(async () => {
     engineNoticeTimer = 0;
@@ -536,4 +551,6 @@ async function start(): Promise<void> {
   window.addEventListener("beforeunload", () => window.clearInterval(refreshTimer));
 }
 
+composer.setWritable(false);
+settings.setQueueWritable(false);
 void start();

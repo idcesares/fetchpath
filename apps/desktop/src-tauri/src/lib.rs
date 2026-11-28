@@ -1,5 +1,6 @@
 pub mod browser_bridge;
 pub mod browser_setup;
+mod download_commands;
 pub mod engine_link;
 mod lan_commands;
 mod policy_commands;
@@ -74,7 +75,7 @@ struct Connection(std::sync::Mutex<serde_json::Value>);
 impl Default for Connection {
     fn default() -> Self {
         Self(std::sync::Mutex::new(
-            serde_json::json!({ "connected": true }),
+            serde_json::json!({ "connected": false, "checking": true }),
         ))
     }
 }
@@ -82,12 +83,19 @@ impl Default for Connection {
 /// The engine's reachability now, for a page that starts listening after
 /// the watcher's first report.
 #[tauri::command]
-fn engine_connection(connection: State<'_, Arc<Connection>>) -> serde_json::Value {
-    connection
+fn engine_connection(
+    connection: State<'_, Arc<Connection>>,
+    engine: Engine<'_>,
+) -> serde_json::Value {
+    let mut state = connection
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+        .clone();
+    if let Some(reason) = engine.read_only() {
+        state["readOnly"] = serde_json::json!(reason);
+    }
+    state
 }
 
 /// The person asked to start the engine after it was stopped on purpose
@@ -913,6 +921,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            download_commands::start_file_download,
+            download_commands::update_download_policy,
             engine_connection,
             start_engine,
             stop_engine,
@@ -985,7 +995,10 @@ pub fn run() {
             // The desktop holds no queue: the engine does, and this window is
             // one of its clients. It starts the engine when none is running.
             let home = EngineHome::from_env().map_err(|error| error.message)?;
-            let engine = Arc::new(EngineLink::new(home, engine_link::engine_exe()));
+            let read_only_handle = app.handle().clone();
+            let engine = Arc::new(EngineLink::new(home, engine_link::engine_exe(), move || {
+                let _ = read_only_handle.emit("fetchpath://engine", ());
+            }));
             app.manage(Arc::clone(&engine));
             app.manage(CloseToTray(AtomicBool::new(true)));
             let connection = Arc::new(Connection::default());
@@ -1051,9 +1064,6 @@ pub fn run() {
                         return;
                     }
                     Signal::Connected => serde_json::json!({ "connected": true }),
-                    Signal::ReadOnly(reason) => {
-                        serde_json::json!({ "connected": true, "readOnly": reason })
-                    }
                     Signal::Disconnected { message, stopped } => {
                         *inbox_notice
                             .lock()

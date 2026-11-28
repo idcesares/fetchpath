@@ -11,6 +11,8 @@ import { createSharePanel } from "./share";
 
 export interface Settings {
   maxActiveDownloads: number;
+  maxBytesPerSecond?: number | null;
+  maxActivePerHost?: number | null;
   defaultDestinationDir: string | null;
   autoRetry: boolean;
   autoRetryMaxAttempts: number;
@@ -110,6 +112,7 @@ export interface SettingsPanel {
   setDefaultDestinationDir(dir: string | null): void;
   show(category?: string): Promise<void>;
   load(): Promise<void>;
+  setQueueWritable(writable: boolean, recovery?: string | null): void;
   refreshToolsStatus(): Promise<void>;
   showWebUiProblem(message: string): Promise<void>;
 }
@@ -140,6 +143,7 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
   const settingsError = required<HTMLParagraphElement>("settings-error");
   const settingsStatus = required<HTMLParagraphElement>("settings-status");
   const settingsRepaired = required<HTMLParagraphElement>("settings-repaired");
+  const settingsRecovery = required<HTMLParagraphElement>("settings-recovery");
   const concurrencyInput = required<HTMLInputElement>("setting-concurrency");
   const concurrencyValue = required<HTMLOutputElement>("setting-concurrency-value");
   const settingDestination = required<HTMLInputElement>("setting-destination");
@@ -156,6 +160,8 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
   const webUiSignOut = required<HTMLButtonElement>("web-ui-sign-out");
   const webUiState = required<HTMLParagraphElement>("web-ui-state");
   const diskReserveSelect = required<HTMLSelectElement>("setting-disk-reserve");
+  const bandwidthInput = required<HTMLInputElement>("setting-bandwidth");
+  const perHostInput = required<HTMLInputElement>("setting-per-host");
   const confirmRemoveInput = required<HTMLInputElement>("setting-confirm-remove");
   const powerModeInput = required<HTMLInputElement>("setting-power-mode");
   const themeSelect = required<HTMLSelectElement>("setting-theme");
@@ -203,6 +209,13 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
   let systemDownloadDir: string | null = null;
   let defaultDestinationDir: string | null = null;
   let settingsQueue: Promise<void> = Promise.resolve();
+  let queueWritable = false;
+  const settingsControls = [
+    concurrencyInput, bandwidthInput, perHostInput, settingDestination, settingChooseDestination,
+    settingClearDestination, autoRetryInput, closeToTrayInput, instanceNameInput, hubModeInput,
+    webUiInput, diskReserveSelect, confirmRemoveInput, powerModeInput, themeSelect, densitySelect,
+    dismissOnboarding, required<HTMLInputElement>("setting-cache-quota"),
+  ];
 
   function showSettingsError(error: unknown): void {
     const message = errorMessage(error);
@@ -413,10 +426,12 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
     concurrencyInput.max = String(view.maxActiveLimit);
     concurrencyInput.value = String(settings.maxActiveDownloads);
     concurrencyValue.textContent = String(settings.maxActiveDownloads);
+    bandwidthInput.value = String(settings.maxBytesPerSecond ?? 0);
+    perHostInput.value = String(settings.maxActivePerHost ?? 0);
     retryAttemptsInput.max = String(view.maxRetryAttempts);
     retryAttemptsInput.value = String(settings.autoRetryMaxAttempts);
     retryAttemptsValue.textContent = String(settings.autoRetryMaxAttempts);
-    retryAttemptsInput.disabled = !settings.autoRetry;
+    retryAttemptsInput.disabled = !queueWritable || !settings.autoRetry;
 
     settingDestination.value = settings.defaultDestinationDir ?? "";
     settingDestination.placeholder = view.systemDownloadDir ?? "Your Windows Downloads folder";
@@ -465,38 +480,32 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
     }
   }
 
-  /** Sends one changed field, serialized so rapid changes never overwrite each other. */
-  function changeSetting(patch: Partial<Settings>, note?: string): Promise<void> {
-    const run = async (): Promise<void> => {
-      if (!settingsView) return;
-      clearSettingsError();
+  /** Each edit reads engine state after any earlier desktop edit has finished. */
+  function saveSettings(patch: Partial<Settings>): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      if (!queueWritable) return false;
+      settingsView = await invoke<SettingsView>("get_settings");
+      if (!queueWritable) return false;
       const next = { ...settingsView.settings, ...patch };
-      try {
-        settingsView = await invoke<SettingsView>("update_settings", { next });
-        applySettingsToForm(settingsView);
-        if (note) setSettingsStatus(note);
-        await ctx.refreshQueue();
-      } catch (error) {
-        showSettingsError(error);
-        // The backend refused, so the control must go back to the stored value
-        // rather than showing a change that did not happen.
-        applySettingsToForm(settingsView);
-      }
-    };
-    settingsQueue = settingsQueue.then(run, run);
-    return settingsQueue;
-  }
-
-  /** Settings changed from outside the dialog, where there is no form to update. */
-  async function changeSettingWithoutDialog(patch: Partial<Settings>): Promise<boolean> {
-    if (!settingsView) return false;
-    try {
-      settingsView = await invoke<SettingsView>("update_settings", { next: { ...settingsView.settings, ...patch } });
+      settingsView = await invoke<SettingsView>("update_settings", { next });
       applySettingsToForm(settingsView);
       return true;
-    } catch {
-      return false;
-    }
+    };
+    const saved = settingsQueue.then(run);
+    settingsQueue = saved.then(() => {}, () => {});
+    return saved;
+  }
+
+  function changeSetting(patch: Partial<Settings>, note?: string): Promise<void> {
+    clearSettingsError();
+    return saveSettings(patch).then(async (saved) => {
+      if (!saved) return;
+      if (note) setSettingsStatus(note);
+      await ctx.refreshQueue();
+    }).catch((error) => {
+      showSettingsError(error);
+      if (settingsView) applySettingsToForm(settingsView);
+    });
   }
 
   concurrencyInput.addEventListener("input", () => {
@@ -505,6 +514,19 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
   concurrencyInput.addEventListener("change", () => {
     void changeSetting({ maxActiveDownloads: Number(concurrencyInput.value) });
   });
+  for (const [input, field] of [
+    [bandwidthInput, "maxBytesPerSecond"],
+    [perHostInput, "maxActivePerHost"],
+  ] as const) {
+    input.addEventListener("change", () => {
+      if (!input.validity.valid || !Number.isSafeInteger(input.valueAsNumber)) {
+        showSettingsError("Enter a whole number, or 0 for no limit.");
+        input.value = String(settingsView?.settings[field] ?? 0);
+        return;
+      }
+      void changeSetting({ [field]: input.valueAsNumber }, "Saved.");
+    });
+  }
 
   retryAttemptsInput.addEventListener("input", () => {
     retryAttemptsValue.textContent = retryAttemptsInput.value;
@@ -588,7 +610,7 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
 
   dismissOnboarding.addEventListener("click", async () => {
     onboarding.hidden = true;
-    if (!(await changeSettingWithoutDialog({ onboardingCompleted: true }))) {
+    if (!(await saveSettings({ onboardingCompleted: true }).catch(() => false))) {
       onboarding.hidden = false;
       ctx.showFormNotice("Could not save that you dismissed this. It will show again next time.");
       return;
@@ -837,6 +859,13 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
     },
     show,
     load,
+    setQueueWritable(writable, recovery) {
+      queueWritable = writable;
+      for (const control of settingsControls) control.disabled = !writable;
+      retryAttemptsInput.disabled = !writable || !settingsView?.settings.autoRetry;
+      settingsRecovery.hidden = !recovery;
+      settingsRecovery.textContent = recovery ?? "";
+    },
     refreshToolsStatus,
     showWebUiProblem,
   };
