@@ -1657,6 +1657,10 @@ fn a_checksum_download_is_reused_from_the_cache_for_the_person_but_never_for_an_
     let granted = dir.path().join("granted");
     std::fs::create_dir_all(&granted).unwrap();
     let session = fixture_session(dir.path().join("queue-v1.json"), 3, None).unwrap();
+    // The dead link must fail once, not wait out the automatic retries.
+    let mut settings = session.settings();
+    settings.auto_retry = false;
+    session.update_settings(settings).unwrap();
     session.use_cache(dir.path().join("cache"));
     let engine = Engine::new(Arc::new(session));
     let (user, agent) = clients(&engine);

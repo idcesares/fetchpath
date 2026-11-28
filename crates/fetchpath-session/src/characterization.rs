@@ -853,6 +853,50 @@ fn only_plain_transport_failures_are_retried_automatically_and_on_a_backoff() {
 }
 
 #[test]
+fn a_finished_attempt_never_keeps_a_stale_retry_time() {
+    // A due retry promoted before the scheduler saw it used to keep its
+    // retry time, so the failed attempt read as retrying and `--wait` hung.
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = Session::in_memory(3);
+    let settings = Settings::default();
+    let past = now_ms() - 60_000;
+    let mut again = failed_record(dir.path(), "again.bin", "retry", 1);
+    again.retry_at_ms = Some(past);
+    let mut last = failed_record(dir.path(), "last.bin", "retry", 3);
+    last.retry_at_ms = Some(past);
+    let mut running = failed_record(dir.path(), "running.bin", "retry", 1);
+    running.view.state = "running".into();
+    running.retry_at_ms = Some(past);
+    let mut waiting = failed_record(dir.path(), "waiting.bin", "retry", 1);
+    waiting.view.state = "scheduled".into();
+    waiting.retry_at_ms = Some(now_ms() + 60_000);
+    let mut state = QueueState {
+        records: vec![again, last, running, waiting],
+        ..QueueState::default()
+    };
+
+    // Independent of the automatic retry setting.
+    super::drop_stale_retry_times(&mut state.records, now_ms());
+    assert!(state.records[..3].iter().all(|r| r.retry_at_ms.is_none()));
+    assert!(state.records[3].retry_at_ms.is_some(), "still waiting");
+    jobs.schedule_automatic_retries(&mut state, &settings);
+
+    let again = &state.records[0];
+    assert_eq!(again.view.state, "scheduled", "attempts remain");
+    assert_eq!(again.attempt, 2);
+    assert!(again.retry_at_ms.is_some_and(|due| due > past));
+    assert_eq!(state.records[1].view.state, "failed");
+    assert_eq!(
+        state.records[1].retry_at_ms, None,
+        "the last attempt failed"
+    );
+    assert_eq!(
+        state.records[2].retry_at_ms, None,
+        "running is not retrying"
+    );
+}
+
+#[test]
 fn a_transport_failure_restored_after_a_restart_is_retried_automatically() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("queue.json");

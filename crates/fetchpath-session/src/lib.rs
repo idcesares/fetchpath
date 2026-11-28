@@ -115,6 +115,19 @@ impl OutputIdentity {
     }
 }
 
+/// A retry time holds only while the record still waits for it. Any other
+/// record drops it, whether or not automatic retry is on, so an attempt
+/// that started (and maybe failed) never reads as retrying again.
+fn drop_stale_retry_times(records: &mut [QueueRecord], now: u64) {
+    for record in records {
+        let waiting =
+            record.view.state == "scheduled" && record.retry_at_ms.is_some_and(|due| due > now);
+        if !waiting {
+            record.retry_at_ms = None;
+        }
+    }
+}
+
 fn needs_output_marker(record: &QueueRecord) -> bool {
     record.view.state == "completed"
         && !record.provenance_marked
@@ -3004,6 +3017,7 @@ impl Session {
         }
         self.stop_below_reserve(state, &settings);
         self.stop_oversize_agent_jobs(state);
+        drop_stale_retry_times(&mut state.records, now_ms());
         if settings.auto_retry {
             self.schedule_automatic_retries(state, &settings);
         }
@@ -3285,11 +3299,6 @@ impl Session {
     fn schedule_automatic_retries(&self, state: &mut QueueState, settings: &Settings) {
         let now = now_ms();
         for record in &mut state.records {
-            let due = record.retry_at_ms.is_some_and(|due| due <= now);
-            if due && record.view.state == "scheduled" {
-                record.retry_at_ms = None;
-                continue;
-            }
             if record.view.state != "failed"
                 || record.attempt >= settings.auto_retry_max_attempts
                 || record.retry_at_ms.is_some()

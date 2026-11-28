@@ -37,6 +37,8 @@ fn engine_in(data: &Path) -> Arc<Engine> {
     let session = Session::load_with_browser(data.join("queue-v1.json"), 3, None).unwrap();
     let mut settings = session.settings();
     settings.disk_reserve_bytes = 1;
+    // A failed attempt stays failed: the tests act on it, not on retries.
+    settings.auto_retry = false;
     session.update_settings(settings).unwrap();
     Engine::new(Arc::new(session))
 }
