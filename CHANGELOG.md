@@ -35,6 +35,12 @@
   icon as well as text.
 - Updated Tauri to 2.12, rustls 0.23.46, russh 0.65.1 and pageant 0.2.5.
 
+### Security
+
+- Updated the MCP server library (rmcp 3.9.0) and the QUIC, certificate
+  verification, zlib, URL and cookie libraries to clear 14 RustSec advisories.
+  The two that remain (rsa, ringbuf) are assessed in the release record.
+
 ### Upgrade notes
 
 - The first 0.5.0 start moves the 0.4.x JSON queue into SQLite. A 0.4.x

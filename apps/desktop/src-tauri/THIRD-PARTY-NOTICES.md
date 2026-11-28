@@ -144,7 +144,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | const_panic | 0.2.17 | Zlib | Read from the crate manifest in the local registry |
 | const-oid | 0.10.2 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | convert_case | 0.10.0 | MIT | Read from the crate manifest in the local registry |
-| cookie | 0.18.2 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| cookie | 0.18.3 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | core_detect | 1.0.0 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -158,7 +158,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | crossterm | 0.29.0 | MIT | Read from the crate manifest in the local registry |
 | crossterm_winapi | 0.9.1 | MIT | Read from the crate manifest in the local registry |
-| crypto-bigint | 0.7.5 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| crypto-bigint | 0.7.11 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | crypto-primes | 0.7.2 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
@@ -167,7 +167,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | ctor | 1.0.13 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | ctrlc | 3.5.2 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
-| ctutils | 0.4.2 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| ctutils | 0.4.8 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | curl | 0.4.50 | MIT | Read from the crate manifest in the local registry |
 | curl-sys | 0.4.91+curl-8.22.0 | MIT | Read from the crate manifest in the local registry |
 | curve25519-dalek | 5.0.0 | BSD-3-Clause | Read from the crate manifest in the local registry |
@@ -231,7 +231,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | foreign-types | 0.5.0 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | fs_extra | 1.3.0 | MIT | Read from the crate manifest in the local registry |
 | funty | 2.0.0 | MIT | Read from the crate manifest in the local registry |
 | futures | 0.3.34 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -366,7 +366,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | librqbit-upnp | 9.0.1 | Apache-2.0 | Read from the crate manifest in the local registry |
 | librqbit-utp | 0.7.0 | Apache-2.0 | Read from the crate manifest in the local registry |
 | libsqlite3-sys | 0.40.0 | MIT | Read from the crate manifest in the local registry |
-| libz-sys | 1.1.29 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| libz-sys | 1.1.33 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | line-clipping | 0.3.8 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | litemap | 0.8.3 | Unicode-3.0 | Read from the crate manifest in the local registry |
@@ -487,8 +487,8 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | quick-xml | 0.41.0 | MIT | Read from the crate manifest in the local registry |
 | quick-xml | 0.42.0 | MIT | Read from the crate manifest in the local registry |
 | quinn | 0.11.12 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
-| quinn-proto | 0.11.18 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
-| quinn-udp | 0.5.15 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| quinn-proto | 0.11.19 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| quinn-udp | 0.5.16 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | quote | 1.0.47 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Read from the crate manifest in the local registry |
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Read from the crate manifest in the local registry |
@@ -520,8 +520,8 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | ring | 0.17.14 | Apache-2.0 AND ISC | Read from the crate manifest in the local registry |
 | ringbuf | 0.4.8 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
 | rlimit | 0.11.0 | MIT | Read from the crate manifest in the local registry |
-| rmcp | 3.4.1 | Apache-2.0 | Read from the crate manifest in the local registry |
-| rmcp-macros | 3.4.1 | Apache-2.0 | Read from the crate manifest in the local registry |
+| rmcp | 3.9.0 | Apache-2.0 | Read from the crate manifest in the local registry |
+| rmcp-macros | 3.12.0 | Apache-2.0 | Read from the crate manifest in the local registry |
 | rsa | 0.10.0-rc.18 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | rsqlite-vfs | 0.2.0 | MIT | Read from the crate manifest in the local registry |
 | rusqlite | 0.43.0 | MIT | Read from the crate manifest in the local registry |
@@ -532,13 +532,13 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
-| rustix | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | Read from the crate manifest in the local registry |
 | rustls-native-certs | 0.8.4 | Apache-2.0 OR ISC OR MIT | Read from the crate manifest in the local registry |
 | rustls-pki-types | 1.15.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | rustls-platform-verifier-android | 0.2.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
-| rustls-webpki | 0.103.15 | ISC | Read from the crate manifest in the local registry |
+| rustls-webpki | 0.103.17 | ISC | Read from the crate manifest in the local registry |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | Read from the crate manifest in the local registry |
 | salsa20 | 0.11.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -684,7 +684,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | untrusted | 0.7.1 | ISC | Read from the crate manifest in the local registry |
 | untrusted | 0.9.0 | ISC | Read from the crate manifest in the local registry |
-| url | 2.5.8 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| url | 2.5.9 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | urlencoding | 2.1.3 | MIT | Read from the crate manifest in the local registry |
 | urlpattern | 0.6.0 | MIT | Read from the crate manifest in the local registry |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
@@ -709,7 +709,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | web-time | 1.1.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | webkit2gtk | 2.0.2 | MIT | Read from the crate manifest in the local registry |
 | webkit2gtk-sys | 2.0.2 | MIT | Read from the crate manifest in the local registry |
-| webpki-root-certs | 1.0.9 | CDLA-Permissive-2.0 | Read from the crate manifest in the local registry |
+| webpki-root-certs | 1.0.12 | CDLA-Permissive-2.0 | Read from the crate manifest in the local registry |
 | webview2-com | 0.39.1 | MIT | Read from the crate manifest in the local registry |
 | webview2-com-macros | 0.8.1 | MIT | Read from the crate manifest in the local registry |
 | webview2-com-sys | 0.39.1 | MIT | Read from the crate manifest in the local registry |

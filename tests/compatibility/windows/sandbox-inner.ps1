@@ -441,7 +441,7 @@ try {
         Write-Progress-Line 'desktop download'
         $appProcess = Start-Process -FilePath (Join-Path $installDirectory 'fetchpath-desktop.exe') -PassThru
         $renderer = Get-RendererRoot $appProcess 90
-        Set-Field $renderer 'url' "$($fixture.BaseUrl)/app.bin"
+        Set-Field $renderer 'url' "$($fixture.BaseUrl)/app.bin" $appProcess
         Start-Sleep -Milliseconds 600
         Set-Field $renderer 'destination' $appDestination
         Start-Sleep -Milliseconds 300
