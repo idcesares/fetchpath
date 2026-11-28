@@ -95,9 +95,8 @@ try {
   const bytesServed = served(fixture.snapshot()); // upper bound includes socket buffers
   const recentGoodput = (bytesServed - samples[0][1]) / ((Date.now() - samples[0][0]) / 1000);
   const lossEnvelope = Math.max(65536, 4 * recentGoodput);
-  const queue = JSON.parse(await readFile(join(home, 'queue-v1.json'), 'utf8'));
-  const id = queue.records.find(record => record.destination === destination)?.id;
-  if (!id) throw new Error('Interrupted job was not persisted.');
+  // The queue is SQLite WAL since FP-156; recovery below proves the job persisted.
+  await readFile(join(home, 'queue-v1.sqlite3')).catch(() => { throw new Error('Interrupted queue database is missing.'); });
   const beforeResume = fixture.snapshot().log.length;
   engine = start(['engine']);
   await ready(engine);

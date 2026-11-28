@@ -1,3 +1,22 @@
+# 0.5.0 release readiness (FP-159)
+
+Assessed 28 November 2026 at `951a061` (FP-157 CLI and FP-158 desktop on top of FP-156), with the FP-160 Hub fixes at `f2f4cea`. **Verdict: not ready to release.** No 0.5.0 candidate exists yet and live Hub Xet is deferred to `FP-161`.
+
+**Candidate revision.** None. `apps/cli`, `apps/desktop/package.json` and `tauri.conf.json` still say 0.4.1, the release `fetchpath.exe` reports 0.4.1, and the only installer in `target/release/bundle/nsis` for this line is the published 0.4.1. The 28 November release builds used `--no-bundle`, so no 0.5.0 `Fetchpath_*_x64-setup.exe` was produced or hashed.
+
+**Evidence that holds (details in [ENGINE-REDESIGN.md](ENGINE-REDESIGN.md)).** Post-WAL loopback pairs verified (engine overhead +59 ms `unshaped`, +83 ms `no-etag`). Live HTTP/3 negotiated to two public hosts with fallbacks to h2 and HTTP/1.1 on others; live bad-certificate refusals. Live FTP, FTPS and SFTP outputs verified, with host-key and CA refusals. Controlled H3, blocked-UDP and FTP-family fixtures passed. `fetchpath-session` tests (legacy JSON to SQLite migration, read-only future versions, rollback) passed, and the process-kill resume passed on SQLite.
+
+**Unresolved gates.**
+
+1. **Hub Xet is not supported live (A07, deferred to `FP-161` by owner decision).** FP-160 fixed two causes: the revision listing omits `xetHash` (now read from the pinned `/tree` listing) and `fetch_single_request` dropped the CAS Bearer token. The remaining cause is a format gap: the FP-155 parser expects per-chunk SHA-256 digests that the live CAS reconstruction never sends (it serves binary, usually LZ4-compressed xorbs with keyed BLAKE3 chunk hashes). Live pinned Hub jobs therefore complete as `pinned_http`, which is safe (SHA-256 verified, correct bytes). 0.5.0 may ship with Xet documented as not yet live; no Xet speed or reuse claim against the Hub is made.
+2. **No 0.5.0 version, installer or package check.** Version bump, NSIS build, hash, install over 0.4.1 (upgrade with the 0.4.1 JSON queue migrating to SQLite on the real package), launch of the desktop and CLI, agent registration and uninstall keeping data are all pending. `tests/compatibility/windows/*` Sandbox harnesses and `tests/installer` were not run for 0.5.0.
+3. **Queue migration on the packaged build.** Covered by unit tests and a scratch-engine kill and resume only. A downgrade from 0.5.0 to 0.4.x after migration is guarded by the migration stub but not exercised on an installed upgrade.
+4. **Live blocked-UDP fallback** was not forced on the real network (firewall change not made); controlled fixture only. `speed.cloudflare.com` fell back with `http3_udp_blocked_fallback` while UDP worked to other hosts; cause unknown. Live H3 ran through `fetchpath-http-bench`, not an engine job.
+5. **Not run for 0.5.0:** `cargo audit` (not installed on the build PC; the 0.4.0 advisory notes stand), a desktop window and accessibility check on the new Engine 2.0 views, the full workspace tests, strict clippy and CI at the candidate commit. Power-loss durability stays an accepted limit (A04).
+6. **Speed claims.** Loopback overhead did not improve as a ratio against FP-148 (x1.26 and x1.33 against x1.16 and x1.37, noisy). No Internet speed advantage is claimed; the live Hub pair compares Fetchpath pinned HTTP (3.16 s cold) with `hf_xet` (3.49 s) on one 17.7 MB file only.
+
+**Next actions.** Bump to 0.5.0; build the installer from the merged candidate; run the upgrade, Sandbox and CI checks; then re-assess. Nothing was pushed, tagged or published.
+
 # 0.4.1 security patch (FP-114)
 
 **Published 25 October 2026** as `v0.4.1` after the owner authorized it, built

@@ -5143,9 +5143,10 @@
         "FP-155",
         "FP-156",
         "FP-157",
-        "FP-158"
+        "FP-158",
+        "FP-160"
       ],
-      "status": "in_progress",
+      "status": "done",
       "owner": "claude-lead+sonnet",
       "priority": "P0",
       "modelTier": "terra-medium",
@@ -5165,7 +5166,12 @@
       ],
       "acceptance": "Repeat the 64 MiB unshaped and no-ETag loopback engine-versus-transfer pairs after SQLite WAL and record verified usable-file time, incremental overhead and comparison to the FP-148 baseline. Run live Hub CAS paired Fetchpath and hf_xet transfers for the same pinned revisions with comparable cold and warm cache states, recording timings, fetched and reused bytes where observable, and output hashes. Smoke-test live HTTP/3 negotiation, blocked-UDP fallback and FTP/FTPS/SFTP transfers with verified outputs and expected trust failures. Record the 0.5.0 release-candidate revision, supported Windows package and upgrade checks, queue migration and recovery results, unresolved gates and release-readiness verdict. For unavailable prerequisites, record the exact blocker and the checks still pending.",
       "verification": "Use tools/bench/README.md, docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/development/RELEASE-CANDIDATE.md. Record revisions, commands, endpoint and binary prerequisites, fixture settings and raw paired results where claims rely on them. Distinguish live results, controlled evidence and environment-limited checks.",
-      "evidence": [],
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md",
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/evidence/http-adaptive/fp159-loopback.json",
+        "docs/development/evidence/http-adaptive/fp159-hub-paired.json"
+      ],
       "blockedReason": null
     },
     {
