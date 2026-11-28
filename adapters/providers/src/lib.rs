@@ -17,7 +17,8 @@ pub mod xet;
 pub use xet::{
     MAX_XET_CHUNK_BYTES, MAX_XET_CHUNKS_PER_FILE, MAX_XET_METADATA_BYTES, XetAvailability,
     XetChunkSpec, XetError, XetReconstruction, XetTransferReport, parse_xet_reconstruction,
-    reconstruct_xet_file_http, reconstruct_xet_file_with, resolve_xet_reconstruction,
+    reconstruct_xet_file_http, reconstruct_xet_file_with, reconstruct_xet_staging_with,
+    resolve_xet_reconstruction, resolve_xet_reconstruction_cancellable,
     resolve_xet_reconstruction_with,
 };
 
@@ -260,6 +261,27 @@ pub fn resolve(reference: &RepoRef) -> Result<Listing, ProviderError> {
     resolve_with(reference, |url| {
         fetchpath_http::fetch_small(url, MAX_LISTING_BYTES, Duration::from_secs(30))
             .map_err(|error| ProviderError::Transport(error.to_string()))
+    })
+}
+
+/// Resolves a listing with cancellation during the network request.
+pub fn resolve_cancellable(
+    reference: &RepoRef,
+    cancelled: impl Fn() -> bool,
+) -> Result<Listing, ProviderError> {
+    resolve_with(reference, |url| {
+        let context = fetchpath_http::RequestContext {
+            custom_headers: vec![("Accept".into(), "application/json".into())],
+            ..Default::default()
+        };
+        xet::fetch_metadata(
+            url,
+            &context,
+            MAX_LISTING_BYTES,
+            Duration::from_secs(30),
+            &cancelled,
+        )
+        .map_err(ProviderError::Transport)
     })
 }
 

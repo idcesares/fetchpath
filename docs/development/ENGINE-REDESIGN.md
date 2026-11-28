@@ -98,6 +98,9 @@ Recorded before M20 changes, from [fp086-internet.json](evidence/http-adaptive/f
 
 ## Limits still held
 
+- Each eligible pinned Hub job resolves its own listing. Jobs for the same repository and commit can repeat the listing request.
+- The shipped Windows engine acquires its per-home single-owner lock before opening a writable queue. Desktop uses that engine over IPC. Library callers opening a persistent session via `Session::load_with_browser` must ensure exclusive ownership of the state directory, including during credential cleanup at startup.
+
 - The controlled HTTP/3 and compatibility fixtures passed. Live HTTP/3 and FTP/FTPS/SFTP smoke checks, the live Hub CAS comparison, and 0.5.0 release readiness remain in `FP-159`.
 
 - Before FP-156, sub-second 64 MiB loopback bursts (`unshaped` / `no-etag`) showed ~71–128 ms of engine overhead over raw transfer, including final `sync_all`, JSON metadata commit, and CLI/daemon IPC. `FP-159` repeats the burst comparison after the SQLite WAL switch. The 5,000-job latency gate was measured in isolation. Parallel fixture contention can push p95 past 5 ms.

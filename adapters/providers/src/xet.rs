@@ -425,6 +425,16 @@ pub fn resolve_xet_reconstruction(
     commit: &str,
     file: &RepoFile,
 ) -> XetAvailability {
+    resolve_xet_reconstruction_cancellable(reference, commit, file, || false)
+}
+
+/// Resolves Xet metadata while polling for cancellation on each request.
+pub fn resolve_xet_reconstruction_cancellable(
+    reference: &RepoRef,
+    commit: &str,
+    file: &RepoFile,
+    cancelled: impl Fn() -> bool,
+) -> XetAvailability {
     resolve_xet_reconstruction_with(reference, commit, file, |url, bearer| {
         let context = match bearer {
             Some(token) => fetchpath_http::RequestContext {
@@ -433,36 +443,53 @@ pub fn resolve_xet_reconstruction(
             },
             None => fetchpath_http::RequestContext::default(),
         };
-        let mut status: u32 = 0;
-        let mut body = Vec::new();
-        let response = fetchpath_http::fetch_single_request(
+        fetch_metadata(
             url,
             &context,
-            64 * 1024,
-            None,
+            MAX_XET_METADATA_BYTES,
             Duration::from_secs(20),
-            |hdr| {
-                if let Some(code) = parse_http_status(hdr) {
-                    status = code;
-                }
-            },
-            |bytes| {
-                if body.len().saturating_add(bytes.len()) > MAX_XET_METADATA_BYTES {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Xet metadata exceeded size limit",
-                    ));
-                }
-                body.extend_from_slice(bytes);
-                Ok(())
-            },
-            || false,
-        );
-        match response {
-            Ok(()) => Ok((status, body)),
-            Err(err) => Err(format!("{err:?}")),
-        }
+            &cancelled,
+        )
     })
+}
+
+pub(crate) fn fetch_metadata(
+    url: &str,
+    context: &fetchpath_http::RequestContext,
+    limit: usize,
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<(u32, Vec<u8>), String> {
+    if cancelled() {
+        return Err("Hub metadata request cancelled".into());
+    }
+    let mut status = 0;
+    let mut body = Vec::new();
+    fetchpath_http::fetch_single_request(
+        url,
+        context,
+        64 * 1024,
+        None,
+        timeout,
+        |header| {
+            if let Some(code) = parse_http_status(header) {
+                status = code;
+            }
+        },
+        |bytes| {
+            if body.len().saturating_add(bytes.len()) > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Hub metadata exceeded size limit",
+                ));
+            }
+            body.extend_from_slice(bytes);
+            Ok(())
+        },
+        cancelled,
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    Ok((status, body))
 }
 
 struct ChunkDigestCheck {
@@ -491,15 +518,21 @@ impl TrustedCheck for ChunkDigestCheck {
     }
 }
 
-struct StagingGuard {
-    path: PathBuf,
+struct StagingGuard<'a> {
+    path: &'a Path,
     keep: bool,
 }
 
-impl Drop for StagingGuard {
+impl StagingGuard<'_> {
+    fn preserve(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for StagingGuard<'_> {
     fn drop(&mut self) {
         if !self.keep {
-            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_file(self.path);
         }
     }
 }
@@ -541,45 +574,80 @@ pub fn reconstruct_xet_file_with<F>(
 where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
 {
+    if destination.exists() {
+        return Err(XetError::DestinationExists(destination.to_path_buf()));
+    }
+    let staging = staging_path_for(destination)?;
+    let mut report =
+        reconstruct_xet_staging_with(plan, &staging, cache, provenance, fetch_range, |_| Ok(()))?;
+    let _staging_guard = StagingGuard {
+        path: &staging,
+        keep: false,
+    };
+    // Create-only publication fence: hard_link never overwrites a destination.
+    match fs::hard_link(&staging, destination) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(XetError::DestinationExists(destination.to_path_buf()));
+        }
+        Err(err) => return Err(XetError::Storage(err)),
+    }
+    report.destination = destination.to_path_buf();
+    Ok(report)
+}
+
+/// Reconstructs verified bytes into a caller-owned staging path, without
+/// publishing. The path must be absent. The progress callback may stop the
+/// transfer between chunks. On failure the partial staging file is discarded.
+pub fn reconstruct_xet_staging_with<F>(
+    plan: &XetReconstruction,
+    staging: &Path,
+    cache: &mut ContentCache,
+    provenance: Provenance,
+    fetch_range: F,
+    on_progress: impl FnMut(u64) -> io::Result<()>,
+) -> Result<XetTransferReport, XetError>
+where
+    F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
+{
     // One index fsync per file instead of one per chunk; flushed on every exit.
     cache.begin_deferred_index();
-    let result = reconstruct_chunks(plan, destination, cache, provenance, fetch_range);
-    // The destination is already published at this point and the index is
-    // rebuildable from the store, so a flush failure does not fail the transfer.
+    let result = reconstruct_chunks(plan, staging, cache, provenance, fetch_range, on_progress);
+    // The index is rebuildable from the store.
     let _ = cache.flush_index();
     result
 }
 
 fn reconstruct_chunks<F>(
     plan: &XetReconstruction,
-    destination: &Path,
+    staging_path: &Path,
     cache: &mut ContentCache,
     provenance: Provenance,
     mut fetch_range: F,
+    mut on_progress: impl FnMut(u64) -> io::Result<()>,
 ) -> Result<XetTransferReport, XetError>
 where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
 {
     let started = Instant::now();
-    if destination.exists() {
-        return Err(XetError::DestinationExists(destination.to_path_buf()));
-    }
-    if let Some(parent) = destination.parent()
+    if let Some(parent) = staging_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(XetError::Storage)?;
     }
 
-    let staging_path = staging_path_for(destination)?;
-    let mut staging_guard = StagingGuard {
-        path: staging_path.clone(),
-        keep: false,
-    };
+    // Drop the open file before the guard attempts removal on Windows.
+    let staging_guard;
     let mut staging = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&staging_path)
+        .open(staging_path)
         .map_err(XetError::Storage)?;
+    staging_guard = StagingGuard {
+        path: staging_path,
+        keep: false,
+    };
+    on_progress(0).map_err(XetError::Storage)?;
 
     let mut file_hasher = Sha256::new();
     let mut written_bytes: u64 = 0;
@@ -626,6 +694,7 @@ where
                     )));
                 }
                 written_bytes += copied;
+                on_progress(written_bytes).map_err(XetError::Storage)?;
                 reused_chunks += 1;
                 reused_bytes += copied;
                 idx += 1;
@@ -693,6 +762,7 @@ where
                         provenance,
                     );
                     written_bytes += spec.size;
+                    on_progress(written_bytes).map_err(XetError::Storage)?;
                     fetched_chunks += 1;
                     fetched_bytes += spec.size;
                 }
@@ -720,22 +790,10 @@ where
     }
 
     staging.sync_all().map_err(XetError::Storage)?;
-    drop(staging);
-
-    // Create-only publication fence: hard_link never overwrites an existing destination.
-    match fs::hard_link(&staging_path, destination) {
-        Ok(()) => {
-            staging_guard.keep = true;
-            let _ = fs::remove_file(&staging_path);
-        }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(XetError::DestinationExists(destination.to_path_buf()));
-        }
-        Err(err) => return Err(XetError::Storage(err)),
-    }
+    staging_guard.preserve();
 
     Ok(XetTransferReport {
-        destination: destination.to_path_buf(),
+        destination: staging_path.to_path_buf(),
         total_bytes: written_bytes,
         observed_sha256,
         total_chunks: plan.chunks.len(),

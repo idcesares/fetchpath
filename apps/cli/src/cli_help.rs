@@ -13,7 +13,7 @@ Usage:
   fetchpath --version | --help
 
 Downloading:
-  add LINK... [--to PATH] [--sha256 HEX] [--quality Q] [--at TIME] [--upload] [--wait]
+  add LINK... | FILE.meta4 | --mirror URL...    See `fetchpath help add` for options
   download LINK [DESTINATION] [--sha256 HEX] [--json] [--quiet]
   torrent MAGNET|HTTPS_TORRENT|FILE [--to NEW_FOLDER] [--upload] [--wait]
   batch FILE|- [--to FOLDER] [--at TIME] [--wait]
@@ -36,6 +36,7 @@ Setup, Rules & Engine:
   setup --all [--grant FOLDER] [--yes]      Install media tools and connect detected AI agents
   tools [install [--yes] | use FOLDER]      Manage yt-dlp and ffmpeg helpers
   settings [NAME [VALUE]]                   View or change engine settings
+  policy JOB [--priority LEVEL] [--limit-rate RATE]   Update a download's policy
   rules [list | add ... | rm ID | test LINK]  Route downloads by site, type, or size
   cache [status | clear]                    Manage checksum-verified cache
   hub [on | off]                            Keep engine running in the background
@@ -93,6 +94,7 @@ pub const COMMANDS: &[&str] = &[
     "doctor",
     "tools",
     "settings",
+    "policy",
     "rules",
     "cache",
     "hub",
@@ -121,6 +123,8 @@ pub fn looks_like_direct_link(arg: &str) -> bool {
         || lower.starts_with("https://")
         || lower.starts_with("magnet:")
         || lower.starts_with("hf://")
+        || crate::compatibility::scheme(arg).is_some()
+        || crate::queue::is_local_metalink(arg)
     {
         return true;
     }
@@ -132,19 +136,31 @@ pub fn command_help(name: &str) -> Option<&'static str> {
     Some(match name {
         "add" => "Usage: fetchpath add LINK... [OPTIONS]
        fetchpath LINK... [OPTIONS]
+       fetchpath add [PRIMARY_URL] --mirror URL [--mirror URL ...] [OPTIONS]
+       fetchpath add FILE.meta4 [--file-index INDEX] [OPTIONS]
 
-Add one or more links (HTTP/HTTPS files, media pages, Hugging Face repos,
-or magnet/torrent links) to the Fetchpath download queue.
+Add links, mirrors of the same HTTP/HTTPS file, or one entry from a local Metalink.
+Metalink entry indexes start at 0 and default to the first file.
 
 Options:
   --to FOLDER|FILE  Destination folder or file path (never overwrites)
   --sha256 HEX      Require an exact SHA-256 checksum before saving
   --quality Q       Media quality: best, audio, 1080p, 720p, or format id
   --at TIME         Schedule start (e.g. 22:00, +30m, 2026-12-01T09:00)
+  --priority LEVEL  high, normal, or low
+  --limit-rate RATE Per-job ceiling (bytes per second, 512KB/s, or off)
   --upload          Allow torrent peer upload (off by default)
   --wait            Stay attached and follow progress until completion
   --json            Emit protocol JSON records
   -q, --quiet       Print only the saved path (with --wait)
+
+FTP, FTPS, and SFTP links must omit URL userinfo. Add one link at a time.
+  --username NAME       Prompt for a password with console echo off
+  --password-stdin     Read the password from redirected standard input
+  --private-key FILE   Use an SFTP private key with --username
+  --passphrase-prompt  Prompt for the private key passphrase with console echo off
+  --known-hosts FILE   Required for SFTP host-key verification
+  --ca-bundle FILE     Optional FTPS CA bundle in PEM format
 
 Examples:
   fetchpath add https://example.com/archive.tar.gz --wait
@@ -275,7 +291,16 @@ Check or set up yt-dlp and ffmpeg used for video and audio downloads.",
 
         "settings" => "Usage: fetchpath settings [NAME [VALUE]] [--json]
 
-List all engine settings, inspect one setting, or update its value.",
+List all engine settings, inspect one setting, or update its value.
+max-bytes-per-second is the shared rate ceiling (bytes per second, 512KB/s, or off).
+max-active-per-host is the concurrent download cap for one host (0 or off removes the hard cap).",
+
+        "policy" => "Usage: fetchpath policy JOB [--priority high|normal|low] [--limit-rate RATE] [--at WHEN | --now] [--json]
+
+Change a download's priority or rate limit while it is queued or running.
+RATE is bytes per second, a rate such as 512KB/s, or off.
+Use --at WHEN to set a queued download's start time (same formats as add --at).
+Use --now to clear the scheduled start.",
 
         "rules" => "Usage: fetchpath rules [list] [--json]
        fetchpath rules add [--name N] [--host H] [--type EXT] [--min-size S] [--max-size S] [--folder DIR] [--require-checksum]
@@ -398,6 +423,7 @@ pub fn run_help(args: &[String]) -> i32 {
                     0
                 }
                 None => {
+                    let topic = crate::compatibility::option_label(topic);
                     if let Some(did_you_mean) = suggest(&clean, COMMANDS.iter().copied()) {
                         eprintln!(
                             "fetchpath: no help topic for {topic}. Did you mean `{did_you_mean}`?\nRun `fetchpath --help` for all commands."

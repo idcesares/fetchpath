@@ -73,6 +73,60 @@ pub(crate) fn download(request: DownloadRequest) -> Result<DownloadedFile, Downl
     download_with_faults(request, &NoFaults)
 }
 
+pub(crate) fn download_or_materialize(
+    request: &DownloadRequest,
+    materializer: Option<crate::FileMaterializer>,
+    used_materializer: &mut bool,
+) -> Result<DownloadedFile, DownloadError> {
+    let Some(materialize) = materializer else {
+        return download(request.clone());
+    };
+    let key = source_key_with_context(&request.url, &request.context.fingerprint());
+    let Ok(store) = CheckpointStore::new(&request.destination, &key) else {
+        return download(request.clone());
+    };
+    if request.destination.exists() || !matches!(store.latest(), Ok(None)) {
+        return download(request.clone());
+    }
+    if request.cancellation.is_cancelled() {
+        return Err(cancelled(request, &store));
+    }
+    // Without a checkpoint, a leftover file contains no trusted resume bytes.
+    // Xet starts at the same staging path again, reusing verified cached chunks.
+    match std::fs::remove_file(store.staging()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(storage_detail(&store, error)),
+    }
+    let result = materialize(request, store.staging());
+    if request.cancellation.is_cancelled() {
+        return Err(cancelled(request, &store));
+    }
+    let Some((bytes, observed)) = result? else {
+        return download(request.clone());
+    };
+    if let Some(expected) = mismatch(request, &observed) {
+        let staging = store
+            .remove_all()
+            .err()
+            .map(|_| store.staging().to_path_buf());
+        return Err(DownloadError::ChecksumMismatch {
+            expected,
+            observed,
+            published: None,
+            staging,
+        });
+    }
+    let mut intent = CheckpointRecord::downloading(key, bytes, observed, None, Some(bytes));
+    intent.phase = CheckpointPhase::PublicationIntent;
+    let intent = store
+        .commit(intent, &NoFaults)
+        .map_err(|error| storage_detail(&store, error))?;
+    let done = publish_verified(request, &store, &intent, &NoFaults)?;
+    *used_materializer = true;
+    Ok(done)
+}
+
 pub fn download_with_faults(
     request: DownloadRequest,
     faults: &dyn FaultInjector,
@@ -741,7 +795,10 @@ fn completed(
 
 pub(crate) fn cancelled(request: &DownloadRequest, store: &CheckpointStore) -> DownloadError {
     let staging = match request.cancel_cleanup {
-        CancelCleanup::RetainStaging => Some(store.staging().to_path_buf()),
+        CancelCleanup::RetainStaging => store
+            .staging()
+            .exists()
+            .then(|| store.staging().to_path_buf()),
         CancelCleanup::RemoveStaging => {
             let _ = store.remove_all();
             store

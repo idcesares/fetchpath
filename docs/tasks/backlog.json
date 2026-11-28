@@ -5064,14 +5064,22 @@
         "FP-155",
         "FP-156"
       ],
-      "status": "todo",
-      "owner": "agent",
+      "status": "done",
+      "owner": "claude-lead+codex",
       "priority": "P1",
       "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
-        "docs/user/CLI.md"
+        "docs/user/CLI.md",
+        "crates/fetchpath-protocol",
+        "crates/fetchpath-session",
+        "SECURITY.md",
+        "docs/architecture/JOB-CONTRACT.md",
+        "crates/fetchpath-core",
+        "crates/fetchpath-browser-inbox",
+        "adapters/providers",
+        "docs/development/ENGINE-REDESIGN.md"
       ],
       "acceptanceIds": [
         "A03",
@@ -5082,7 +5090,12 @@
       ],
       "acceptance": "The CLI enqueues repeated --mirror URLs and local Metalink .meta4 files through the shared engine. Global and per-job rate limits, job priority and per-host caps use the applicable Protocol v1 EngineSettings and PolicyPatch fields with existing principal checks. FTP, FTPS and SFTP use explicit CredentialRef with secure input and verified TLS or SSH host identity where applicable. Reject URL userinfo and secret-valued arguments before submission, and keep passwords and keys out of argv, logs, output and plaintext persistence. Use the Xet materializer for eligible pinned Hub files and retain pinned HTTP fallback. Report storage.queue_corrupt with a failing exit status for mutations and tell the user to preserve the database and WAL together for recovery.",
       "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/user/CLI.md. Run CLI behavioral checks for mirror and Metalink enqueue, live policy changes, compatibility auth and rejection, credential redaction and persistence, Xet selection and fallback, and read-only recovery. Obtain independent strong boundary review.",
-      "evidence": [],
+      "evidence": [
+        "apps/cli/tests/queue.rs",
+        "crates/fetchpath-session/tests/compatibility.rs",
+        "crates/fetchpath-protocol/tests/protocol.rs",
+        "docs/user/CLI.md"
+      ],
       "blockedReason": null
     },
     {
@@ -5095,8 +5108,8 @@
         "FP-154",
         "FP-156"
       ],
-      "status": "todo",
-      "owner": "agent",
+      "status": "in_progress",
+      "owner": "claude-lead+codex",
       "priority": "P1",
       "modelTier": "terra-medium",
       "review": "strong",

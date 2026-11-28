@@ -311,6 +311,7 @@ impl QueueRecord {
                 quality_label: None,
                 reused_from_cache: false,
                 from_paired_device: None,
+                hub_transfer: None,
                 priority: None,
                 max_bytes_per_second: None,
             },
@@ -429,6 +430,7 @@ impl QueueRecord {
                 quality_label: None,
                 reused_from_cache: false,
                 from_paired_device: None,
+                hub_transfer: None,
                 priority: None,
                 max_bytes_per_second: None,
             },
@@ -522,6 +524,7 @@ impl QueueRecord {
                 quality_label: Some(quality_label),
                 reused_from_cache: false,
                 from_paired_device: None,
+                hub_transfer: None,
                 priority: None,
                 max_bytes_per_second: None,
             },
@@ -928,6 +931,23 @@ pub(crate) fn refresh_record(record: &mut QueueRecord) {
             record.view.cleanup_pending = snapshot.staging_cleanup_pending.is_some();
             record.view.error = snapshot.error;
             record.view.reused_from_cache = snapshot.reused_from_cache;
+            if snapshot.state == FileJobState::Completed
+                && !snapshot.reused_from_cache
+                && snapshot.from_peer.is_none()
+                && record.live_multi_source.is_none()
+                && record
+                    .live_url
+                    .as_deref()
+                    .and_then(crate::xet::pinned_file)
+                    .is_some()
+            {
+                use fetchpath_protocol::model::HubTransfer;
+                record.view.hub_transfer = Some(if snapshot.used_materializer {
+                    HubTransfer::Xet
+                } else {
+                    HubTransfer::PinnedHttp
+                });
+            }
             record.view.from_paired_device = snapshot
                 .from_peer
                 .map(|fingerprint| fetchpath_lan::Fingerprint(fingerprint).to_string());

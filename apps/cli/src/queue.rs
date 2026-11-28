@@ -5,17 +5,22 @@
 //! events and progress as `ServerMessage`s, and a failure as `{"error": …}`.
 
 use crate::client::{self, EXIT_ENGINE, Engine};
+use crate::compatibility;
 use crate::download::{self, EXIT_CANCELLED, EXIT_USAGE};
 use crate::wait::{self, OnInterrupt};
 use crate::when;
 use fetchpath_protocol::command::{
-    Command, ConflictPolicy, DestinationIntent, JobFilter, JobInput, JobRequest,
+    Command, ConflictPolicy, DestinationIntent, JobFilter, JobInput, JobRequest, MirrorInput,
+    PolicyPatch, Schedule,
 };
 use fetchpath_protocol::message::{CommandResult, ControlOutcome, EventPayload, ServerMessage};
-use fetchpath_protocol::model::{EngineSettings, LinkKind, MediaInspection, MediaVariantKind};
+use fetchpath_protocol::model::{
+    EngineSettings, HubTransfer, JobDetails, JobPriority, LinkKind, MediaInspection,
+    MediaVariantKind,
+};
 use fetchpath_protocol::{JobId, JobSnapshot, ProtocolError, SensitiveUrl, StreamItem, Timestamp};
 use std::collections::HashMap;
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -39,10 +44,28 @@ pub(crate) struct Args {
     /// `None` leaves the choice to the engine: on for a person.
     pub discover_peers: Option<bool>,
     pub upload: bool,
+    mirrors: Vec<String>,
+    file_index: Option<usize>,
+    policy: PolicyPatch,
+    compatibility: compatibility::Options,
 }
 
 /// Which flags a command accepts; anything else is refused.
-const VALUE_FLAGS: &[&str] = &["--to", "--sha256", "--quality", "--at", "--limit"];
+const VALUE_FLAGS: &[&str] = &[
+    "--to",
+    "--sha256",
+    "--quality",
+    "--at",
+    "--limit",
+    "--mirror",
+    "--file-index",
+    "--priority",
+    "--limit-rate",
+    "--username",
+    "--private-key",
+    "--ca-bundle",
+    "--known-hosts",
+];
 
 pub(crate) fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
     let mut parsed = Args {
@@ -63,6 +86,10 @@ pub(crate) fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
         limit: None,
         discover_peers: None,
         upload: false,
+        mirrors: Vec::new(),
+        file_index: None,
+        policy: PolicyPatch::default(),
+        compatibility: compatibility::Options::default(),
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -80,13 +107,17 @@ pub(crate) fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
             continue;
         }
         if !allowed.contains(&flag) {
-            return Err(format!("unknown option {flag}"));
+            return Err(format!(
+                "unknown option {}",
+                compatibility::option_label(flag)
+            ));
         }
         if VALUE_FLAGS.contains(&flag) {
             let value = match inline {
                 Some(value) => value,
                 None => iter
                     .next()
+                    .filter(|value| !value.starts_with("--"))
                     .ok_or_else(|| format!("{flag} needs a value after it"))?
                     .clone(),
             };
@@ -95,13 +126,35 @@ pub(crate) fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
                 "--sha256" => parsed.sha256 = Some(value),
                 "--quality" => parsed.quality = Some(value),
                 "--at" => parsed.at = Some(value),
-                _ => {
+                "--mirror" => parsed.mirrors.push(value),
+                "--file-index" => {
+                    parsed.file_index = Some(
+                        value
+                            .parse()
+                            .map_err(|_| "--file-index needs a zero-based whole number")?,
+                    )
+                }
+                "--priority" => {
+                    parsed.policy.priority = Some(match value.to_ascii_lowercase().as_str() {
+                        "high" => JobPriority::High,
+                        "normal" => JobPriority::Normal,
+                        "low" => JobPriority::Low,
+                        _ => return Err("--priority needs high, normal, or low".into()),
+                    })
+                }
+                "--limit-rate" => parsed.policy.max_bytes_per_second = Some(rate(&value)?),
+                "--username" => parsed.compatibility.username = Some(value),
+                "--private-key" => parsed.compatibility.private_key = Some(value.into()),
+                "--ca-bundle" => parsed.compatibility.ca_bundle = Some(value.into()),
+                "--known-hosts" => parsed.compatibility.known_hosts = Some(value.into()),
+                "--limit" => {
                     parsed.limit = Some(
                         value
                             .parse()
                             .map_err(|_| "--limit needs a whole number".to_owned())?,
                     )
                 }
+                _ => unreachable!("every value flag is handled"),
             }
             continue;
         }
@@ -117,6 +170,10 @@ pub(crate) fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
             "--wait" => parsed.wait = true,
             "--discover-peers" => parsed.discover_peers = Some(true),
             "--upload" => parsed.upload = true,
+            "--password-stdin" => parsed.compatibility.password_stdin = true,
+            "--passphrase-prompt" => parsed.compatibility.passphrase_prompt = true,
+            "--now" if inline.is_none() => parsed.policy.schedule = Some(Schedule::Now),
+            "--now" => return Err("--now takes no value".into()),
             _ => unreachable!("every allowed flag is handled"),
         }
     }
@@ -147,7 +204,10 @@ fn with_engine(
 // ---------------------------------------------------------------- add
 
 pub fn add(args: &[String]) -> i32 {
-    let allowed = [
+    if let Err(message) = compatibility::reject_secret_args(args) {
+        return usage(message);
+    }
+    let mut allowed = vec![
         "--to",
         "--sha256",
         "--quality",
@@ -157,25 +217,89 @@ pub fn add(args: &[String]) -> i32 {
         "--quiet",
         "--discover-peers",
         "--upload",
+        "--mirror",
+        "--file-index",
+        "--priority",
+        "--limit-rate",
     ];
-    let parsed = match parse(args, &allowed) {
+    allowed.extend_from_slice(compatibility::FLAGS);
+    let mut parsed = match parse(args, &allowed) {
         Ok(parsed) => parsed,
         Err(message) => return usage(&message),
     };
-    if parsed.words.is_empty() {
-        return usage("add needs at least one link");
+    if let Err(message) = prepare_add(&mut parsed) {
+        return usage(message);
     }
-    let links: Vec<(String, Option<String>)> = parsed
+    let links = parsed
         .words
         .iter()
         .map(|link| (link.clone(), None))
-        .collect();
+        .collect::<Vec<_>>();
     add_links(&parsed, &links, true)
+}
+
+fn prepare_add(parsed: &mut Args) -> Result<(), &'static str> {
+    let has_mirrors = !parsed.mirrors.is_empty();
+    if has_mirrors {
+        if parsed.words.len() > 1 {
+            return Err("--mirror accepts at most one primary HTTP or HTTPS link.");
+        }
+        if let Some(primary) = parsed.words.pop() {
+            parsed.mirrors.insert(0, primary);
+        }
+        if !parsed.mirrors.iter().all(|url| {
+            url::Url::parse(url)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        }) {
+            return Err("Every mirror needs an HTTP or HTTPS link.");
+        }
+        parsed.words.push(parsed.mirrors[0].clone());
+    }
+    if parsed.words.is_empty() {
+        return Err("add needs a link, a Metalink file, or --mirror URL.");
+    }
+    let has_metalink = parsed.words.iter().any(|link| is_local_metalink(link));
+    let protocol = parsed
+        .words
+        .iter()
+        .find_map(|link| compatibility::scheme(link));
+    if let Some(protocol) = protocol {
+        if parsed.words.len() != 1 {
+            return Err("Add FTP, FTPS, and SFTP downloads one at a time.");
+        }
+        parsed.compatibility.validate(&parsed.words[0], protocol)?;
+    } else if parsed.compatibility.supplied() {
+        return Err("Credential options require an FTP, FTPS, or SFTP link.");
+    }
+    if parsed.file_index.is_some() && (!has_metalink || parsed.words.len() != 1) {
+        return Err("--file-index requires a single local Metalink file.");
+    }
+    if (has_mirrors || has_metalink || protocol.is_some())
+        && (parsed.quality.is_some() || parsed.upload || parsed.discover_peers.is_some())
+    {
+        return Err(
+            "Mirrors, Metalink files, and FTP, FTPS, or SFTP links cannot use --quality, --upload, or --discover-peers.",
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn is_local_metalink(source: &str) -> bool {
+    !source.contains("://")
+        && Path::new(source)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("meta4") || ext.eq_ignore_ascii_case("metalink")
+            })
 }
 
 /// Adds a torrent. Peer discovery is on for a person (`--discover-peers` is
 /// accepted and changes nothing); upload remains off unless the person asks for it in this command.
 pub fn torrent(args: &[String]) -> i32 {
+    if let Err(message) = compatibility::reject_secret_args(args) {
+        return usage(message);
+    }
     let allowed = ["--to", "--discover-peers", "--upload", "--wait", "--json"];
     let parsed = match parse(args, &allowed) {
         Ok(parsed) => parsed,
@@ -225,6 +349,17 @@ pub(crate) fn create_torrent_job(
     discover_peers: Option<bool>,
     upload: bool,
 ) -> Result<JobSnapshot, ProtocolError> {
+    create_torrent_with_policy(engine, source, destination, discover_peers, upload, None)
+}
+
+fn create_torrent_with_policy(
+    engine: &Engine,
+    source: &str,
+    destination: &str,
+    discover_peers: Option<bool>,
+    upload: bool,
+    policy: Option<&PolicyPatch>,
+) -> Result<JobSnapshot, ProtocolError> {
     let input = if is_local_torrent_file(source) {
         let path = std::fs::canonicalize(source)
             .map_err(|_| client::input_error("That .torrent file could not be found."))?;
@@ -236,8 +371,9 @@ pub(crate) fn create_torrent_job(
             .map_err(|_| client::input_error("That torrent link cannot be read."))?;
         JobInput::Url { url }
     };
-    let created = engine.send(Command::CreateJob {
-        request: JobRequest::Torrent {
+    create_request(
+        engine,
+        JobRequest::Torrent {
             input,
             destination: DestinationIntent {
                 path: destination.to_owned(),
@@ -247,16 +383,16 @@ pub(crate) fn create_torrent_job(
             discover_peers,
             upload,
         },
-    })?;
-    let CommandResult::Job { job } = created else {
-        return Err(client::unexpected(&created));
-    };
-    Ok(job)
+        policy,
+    )
 }
 
 /// `fetchpath batch FILE|-`: one link per line, optionally followed by a
 /// destination; blank lines and lines starting with `#` are skipped.
 pub fn batch(args: &[String]) -> i32 {
+    if let Err(message) = compatibility::reject_secret_args(args) {
+        return usage(message);
+    }
     let allowed = ["--to", "--at", "--wait", "--json", "--quiet"];
     let parsed = match parse(args, &allowed) {
         Ok(parsed) => parsed,
@@ -292,6 +428,14 @@ pub fn batch(args: &[String]) -> i32 {
     if links.is_empty() {
         return usage("the batch has no links");
     }
+    for (link, _) in &links {
+        if let Err(message) = compatibility::reject_userinfo(link) {
+            return usage(message);
+        }
+        if compatibility::scheme(link).is_some() {
+            return usage("Use add for FTP, FTPS, and SFTP links.");
+        }
+    }
     // A batch does not look at each link first: rules by site and type
     // still apply, a rule by size cannot.
     add_links(&parsed, &links, false)
@@ -300,7 +444,7 @@ pub fn batch(args: &[String]) -> i32 {
 /// `look`: ask the engine what each link is first, so a video page is saved
 /// as video and a rule by size can decide.
 fn add_links(parsed: &Args, links: &[(String, Option<String>)], look: bool) -> i32 {
-    if links.iter().any(|(link, _)| is_torrent_link(link)) {
+    if parsed.mirrors.is_empty() && links.iter().any(|(link, _)| is_torrent_link(link)) {
         if links.len() != 1 {
             return usage("add torrents one at a time");
         }
@@ -320,45 +464,61 @@ fn add_links(parsed: &Args, links: &[(String, Option<String>)], look: bool) -> i
         Some(Ok(at)) => Some(at),
         Some(Err(message)) => return usage(&message),
     };
-    if parsed.wait {
+    if parsed.wait
+        || has_policy_update(&parsed.policy)
+        || links
+            .iter()
+            .any(|(link, _)| compatibility::scheme(link).is_some())
+    {
         client::catch_interrupt();
     }
     let mut engine = match Engine::connect() {
         Ok(engine) => engine,
         Err(error) => return client::fail(&error, parsed.json),
     };
+    if let Err(error) = engine.check_queue_mutable() {
+        return client::fail(&error, parsed.json);
+    }
     let mut worst = 0;
     let mut created = Vec::new();
     for (link, own_destination) in links {
+        if client::interrupted() {
+            return EXIT_CANCELLED;
+        }
         let target = own_destination.as_deref().or(parsed.to.as_deref());
-        if is_repository_link(link) {
+        if parsed.mirrors.is_empty() && is_repository_link(link) {
             match add_repository(&engine, parsed, link, target, not_before) {
                 Ok(jobs) => created.extend(jobs),
                 Err(error) => {
-                    if parsed.json {
-                        client::print_json(&serde_json::json!({ "error": error }));
-                    } else {
-                        eprintln!("fetchpath: {link}: {}", error.message);
+                    let code = report_add_error(link, &error, parsed.json);
+                    if code == EXIT_CANCELLED {
+                        return code;
                     }
-                    worst = first_failure(worst, client::exit_code(&error));
+                    worst = first_failure(worst, code);
                 }
             }
             continue;
         }
-        let added = if is_torrent_link(link) {
-            create_torrent_job(
+        let special = !parsed.mirrors.is_empty()
+            || is_local_metalink(link)
+            || compatibility::scheme(link).is_some();
+        let added = if special {
+            add_special(&engine, parsed, link, target, not_before)
+        } else if is_torrent_link(link) {
+            create_torrent_with_policy(
                 &engine,
                 link,
                 target.unwrap_or(""),
                 Some(true),
                 parsed.upload,
+                Some(&parsed.policy),
             )
         } else {
             add_one(&engine, parsed, link, target, look, not_before)
         };
         match added {
             Ok(job) => {
-                if !parsed.json && is_torrent_link(link) {
+                if !parsed.json && !special && is_torrent_link(link) {
                     eprintln!("{}", torrent_note());
                 }
                 if parsed.json {
@@ -379,14 +539,16 @@ fn add_links(parsed: &Args, links: &[(String, Option<String>)], look: bool) -> i
                 created.push(job);
             }
             Err(error) => {
-                if parsed.json {
-                    client::print_json(&serde_json::json!({ "error": error }));
-                } else {
-                    eprintln!("fetchpath: {link}: {}", error.message);
+                let code = report_add_error(link, &error, parsed.json);
+                if code == EXIT_CANCELLED {
+                    return code;
                 }
-                worst = first_failure(worst, client::exit_code(&error));
+                worst = first_failure(worst, code);
             }
         }
+    }
+    if client::interrupted() {
+        return EXIT_CANCELLED;
     }
     if !parsed.wait {
         return worst;
@@ -403,6 +565,163 @@ fn add_links(parsed: &Args, links: &[(String, Option<String>)], look: bool) -> i
         }
     }
     worst
+}
+
+fn report_add_error(link: &str, error: &ProtocolError, json: bool) -> i32 {
+    let code = if json {
+        client::fail(error, true)
+    } else {
+        let link = link_label(link);
+        eprintln!("fetchpath: {link}: {}", client::error_message(error));
+        client::exit_code(error)
+    };
+    if client::interrupted() {
+        EXIT_CANCELLED
+    } else {
+        code
+    }
+}
+
+/// Names a link in an error prefix by scheme and host only, so neither
+/// userinfo (even with unencoded delimiters) nor path, query or fragment is
+/// echoed.
+fn link_label(link: &str) -> String {
+    let trimmed = link.trim();
+    if !trimmed.contains("://") {
+        // A local path such as a `.meta4` file carries no URL userinfo.
+        return SensitiveUrl::try_from(trimmed.to_owned())
+            .map_or_else(|_| "link".to_owned(), |url| url.display());
+    }
+    url::Url::parse(trimmed)
+        .ok()
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| format!("{}://{host}", url.scheme()))
+        })
+        .unwrap_or_else(|| "link".to_owned())
+}
+
+fn add_special(
+    engine: &Engine,
+    parsed: &Args,
+    link: &str,
+    target: Option<&str>,
+    not_before: Option<Timestamp>,
+) -> Result<JobSnapshot, ProtocolError> {
+    let (input, name) = if !parsed.mirrors.is_empty() {
+        let mirrors = parsed
+            .mirrors
+            .iter()
+            .map(|link| {
+                Ok(MirrorInput {
+                    url: SensitiveUrl::try_from(link.to_owned())
+                        .map_err(|_| client::input_error("That mirror link cannot be read."))?,
+                    priority: None,
+                    location: None,
+                })
+            })
+            .collect::<Result<Vec<_>, ProtocolError>>()?;
+        (
+            Some(JobInput::Mirrors {
+                mirrors,
+                expected_bytes: None,
+                piece_length: None,
+                piece_sha256s: Vec::new(),
+            }),
+            download::file_name_from_url(link),
+        )
+    } else if is_local_metalink(link) {
+        let path = download::absolute(Path::new(link)).map_err(|e| client::input_error(&e))?;
+        let name = if target.is_some_and(|value| !is_destination_folder(value)) {
+            // An explicit name needs no local parse. The engine reads the manifest.
+            String::new()
+        } else {
+            metalink_name(&path, parsed.file_index)?
+        };
+        (
+            Some(JobInput::MetalinkFile {
+                path: path.display().to_string(),
+                file_index: parsed.file_index,
+            }),
+            name,
+        )
+    } else {
+        (None, download::file_name_from_url(link))
+    };
+    let folder = if target.is_none() && parsed.mirrors.is_empty() {
+        default_folder(engine)?
+    } else {
+        None
+    };
+    let path = if target.is_none() && !parsed.mirrors.is_empty() {
+        PathBuf::from(name)
+    } else {
+        destination_path(target, folder.as_deref(), &name).map_err(|e| client::input_error(&e))?
+    };
+    let mut credential = None;
+    let input = match input {
+        Some(input) => input,
+        None => {
+            if client::interrupted() {
+                return Err(client::interrupt_error());
+            }
+            let sealed = parsed.compatibility.seal(link)?;
+            if client::interrupted() {
+                return Err(client::interrupt_error());
+            }
+            let result = engine.send(Command::RegisterCompatibilityCredential { sealed })?;
+            let CommandResult::CompatibilityCredentialRegistered { credential_ref } = result else {
+                return Err(client::unexpected(&result));
+            };
+            credential = Some(credential_ref.clone());
+            JobInput::CredentialRef { credential_ref }
+        }
+    };
+    let result = create_file_job(
+        engine,
+        input,
+        &path,
+        not_before,
+        parsed.sha256.clone(),
+        &parsed.policy,
+    );
+    if result.is_err()
+        && let Some(credential_ref) = credential
+    {
+        // The engine refuses to forget a reference already bound to a committed job.
+        let _ = engine.send(Command::ForgetCompatibilityCredential { credential_ref });
+    }
+    result
+}
+
+fn metalink_name(path: &Path, index: Option<usize>) -> Result<String, ProtocolError> {
+    let max = fetchpath_core::ParseLimits::default().max_bytes as u64;
+    let unreadable =
+        || client::input_error("Use a readable, regular Metalink file of at most 4 MiB.");
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| unreadable())?;
+    if !metadata.file_type().is_file() || metadata.len() > max {
+        return Err(unreadable());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| unreadable())?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unreadable())?;
+    let document = fetchpath_core::parse_metalink(&bytes)
+        .map_err(|_| client::input_error("The Metalink file could not be parsed."))?;
+    let index = index.unwrap_or(0);
+    let file = document.files.get(index).ok_or_else(|| {
+        client::input_error(&format!(
+            "Metalink file index {index} is out of range ({} files).",
+            document.files.len()
+        ))
+    })?;
+    Path::new(&file.name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(download::safe_file_name)
+        .ok_or_else(|| client::input_error("The selected Metalink entry needs a usable file name."))
 }
 
 /// Recognize torrent input before inspecting it as an ordinary HTTP file.
@@ -460,6 +779,7 @@ pub(crate) fn queue_repository(
     link: &str,
     target: Option<&str>,
     not_before: Option<Timestamp>,
+    policy: Option<&PolicyPatch>,
 ) -> Result<
     (
         fetchpath_protocol::model::RepositoryView,
@@ -480,10 +800,7 @@ pub(crate) fn queue_repository(
         if let JobRequest::File { not_before: at, .. } = &mut request {
             *at = not_before;
         }
-        match engine.send(Command::CreateJob { request })? {
-            CommandResult::Job { job } => jobs.push(job),
-            other => return Err(client::unexpected(&other)),
-        }
+        jobs.push(create_request(engine, request, policy)?);
     }
     Ok((repository, folder, jobs))
 }
@@ -528,7 +845,8 @@ fn add_repository(
             "a repository states each file's checksum itself; leave out --sha256",
         ));
     }
-    let (repository, folder, jobs) = queue_repository(engine, link, target, not_before)?;
+    let (repository, folder, jobs) =
+        queue_repository(engine, link, target, not_before, Some(&parsed.policy))?;
     if parsed.json {
         client::print_json(&CommandResult::Jobs { jobs: jobs.clone() });
     } else if parsed.quiet {
@@ -557,7 +875,7 @@ fn report_settled(job: &JobSnapshot, json: bool) {
         (fetchpath_protocol::model::JobState::Completed, _) => {
             println!("{}", job.destination.as_deref().unwrap_or(&name))
         }
-        (_, Some(error)) => eprintln!("fetchpath: {name}: {}", error.message),
+        (_, Some(error)) => eprintln!("fetchpath: {name}: {}", client::error_message(error)),
         (state, None) => eprintln!("fetchpath: {name} is {}", client::state_name(state)),
     }
 }
@@ -655,14 +973,14 @@ pub(crate) fn add_named(
         Some(_) => destination_path(target, None, &suggested)
             .map_err(|message| client::input_error(&message))?,
     };
-    create_job(
-        engine,
+    let request = file_or_media_request(
         url,
         &destination,
         not_before,
         parsed.sha256.clone(),
         request,
-    )
+    )?;
+    create_request(engine, request, Some(&parsed.policy))
 }
 
 /// Queues one job: a file, or with a chosen format (id and label) a video
@@ -675,12 +993,23 @@ pub(crate) fn create_job(
     sha256: Option<String>,
     media: Option<(String, String)>,
 ) -> Result<JobSnapshot, ProtocolError> {
+    let request = file_or_media_request(url, destination, not_before, sha256, media)?;
+    create_request(engine, request, None)
+}
+
+fn file_or_media_request(
+    url: SensitiveUrl,
+    destination: &Path,
+    not_before: Option<Timestamp>,
+    sha256: Option<String>,
+    media: Option<(String, String)>,
+) -> Result<JobRequest, ProtocolError> {
     let destination = DestinationIntent {
         path: destination.display().to_string(),
         conflict: ConflictPolicy::Ask,
     };
     let input = JobInput::Url { url };
-    let request = match media {
+    Ok(match media {
         None => JobRequest::File {
             input,
             destination,
@@ -701,11 +1030,92 @@ pub(crate) fn create_job(
                 quality_label,
             }
         }
-    };
-    match engine.send(Command::CreateJob { request })? {
-        CommandResult::Job { job } => Ok(job),
-        other => Err(client::unexpected(&other)),
+    })
+}
+
+fn create_file_job(
+    engine: &Engine,
+    input: JobInput,
+    destination: &Path,
+    not_before: Option<Timestamp>,
+    expected_sha256: Option<String>,
+    policy: &PolicyPatch,
+) -> Result<JobSnapshot, ProtocolError> {
+    create_request(
+        engine,
+        JobRequest::File {
+            input,
+            destination: DestinationIntent {
+                path: destination.display().to_string(),
+                conflict: ConflictPolicy::Ask,
+            },
+            not_before,
+            expected_sha256,
+        },
+        Some(policy),
+    )
+}
+
+fn has_policy_update(patch: &PolicyPatch) -> bool {
+    patch.priority.is_some() || patch.max_bytes_per_second.is_some()
+}
+
+fn create_request(
+    engine: &Engine,
+    mut request: JobRequest,
+    policy: Option<&PolicyPatch>,
+) -> Result<JobSnapshot, ProtocolError> {
+    let patch = policy
+        .filter(|patch| has_policy_update(patch))
+        .map(|policy| {
+            let start = match &mut request {
+                JobRequest::File { not_before, .. }
+                | JobRequest::Media { not_before, .. }
+                | JobRequest::Torrent { not_before, .. } => not_before,
+            };
+            let schedule = start.map_or(Schedule::Now, |not_before| Schedule::At { not_before });
+            // CreateJob has no policy field. Hold scheduler admission until
+            // UpdatePolicy can apply the desired start time and limits together.
+            *start = Some(Timestamp::from_unix_ms(253_402_300_799_000)); // 9999-12-31 UTC
+            PolicyPatch {
+                schedule: Some(schedule),
+                ..policy.clone()
+            }
+        });
+    // Registration precedes CreateJob. On cancellation, add_special forgets
+    // the unbound reference when this check returns an error.
+    if (patch.is_some()
+        || matches!(
+            &request,
+            JobRequest::File {
+                input: JobInput::CredentialRef { .. },
+                ..
+            }
+        ))
+        && client::interrupted()
+    {
+        return Err(client::interrupt_error());
     }
+    let created = engine.send(Command::CreateJob { request })?;
+    let CommandResult::Job { job } = created else {
+        return Err(client::unexpected(&created));
+    };
+    // Once CreateJob has committed, finish its policy even after Ctrl+C.
+    // The CLI reports the result, then exits 130 if it was interrupted.
+    match patch {
+        Some(patch) => apply_policy(engine, job.job_id.clone(), patch).map_err(|mut error| {
+            error.message = format!(
+                "Created job {}, but could not confirm its policy. Check its schedule and policy with `fetchpath show`. {}",
+                job.job_id, error.message
+            );
+            error
+        }),
+        None => Ok(job),
+    }
+}
+
+fn is_destination_folder(value: &str) -> bool {
+    value.ends_with(['/', '\\']) || Path::new(value).is_dir()
 }
 
 /// A folder (it exists, or ends in a slash) gets the suggested name; any
@@ -719,12 +1129,86 @@ pub(crate) fn destination_path(
         None => default_folder
             .map(Path::to_path_buf)
             .ok_or("could not find your Downloads folder; give one with --to")?,
-        Some(value) if value.ends_with(['/', '\\']) || Path::new(value).is_dir() => {
-            PathBuf::from(value)
-        }
+        Some(value) if is_destination_folder(value) => PathBuf::from(value),
         Some(value) => return download::absolute(Path::new(value)),
     };
     download::absolute(&folder.join(suggested))
+}
+
+fn rate(value: &str) -> Result<u64, String> {
+    if value.eq_ignore_ascii_case("off") {
+        return Ok(0);
+    }
+    let value = value.trim().strip_suffix("/s").unwrap_or(value.trim());
+    let wrong = || "Use bytes per second, a rate such as 512KB/s, or off.".to_owned();
+    if value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return value.parse().map_err(|_| wrong());
+    }
+    crate::rules::size(value)
+        .ok()
+        .filter(|rate| *rate > 0)
+        .ok_or_else(wrong)
+}
+
+pub fn policy(args: &[String]) -> i32 {
+    with_engine(
+        args,
+        &["--priority", "--limit-rate", "--at", "--now", "--json"],
+        |engine, args| {
+            let [reference] = args.words.as_slice() else {
+                return Ok(usage("policy needs one download reference"));
+            };
+            let mut patch = args.policy.clone();
+            if let Some(at) = &args.at {
+                if patch.schedule.is_some() {
+                    return Ok(usage("use either --at or --now"));
+                }
+                let not_before = match when::parse(at, Timestamp::now()) {
+                    Ok(at) => at,
+                    Err(message) => return Ok(usage(&message)),
+                };
+                patch.schedule = Some(Schedule::At { not_before });
+            }
+            if patch.priority.is_none()
+                && patch.max_bytes_per_second.is_none()
+                && patch.schedule.is_none()
+            {
+                return Ok(usage(
+                    "policy needs --priority, --limit-rate, --at, or --now",
+                ));
+            }
+            engine.check_queue_mutable()?;
+            let jobs = engine.jobs(JobFilter::All)?;
+            let job = client::resolve(&jobs, reference)
+                .map_err(|message| client::input_error(&message))?;
+            let job = apply_policy(engine, job.job_id.clone(), patch)?;
+            if args.json {
+                client::print_json(&CommandResult::Job { job });
+            } else {
+                let priority = priority_label(job.priority.unwrap_or_default());
+                let rate = job
+                    .max_bytes_per_second
+                    .map_or_else(|| "off".to_owned(), |rate| format!("{rate} B/s"));
+                println!(
+                    "Updated {} (priority {priority}, per-job limit {rate})",
+                    client::short_id(&job)
+                );
+            }
+            Ok(0)
+        },
+    )
+}
+
+fn apply_policy(
+    engine: &Engine,
+    job_id: JobId,
+    patch: PolicyPatch,
+) -> Result<JobSnapshot, ProtocolError> {
+    let result = engine.send(Command::UpdatePolicy { job_id, patch })?;
+    match result {
+        CommandResult::Job { job } => Ok(job),
+        other => Err(client::unexpected(&other)),
+    }
 }
 
 /// `best` is the tallest video, `audio` the first audio-only format;
@@ -853,7 +1337,7 @@ pub(crate) fn status_lines(engine: &Engine) -> Result<Vec<(bool, String)>, Proto
         ));
     }
     if let Some(reason) = status.queue_read_only {
-        lines.push((true, reason.message));
+        lines.push((true, client::error_message(&reason).into_owned()));
     }
     if let Some(notice) = status.inbox_notice {
         lines.push((true, notice));
@@ -875,6 +1359,11 @@ pub fn status(args: &[String]) -> i32 {
                 CommandResult::QueueStats { stats } => stats,
                 other => return Err(client::unexpected(&other)),
             };
+            if let Some(error) = &status.queue_read_only
+                && error.code.as_str() == client::QUEUE_CORRUPT
+            {
+                eprintln!("{}", client::QUEUE_RECOVERY);
+            }
             client::print_json(&serde_json::json!({
                 "engine": status,
                 "queue": stats,
@@ -934,11 +1423,11 @@ pub fn ls(args: &[String]) -> i32 {
                 });
                 return Ok(0);
             }
-            // A queue from a newer Fetchpath is listed, but say why nothing moves.
+            // Keep listing available in recovery mode and say why nothing moves.
             if let Ok(CommandResult::EngineStatus { status }) = engine.send(Command::EngineStatus)
                 && let Some(reason) = status.queue_read_only
             {
-                eprintln!("{}", reason.message);
+                eprintln!("{}", client::error_message(&reason));
             }
             if shown.is_empty() {
                 println!("No downloads.");
@@ -961,6 +1450,7 @@ pub(crate) fn clean_jobs(
     engine: &Engine,
     include_failed: bool,
 ) -> Result<CleanOutcome, ProtocolError> {
+    engine.check_queue_mutable()?;
     use fetchpath_protocol::model::JobState;
     let jobs = engine.jobs(JobFilter::All)?;
     let targets: Vec<JobSnapshot> = jobs
@@ -1022,7 +1512,7 @@ pub fn clean(args: &[String]) -> i32 {
                 "fetchpath: {} {}: {}",
                 client::short_id(&job),
                 client::name(&job),
-                error.message
+                client::error_message(&error)
             );
             worst = first_failure(worst, client::exit_code(&error));
         }
@@ -1093,31 +1583,80 @@ pub fn show(args: &[String]) -> i32 {
             ));
         }
         let jobs = engine.resolve(&parsed.words)?;
-        for job in jobs {
+        for listed in jobs {
+            let (job, transfer) = match job_details(engine, &listed) {
+                Ok(details) => (details.job, details.hub_transfer),
+                // Older protocol-v1 engines may not support detailed reads.
+                Err(error) if error.code.as_str() == "contract.unsupported" => (listed, None),
+                Err(error) => return Err(error),
+            };
             if parsed.json {
-                client::print_json(&CommandResult::Job { job });
+                if let Some(transfer) = transfer {
+                    let mut result = serde_json::to_value(CommandResult::Job { job })
+                        .expect("protocol types serialize");
+                    result["hub_transfer"] = serde_json::json!(transfer);
+                    client::print_json(&result);
+                } else {
+                    client::print_json(&CommandResult::Job { job });
+                }
                 continue;
             }
-            print_job(&job);
+            for line in job_lines(&job, transfer) {
+                println!("{line}");
+            }
+            println!();
         }
         Ok(0)
     })
 }
 
-fn print_job(job: &JobSnapshot) {
-    for line in job_lines(job) {
-        println!("{line}");
+fn job_details(engine: &Engine, job: &JobSnapshot) -> Result<JobDetails, ProtocolError> {
+    match engine.send(Command::JobDetails {
+        job_id: job.job_id.clone(),
+    })? {
+        CommandResult::Details { details } => Ok(details),
+        other => Err(client::unexpected(&other)),
     }
-    println!();
+}
+
+pub(crate) fn listed_job_lines(engine: &Engine, job: &JobSnapshot) -> Vec<String> {
+    let transfer = job_details(engine, job)
+        .ok()
+        .and_then(|details| details.hub_transfer);
+    job_lines(job, transfer)
+}
+
+pub(crate) fn hub_transfer_label(transfer: HubTransfer) -> &'static str {
+    match transfer {
+        HubTransfer::Xet => "Xet",
+        HubTransfer::PinnedHttp => "Pinned HTTP",
+        HubTransfer::Unknown => "Unknown",
+    }
+}
+
+fn priority_label(priority: JobPriority) -> &'static str {
+    match priority {
+        JobPriority::High => "high",
+        JobPriority::Low => "low",
+        JobPriority::Normal => "normal",
+        JobPriority::Unknown => "unknown",
+    }
 }
 
 /// `show`'s description of one job, one field per line.
-pub(crate) fn job_lines(job: &JobSnapshot) -> Vec<String> {
+fn job_lines(job: &JobSnapshot, hub_transfer: Option<HubTransfer>) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = |key: &str, value: &str| lines.push(format!("{key:<12} {value}"));
     line("Id", job.job_id.as_str());
     line("State", client::state_label(job));
+    line("Priority", priority_label(job.priority.unwrap_or_default()));
+    if let Some(rate) = job.max_bytes_per_second {
+        line("Rate limit", &format!("{} B/s", rate));
+    }
     line("Link", &job.source_display);
+    if let Some(transfer) = hub_transfer {
+        line("Hub transfer", hub_transfer_label(transfer));
+    }
     if let Some(destination) = &job.destination {
         line("Saved as", destination);
     }
@@ -1238,6 +1777,7 @@ pub fn control(action: Control, args: &[String]) -> i32 {
         &["--json", "--all"]
     };
     with_engine(args, allowed, |engine, parsed| {
+        engine.check_queue_mutable()?;
         let bulk =
             parsed.all || (parsed.words.len() == 1 && parsed.words[0].eq_ignore_ascii_case("all"));
         let jobs = if bulk {
@@ -1281,7 +1821,7 @@ pub fn control(action: Control, args: &[String]) -> i32 {
                             "fetchpath: {} {}: {}",
                             client::short_id(&job),
                             client::name(&job),
-                            error.message
+                            client::error_message(&error)
                         );
                     }
                     worst = first_failure(worst, client::exit_code(&error));
@@ -1549,6 +2089,9 @@ pub(crate) fn inspect_lines(engine: &Engine, link: &str) -> Result<Vec<String>, 
 }
 
 pub fn inspect(args: &[String]) -> i32 {
+    if let Err(message) = compatibility::reject_secret_args(args) {
+        return usage(message);
+    }
     with_engine(args, &["--json"], |engine, parsed| {
         let [link] = parsed.words.as_slice() else {
             return Ok(usage("inspect needs one link to a video or audio page"));
@@ -1702,6 +2245,9 @@ fn settings_map(settings: &EngineSettings) -> serde_json::Map<String, serde_json
     // Absent means off for this one; show it like the others.
     map.entry("start_engine_at_sign_in")
         .or_insert(serde_json::Value::Bool(false));
+    for key in ["max_bytes_per_second", "max_active_per_host"] {
+        map.entry(key).or_insert(serde_json::Value::from(0));
+    }
     map
 }
 
@@ -1730,6 +2276,10 @@ fn setting_value(
     use serde_json::Value;
     let wrong = |kind: &str| client::input_error(&format!("{key} needs {kind}."));
     Ok(match current {
+        _ if key == "max_bytes_per_second" => {
+            Value::from(rate(text).map_err(|message| client::input_error(&message))?)
+        }
+        _ if key == "max_active_per_host" && text.eq_ignore_ascii_case("off") => Value::from(0),
         Value::Bool(_) => match text.to_ascii_lowercase().as_str() {
             "true" | "on" | "yes" | "1" => Value::Bool(true),
             "false" | "off" | "no" | "0" => Value::Bool(false),
@@ -1808,6 +2358,14 @@ pub fn engine_status(json: bool) -> i32 {
         .and_then(|engine| engine.send(Command::EngineStatus));
     match outcome {
         Ok(result) if json => {
+            if let CommandResult::EngineStatus { status } = &result
+                && status
+                    .queue_read_only
+                    .as_ref()
+                    .is_some_and(|error| error.code.as_str() == client::QUEUE_CORRUPT)
+            {
+                eprintln!("{}", client::QUEUE_RECOVERY);
+            }
             client::print_json(&result);
             0
         }
@@ -1828,7 +2386,7 @@ pub fn engine_status(json: bool) -> i32 {
                 if status.active_jobs == 1 { "" } else { "s" },
             );
             if let Some(reason) = &status.queue_read_only {
-                println!("{}", reason.message);
+                eprintln!("{}", client::error_message(reason));
             }
             if let Some(notice) = &status.inbox_notice {
                 println!("{notice}");

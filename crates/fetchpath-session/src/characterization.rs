@@ -668,8 +668,7 @@ fn unrecognized_and_internal_errors_offer_a_retry_but_are_never_retried_automati
             uncoded,
             failed_record(dir.path(), "transport.bin", "retry", 0),
         ],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     jobs.schedule_automatic_retries(&mut state, &Settings::default());
     assert_eq!(state.records[0].view.state, "failed");
@@ -811,8 +810,7 @@ fn only_plain_transport_failures_are_retried_automatically_and_on_a_backoff() {
             failed_record(dir.path(), "tools.bin", "configure_media_tools", 0),
             failed_record(dir.path(), "present.bin", "retry", 0),
         ],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     // A file already at the destination is never retried over.
     fs::write(dir.path().join("present.bin"), b"x").unwrap();

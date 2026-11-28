@@ -104,6 +104,27 @@ impl JsonSchema for SensitiveUrl {
     }
 }
 
+/// Base64 of a DPAPI-sealed compatibility credential IPC envelope.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct SealedCompatibilityCredential(String);
+
+impl SealedCompatibilityCredential {
+    pub fn new(base64: String) -> Self {
+        Self(base64)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SealedCompatibilityCredential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SealedCompatibilityCredential(..)")
+    }
+}
+
 /// A share relay's enrollment key: 64 hex characters (FP-118). It crosses the
 /// protocol once, from the person to the engine, and is never returned:
 /// `Debug` hides it and no view carries it.
@@ -392,6 +413,18 @@ pub struct Segment {
 pub struct JobDetails {
     pub job: JobSnapshot,
     pub segments: Vec<Segment>,
+    /// Which network path supplied the completed pinned Hub file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_transfer: Option<HubTransfer>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HubTransfer {
+    Xet,
+    PinnedHttp,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Queue figures counted from one reconciled moment.

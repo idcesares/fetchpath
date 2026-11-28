@@ -468,7 +468,10 @@ pub fn run(args: &[String]) -> i32 {
             }
             "check" | "status" => {}
             other => {
-                eprintln!("fetchpath setup: unknown option {other}\n{USAGE}");
+                eprintln!(
+                    "fetchpath setup: unknown option {}\n{USAGE}",
+                    crate::compatibility::option_label(other)
+                );
                 return EXIT_USAGE;
             }
         }

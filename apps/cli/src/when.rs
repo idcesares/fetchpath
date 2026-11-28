@@ -12,16 +12,16 @@ pub const FORMS: &str = "HH:MM (the next time the clock shows it), YYYY-MM-DD HH
 /// Parses a start time relative to `now`.
 pub fn parse(text: &str, now: Timestamp) -> Result<Timestamp, String> {
     let text = text.trim();
-    let invalid = || format!("{text:?} is not a time Fetchpath understands. Use {FORMS}.");
+    let invalid = || format!("Fetchpath could not read the start time. Use {FORMS}.");
     if let Some(amount) = text.strip_prefix('+') {
-        let split = amount.len().saturating_sub(1);
-        let (number, unit) = amount.split_at(split);
+        let (split, unit) = amount.char_indices().next_back().ok_or_else(invalid)?;
+        let number = &amount[..split];
         let number: i64 = number.parse().map_err(|_| invalid())?;
         let seconds = match unit {
-            "s" => 1,
-            "m" => 60,
-            "h" => 3_600,
-            "d" => 86_400,
+            's' => 1,
+            'm' => 60,
+            'h' => 3_600,
+            'd' => 86_400,
             _ => return Err(invalid()),
         };
         let ms = number

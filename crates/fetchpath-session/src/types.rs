@@ -186,6 +186,8 @@ pub struct JobSnapshot {
     /// The fingerprint of the paired device it came from (FP-034).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_paired_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_transfer: Option<fetchpath_protocol::model::HubTransfer>,
     /// Queue scheduling priority for this job (FP-150). Absent means normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<JobPriority>,

@@ -26,6 +26,7 @@ pub mod space;
 mod types;
 mod validation;
 mod wire;
+mod xet;
 
 pub(crate) use record::{error_code, failure_code};
 pub use types::{
@@ -86,6 +87,7 @@ pub const DEFAULT_MAX_ACTIVE: usize = 3;
 const MAX_SOURCE_LENGTH: usize = 8_192;
 /// Upper bound for a destination path. Windows long paths stop well below this.
 pub const MAX_DESTINATION_LENGTH: usize = 4_096;
+const MAX_UNBOUND_COMPATIBILITY_CREDENTIALS: usize = 32;
 
 type ProvenanceWorker = (OutputIdentity, std::thread::JoinHandle<(bool, bool)>);
 
@@ -259,6 +261,9 @@ const REMEMBERED_SIZES: usize = 64;
 #[derive(Default)]
 struct QueueState {
     records: Vec<QueueRecord>,
+    /// Registered refs awaiting enqueue or Forget. Startup prunes disk refs
+    /// without a committed job, so this set starts empty.
+    unbound_compatibility_credentials: HashSet<String>,
     /// Downloads stopped at their checkpoint because their drive reached
     /// the disk reserve (FP-101). They go back to the queue once stopped
     /// and start again when there is room. Not saved: after a restart the
@@ -343,6 +348,13 @@ impl Session {
         let mut records = displayed.map_or(records, |queue| {
             queue.records.into_iter().map(QueueRecord::shown).collect()
         });
+        if read_only.is_none() {
+            let bound = records
+                .iter()
+                .filter_map(|record| record.credential_ref.as_deref())
+                .collect();
+            compat_store.prune_unbound(&bound);
+        }
         for record in &mut records {
             seen.advance(record);
         }
@@ -551,9 +563,6 @@ impl Session {
 
     /// Reconstructs a public Hugging Face Xet file into `destination` using
     /// verified chunk reuse from this session's `ContentCache` (FP-155).
-    /// Returns `Ok(Some(report))` on Xet completion or `Ok(None)` when Xet
-    /// reconstruction is unavailable and the caller should fall back to pinned
-    /// commit HTTP via [`Self::enqueue`].
     pub fn materialize_xet_file(
         &self,
         plan: &fetchpath_providers::XetReconstruction,
@@ -821,10 +830,49 @@ impl Session {
         context: CompatibilityContext,
     ) -> Result<fetchpath_protocol::CredentialRef, String> {
         let url = validated_compatibility_source(url)?;
+        if matches!(
+            &context.authentication,
+            Some(Authentication::SshKey { private_key, .. }) if !private_key.is_absolute()
+        ) || context
+            .ssh_known_hosts
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("SFTP private key and known_hosts paths must be absolute.".into());
+        }
         fetchpath_core::validate_compatibility_request(&url, &context)
             .map_err(|error| error.to_string())?;
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if state.unbound_compatibility_credentials.len() >= MAX_UNBOUND_COMPATIBILITY_CREDENTIALS {
+            return Err(
+                "There are already 32 unused compatibility credentials. Use or forget one before registering another."
+                    .into(),
+            );
+        }
         let id = self.compat_store.store(url, &context)?;
+        state.unbound_compatibility_credentials.insert(id.clone());
         fetchpath_protocol::CredentialRef::try_from(id)
+    }
+
+    pub(crate) fn forget_compatibility_credential(
+        &self,
+        credential_ref: &str,
+    ) -> Result<(), &'static str> {
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if state
+            .records
+            .iter()
+            .any(|record| record.credential_ref.as_deref() == Some(credential_ref))
+        {
+            return Err("This credential belongs to a download. Remove the download to forget it.");
+        }
+        self.compat_store
+            .remove(credential_ref)
+            .map_err(|_| "The compatibility credential could not be removed.")?;
+        state
+            .unbound_compatibility_credentials
+            .remove(credential_ref);
+        Ok(())
     }
 
     /// Enqueues a file download backed by an opaque sealed `CredentialRef`
@@ -837,6 +885,7 @@ impl Session {
         checksum: Option<String>,
         origin: &Origin,
     ) -> Result<JobSnapshot, String> {
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
         let (url, context) = if let Ok((url, compat)) = self.compat_store.load(credential_ref) {
             let url = validated_compatibility_source(&url)?;
             fetchpath_core::validate_compatibility_request(&url, &compat)
@@ -874,7 +923,6 @@ impl Session {
         );
         record.apply(origin);
         let id = record.id.clone();
-        let mut state = self.inner.lock().expect("desktop jobs poisoned");
         if state
             .records
             .iter()
@@ -887,6 +935,9 @@ impl Session {
         }
         self.reconcile_locked(&mut state);
         state.records.push(record);
+        state
+            .unbound_compatibility_credentials
+            .remove(credential_ref);
         self.reconcile_locked(&mut state);
         self.save_locked(&mut state)?;
         Ok(find_record(&state, &id)?.view.clone())
@@ -3180,7 +3231,19 @@ impl Session {
                 if !matches!(record.principal, Principal::Agent(_))
                     && let Some(root) = self.cache_root.lock().expect("cache poisoned").clone()
                 {
-                    let _ = file.use_cache(root, Self::cache_config(&settings));
+                    let config = Self::cache_config(&settings);
+                    if record.principal.is_user()
+                        && record.public_origin
+                        && record.live_multi_source.is_none()
+                        && let Some(reference) =
+                            record.live_url.as_deref().and_then(xet::pinned_file)
+                    {
+                        let xet_root = root.clone();
+                        let _ = file.use_materializer(move |request, staging| {
+                            xet::try_pinned_file(&reference, request, staging, &xet_root, config)
+                        });
+                    }
+                    let _ = file.use_cache(root, config);
                 }
                 // Paired devices are asked for the person's and the browser's
                 // checksum-verified downloads only, like the cache.

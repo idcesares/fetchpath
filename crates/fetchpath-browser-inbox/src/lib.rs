@@ -403,6 +403,12 @@ pub fn storage_reason(error: io::Error) -> String {
     format!("bridge.storage_unavailable:{error}")
 }
 
+mod compatibility;
+pub use compatibility::{
+    CompatibilityAuthentication, MAX_COMPATIBILITY_CREDENTIAL_BYTES, seal_compatibility_credential,
+    unseal_compatibility_credential,
+};
+
 #[cfg(windows)]
 pub fn protect_with_entropy(plaintext: &[u8], entropy_bytes: &[u8]) -> io::Result<Vec<u8>> {
     use std::ptr;

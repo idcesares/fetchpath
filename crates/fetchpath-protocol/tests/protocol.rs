@@ -12,12 +12,12 @@ use fetchpath_protocol::message::{
     ControlOutcome, Correlation, ProgressKind, ReplyResult, StreamPosition,
 };
 use fetchpath_protocol::model::{
-    AvailableTool, CacheView, Confidence, EngineSettings, EngineStatus, FolderChoice, InstanceInfo,
-    IntegrityOutcome, JobDetails, JobKind, LanView, LinkInspection, LinkKind, MediaInspection,
-    MediaToolsStatus, MediaVariant, MediaVariantKind, PageImage, PairedDevice, PairingState,
-    PairingView, Phase, Progress, QueueStats, RepositoryFile, RepositoryView, Rule, RuleActions,
-    RuleCheck, RuleConditions, RuleSpec, RulesVerdict, Segment, SettingsView, ShareItem,
-    ShareState, ShareView, Theme, WaitingReason,
+    AvailableTool, CacheView, Confidence, EngineSettings, EngineStatus, FolderChoice, HubTransfer,
+    InstanceInfo, IntegrityOutcome, JobDetails, JobKind, LanView, LinkInspection, LinkKind,
+    MediaInspection, MediaToolsStatus, MediaVariant, MediaVariantKind, PageImage, PairedDevice,
+    PairingState, PairingView, Phase, Progress, QueueStats, RepositoryFile, RepositoryView, Rule,
+    RuleActions, RuleCheck, RuleConditions, RuleSpec, RulesVerdict, SealedCompatibilityCredential,
+    Segment, SettingsView, ShareItem, ShareState, ShareView, Theme, WaitingReason,
 };
 use fetchpath_protocol::principal::{AgentAccess, ApprovalReason, ApprovalRequest};
 use fetchpath_protocol::schema::{protocol_schema, protocol_schema_text};
@@ -356,6 +356,12 @@ fn every_command() -> Vec<Command> {
             relay: true,
             key: Some(RelayKey::try_from("ab".repeat(32)).unwrap()),
         },
+        Command::RegisterCompatibilityCredential {
+            sealed: SealedCompatibilityCredential::new("Y2lwaGVydGV4dA==".into()),
+        },
+        Command::ForgetCompatibilityCredential {
+            credential_ref: CredentialRef::random(),
+        },
         Command::SetSharingEnabled { enabled: true },
         Command::StartShareTest,
         Command::CreateShare {
@@ -401,7 +407,9 @@ fn every_command() -> Vec<Command> {
     ];
     for command in &commands {
         match command {
-            Command::CreateJob { .. }
+            Command::RegisterCompatibilityCredential { .. }
+            | Command::ForgetCompatibilityCredential { .. }
+            | Command::CreateJob { .. }
             | Command::CreateJobs { .. }
             | Command::Start { .. }
             | Command::Pause { .. }
@@ -571,6 +579,10 @@ fn rule() -> Rule {
 
 fn every_result() -> Vec<CommandResult> {
     let results = vec![
+        CommandResult::CompatibilityCredentialRegistered {
+            credential_ref: CredentialRef::random(),
+        },
+        CommandResult::CompatibilityCredentialForgotten,
         CommandResult::Job { job: snapshot() },
         CommandResult::Control {
             outcome: ControlOutcome::TooLateToCancel,
@@ -582,6 +594,7 @@ fn every_result() -> Vec<CommandResult> {
         CommandResult::Details {
             details: JobDetails {
                 job: snapshot(),
+                hub_transfer: Some(HubTransfer::Xet),
                 segments: vec![Segment {
                     start: 0,
                     end: 1_048_575,
@@ -817,7 +830,9 @@ fn every_result() -> Vec<CommandResult> {
             | CommandResult::Inbox { .. }
             | CommandResult::ShuttingDown
             | CommandResult::CapturesTaken
-            | CommandResult::BrowsersSignedOut => {}
+            | CommandResult::BrowsersSignedOut
+            | CommandResult::CompatibilityCredentialRegistered { .. }
+            | CommandResult::CompatibilityCredentialForgotten => {}
         }
     }
     results
@@ -1303,7 +1318,7 @@ fn a_newer_engine_adds_fields_states_and_event_kinds_without_breaking_this_clien
 }
 
 #[test]
-fn only_queries_skip_the_command_ledger() {
+fn commands_are_classified_for_mutation_dispatch() {
     let queries: BTreeSet<&str> = every_command()
         .iter()
         .filter(|command| !command.is_mutating())
@@ -1613,6 +1628,18 @@ fn a_relay_key_is_checked_and_never_printed() {
             key: None
         }
     ));
+}
+
+#[test]
+fn a_sealed_compatibility_credential_round_trips_without_debug_exposure() {
+    let wire = json!({
+        "type": "RegisterCompatibilityCredential",
+        "sealed": "Y2lwaGVydGV4dA=="
+    });
+    let command: Command = serde_json::from_value(wire.clone()).unwrap();
+    assert!(command.changes_state());
+    assert!(!format!("{command:?}").contains("Y2lwaGVydGV4dA=="));
+    assert_eq!(serde_json::to_value(command).unwrap(), wire);
 }
 
 #[test]

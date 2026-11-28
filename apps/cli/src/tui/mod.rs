@@ -46,7 +46,10 @@ pub fn run(args: &[String], help: &str) -> i32 {
                 return EXIT_USAGE;
             }
             other => {
-                eprintln!("fetchpath: unknown option {other}\nRun `fetchpath --help` for usage.");
+                eprintln!(
+                    "fetchpath: unknown option {}\nRun `fetchpath --help` for usage.",
+                    crate::compatibility::option_label(other)
+                );
                 return EXIT_USAGE;
             }
         }

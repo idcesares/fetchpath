@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn compatibility_registration_rejects_relative_sftp_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::in_memory(1);
+    for (private_key, known_hosts) in [
+        (PathBuf::from("id_ed25519"), root.path().join("known_hosts")),
+        (root.path().join("id_ed25519"), PathBuf::from("known_hosts")),
+    ] {
+        let error = session
+            .register_compatibility_credential(
+                "sftp://example.test/file",
+                CompatibilityContext {
+                    authentication: Some(Authentication::SshKey {
+                        username: "fixture".into(),
+                        private_key,
+                        passphrase: None,
+                    }),
+                    ssh_known_hosts: Some(known_hosts),
+                    ..CompatibilityContext::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "SFTP private key and known_hosts paths must be absolute."
+        );
+    }
+}
+
+#[test]
 fn missing_credentialed_output_does_not_block_unrelated_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("credentialed.bin");
@@ -161,6 +190,272 @@ fn fixture(body: Vec<u8>, slow: bool) -> (String, thread::JoinHandle<()>) {
         }
     });
     (url, handle)
+}
+
+#[test]
+fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
+    use fetchpath_core::fetchpath_cache::{CacheConfig, ContentCache};
+    use fetchpath_core::{FileJob, FileJobState};
+    use fetchpath_providers::{XetChunkSpec, XetReconstruction};
+    use sha2::{Digest, Sha256};
+    use std::sync::mpsc;
+
+    let root = tempfile::tempdir().unwrap();
+    let cache_root = root.path().join("cache");
+    let output = root.path().join("file.bin");
+    let config = CacheConfig::new(1024 * 1024, 1024 * 1024);
+    let plan = XetReconstruction {
+        file_hash: "a".repeat(64),
+        total_bytes: 2,
+        expected_file_sha256: Some(format!("{:x}", Sha256::digest(b"ab"))),
+        // Distinct URLs prevent the two requests from being coalesced.
+        chunks: (*b"ab")
+            .into_iter()
+            .map(|byte| XetChunkSpec {
+                sha256: Sha256::digest([byte]).into(),
+                size: 1,
+                url: format!("https://example.test/{}", char::from(byte)),
+                range_start: 0,
+                range_end: 0,
+            })
+            .collect(),
+    };
+    let new_job =
+        || FileJob::create_recoverable("http://127.0.0.1:1/unused".into(), output.clone());
+    let paused = new_job();
+    let (first_written, at_second_range) = mpsc::channel();
+    let (release, continue_range) = mpsc::channel();
+    let first_plan = plan.clone();
+    let first_cache_root = cache_root.clone();
+    paused
+        .use_materializer(move |request, staging| {
+            let mut cache = ContentCache::open(&first_cache_root, config).unwrap();
+            xet::materialize_xet_file_with(
+                &first_plan,
+                staging,
+                &mut cache,
+                request,
+                |url, _, _| {
+                    if url.ends_with("/a") {
+                        return Ok(b"a".to_vec());
+                    }
+                    first_written.send(staging.to_path_buf()).unwrap();
+                    continue_range.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert!(request.cancellation.is_cancelled());
+                    Err("paused".into())
+                },
+            )
+        })
+        .unwrap();
+    paused.start_with_completion(|| {}).unwrap();
+    let staging = at_second_range
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(fs::read(&staging).unwrap(), b"a");
+    assert_eq!(paused.snapshot().bytes_received, 1);
+    assert!(!output.exists());
+    assert!(fs::read_dir(root.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".fetchpath-xet-")
+    }));
+    paused.cancel();
+    release.send(()).unwrap();
+    paused.join();
+    let snapshot = paused.snapshot();
+    assert_eq!(snapshot.state, FileJobState::Cancelled);
+    assert!(snapshot.staging_cleanup_pending.is_none());
+    assert!(!staging.exists(), "pause created or retained empty staging");
+
+    for interrupted in [false, true] {
+        if interrupted {
+            fs::remove_file(&output).unwrap();
+            // A kill can leave uncheckpointed bytes at the exact core staging path.
+            fs::write(&staging, b"unverified partial bytes").unwrap();
+        }
+        let resumed = new_job();
+        let (plan, cache_root, expected_staging) =
+            (plan.clone(), cache_root.clone(), staging.clone());
+        resumed
+            .use_materializer(move |request, staging| {
+                assert_eq!(staging, expected_staging);
+                assert!(!staging.exists());
+                let mut cache = ContentCache::open(&cache_root, config).unwrap();
+                xet::materialize_xet_file_with(&plan, staging, &mut cache, request, |url, _, _| {
+                    assert!(!interrupted, "resume should reuse both cached chunks");
+                    assert!(url.ends_with("/b"), "resume should reuse the first chunk");
+                    Ok(b"b".to_vec())
+                })
+            })
+            .unwrap();
+        resumed.start_with_completion(|| {}).unwrap();
+        resumed.join();
+        let snapshot = resumed.snapshot();
+        assert_eq!(
+            snapshot.state,
+            FileJobState::Completed,
+            "{:?}",
+            snapshot.error
+        );
+        assert!(snapshot.used_materializer);
+        assert_eq!(fs::read(&output).unwrap(), b"ab");
+        assert!(!staging.exists());
+    }
+}
+
+#[test]
+fn pinned_hub_routes_verified_xet_or_uses_the_http_fallback() {
+    use fetchpath_core::fetchpath_cache::{
+        CacheConfig, CachedVerification, ContentCache, ContentId, Provenance,
+    };
+    use fetchpath_core::{FileJob, FileJobState};
+    use fetchpath_providers::{resolve_with, resolve_xet_reconstruction_with};
+    use sha2::{Digest, Sha256};
+
+    let root = tempfile::tempdir().unwrap();
+    let cache_root = root.path().join("cache");
+    let config = CacheConfig::new(1024 * 1024, 1024 * 1024);
+    let bytes = b"verified pinned Hub bytes";
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let commit = "a".repeat(40);
+    let xet_hash = "b".repeat(64);
+    let xorb_hash = "c".repeat(64);
+    let hub_url = format!("https://huggingface.co/test/model/resolve/{commit}/file.bin");
+    let reference = xet::pinned_file(&hub_url).unwrap();
+    assert!(xet::pinned_file(&hub_url.replace("/resolve/", "/blob/")).is_none());
+    assert!(xet::pinned_file(&hub_url.replace(&commit, "main")).is_none());
+    assert!(xet::pinned_file(&format!("{hub_url}?token=test")).is_none());
+    let reconstruction = serde_json::json!({
+        "file_hash": xet_hash,
+        "terms": [{
+            "hash": xorb_hash,
+            "unpacked_length": bytes.len(),
+            "chunks": [{"sha256": sha256, "size": bytes.len(), "byte_offset": 0}]
+        }],
+        "fetch_info": {
+            xorb_hash: [{
+                "url": "https://example.test/xorb",
+                "url_range": {"start": 0, "end": bytes.len() - 1}
+            }]
+        }
+    });
+    ContentCache::open(&cache_root, config)
+        .unwrap()
+        .insert_bytes(
+            &ContentId::from_xet_chunk_bytes(digest),
+            bytes,
+            CachedVerification::PieceHashes,
+            Provenance::Public,
+        )
+        .unwrap();
+
+    for (case, has_metadata, cas_ready, wrong_checksum) in [
+        ("xet", true, true, false),
+        ("no_metadata", false, false, false),
+        ("cas_unavailable", true, false, false),
+        ("checksum_mismatch", true, true, true),
+        ("provider_checksum_mismatch", true, true, false),
+    ] {
+        let mut sibling = serde_json::json!({
+            "rfilename": "file.bin",
+            "size": bytes.len(),
+            "lfs": {"size": bytes.len(), "sha256": sha256}
+        });
+        if has_metadata {
+            sibling["xetHash"] = serde_json::json!(xet_hash);
+        }
+        let listing = resolve_with(&reference, |_| {
+            Ok((
+                200,
+                serde_json::to_vec(&serde_json::json!({
+                    "sha": commit,
+                    "siblings": [sibling]
+                }))
+                .unwrap(),
+            ))
+        })
+        .unwrap();
+        let mut plan =
+            xet::pinned_plan(&reference, &hub_url, &listing, |reference, commit, file| {
+                assert!(has_metadata);
+                resolve_xet_reconstruction_with(reference, commit, file, |_, bearer| {
+                    if !cas_ready {
+                        Ok((404, Vec::new()))
+                    } else if bearer.is_none() {
+                        Ok((
+                            200,
+                            br#"{"casUrl":"https://example.test","accessToken":"fixture"}"#
+                                .to_vec(),
+                        ))
+                    } else {
+                        Ok((200, serde_json::to_vec(&reconstruction).unwrap()))
+                    }
+                })
+            });
+        assert_eq!(plan.is_some(), cas_ready, "{case}");
+        if case == "provider_checksum_mismatch" {
+            plan.as_mut().unwrap().expected_file_sha256 = Some("0".repeat(64));
+        }
+        let (file_url, server) = if cas_ready {
+            ("http://127.0.0.1:1/unused".to_owned(), None)
+        } else {
+            let (url, server) = fixture(bytes.to_vec(), false);
+            (url, Some(server))
+        };
+        let output = root.path().join(format!("{case}.bin"));
+        let expected = if wrong_checksum {
+            "0".repeat(64)
+        } else {
+            sha256.clone()
+        };
+        let file = FileJob::create_recoverable(file_url, output.clone())
+            .with_expected_sha256(&expected)
+            .unwrap();
+        let cache_root = cache_root.clone();
+        file.use_materializer(move |request, staging| {
+            let (Some(plan), Ok(mut cache)) = (plan, ContentCache::open(&cache_root, config))
+            else {
+                return Ok(None);
+            };
+            xet::materialize_xet_file(&plan, staging, &mut cache, request)
+        })
+        .unwrap();
+        file.start_with_completion(|| {}).unwrap();
+        file.join();
+        let snapshot = file.snapshot();
+        if wrong_checksum || case == "provider_checksum_mismatch" {
+            assert_eq!(snapshot.state, FileJobState::Failed);
+            assert!(
+                snapshot
+                    .error
+                    .unwrap()
+                    .starts_with("integrity.checksum_mismatch")
+            );
+            assert!(!output.exists());
+        } else {
+            assert_eq!(
+                snapshot.state,
+                FileJobState::Completed,
+                "{case}: {:?}",
+                snapshot.error
+            );
+            assert_eq!(snapshot.used_materializer, cas_ready, "{case}");
+            assert_eq!(fs::read(output).unwrap(), bytes);
+        }
+        if let Some(server) = server {
+            server.join().unwrap();
+        }
+    }
+    assert!(fs::read_dir(root.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".fetchpath-")
+    }));
 }
 
 /// A fixture that honours `Range` and `If-Range`, so a resumed transfer can
@@ -1267,8 +1562,7 @@ fn queue_persistence_recovers_safe_sources_and_requests_private_source_refresh()
                 None,
             ),
         ],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     state.records[1].view.state = "cancelled".into();
     state.records[1].finished_at_ms = Some(now_ms());
@@ -2110,8 +2404,7 @@ fn credentials_and_private_queries_never_reach_state_or_errors() {
             dir.path().join("private.bin"),
             None,
         )],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     save_persisted(&state_path, &state).unwrap();
     let text = fs::read_to_string(&state_path).unwrap();

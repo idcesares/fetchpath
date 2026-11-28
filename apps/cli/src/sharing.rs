@@ -402,7 +402,7 @@ fn read_key() -> Result<RelayKey, ProtocolError> {
         .map_err(|_| client::input_error("That is not a relay key (64 hex characters)."))
 }
 
-struct EchoGuard {
+pub(crate) struct EchoGuard {
     #[cfg(windows)]
     handle: windows_sys::Win32::Foundation::HANDLE,
     #[cfg(windows)]
@@ -418,7 +418,7 @@ impl Drop for EchoGuard {
     }
 }
 
-fn disable_console_echo() -> Option<EchoGuard> {
+pub(crate) fn disable_console_echo() -> Option<EchoGuard> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;

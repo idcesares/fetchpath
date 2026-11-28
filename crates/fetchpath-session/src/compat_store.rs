@@ -10,7 +10,7 @@
 
 use fetchpath_core::{Authentication, CompatibilityContext, CredentialSecret};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,19 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 const COMPAT_DPAPI_ENTROPY: &[u8] = b"fetchpath-compat-v1";
-const MAX_COMPAT_SECRET_BYTES: usize = 512 * 1024;
+use fetchpath_browser_inbox::MAX_COMPATIBILITY_CREDENTIAL_BYTES;
+
+pub(crate) fn open_ipc(sealed: &str) -> Result<(String, CompatibilityContext), &'static str> {
+    const INVALID: &str = "The sealed compatibility credential could not be opened.";
+    let plaintext = Zeroizing::new(
+        fetchpath_browser_inbox::unseal_compatibility_credential(sealed).map_err(|_| INVALID)?,
+    );
+    if plaintext.len() > MAX_COMPATIBILITY_CREDENTIAL_BYTES {
+        return Err(INVALID);
+    }
+    let envelope: CompatEnvelope = serde_json::from_slice(&plaintext).map_err(|_| INVALID)?;
+    Ok(envelope.into_parts())
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 enum StoredAuth {
@@ -175,7 +187,7 @@ impl CompatCredentialStore {
                 serde_json::to_vec(&envelope)
                     .map_err(|_| "compat.invalid_credential".to_string())?,
             );
-            if serialized.len() > MAX_COMPAT_SECRET_BYTES {
+            if serialized.len() > MAX_COMPATIBILITY_CREDENTIAL_BYTES {
                 return Err("compat.credential_too_large".into());
             }
             match fetchpath_browser_inbox::protect_with_entropy(&serialized, COMPAT_DPAPI_ENTROPY) {
@@ -252,5 +264,25 @@ impl CompatCredentialStore {
             }
         }
         Ok(())
+    }
+
+    /// A fresh engine can only recover credentials referenced by committed jobs.
+    pub(crate) fn prune_unbound(&self, bound: &HashSet<&str>) {
+        let Some(entries) = self
+            .secrets_dir
+            .as_ref()
+            .and_then(|dir| fs::read_dir(dir).ok())
+        else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".bin"))
+                && !bound.contains(id)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                let _ = self.remove(id);
+            }
+        }
     }
 }

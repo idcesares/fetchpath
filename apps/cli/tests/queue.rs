@@ -7,7 +7,9 @@ mod common;
 
 use common::*;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -322,6 +324,395 @@ fn add_wait_batch_settings_inspect_and_engine_status() {
     // Unknown options are bad input for every command.
     assert_eq!(code(&home.run(&["ls", "--bogus"])), 2);
     assert_eq!(code(&home.run(&["add", "--wait"])), 2);
+}
+
+#[test]
+fn mirrors_and_a_selected_metalink_entry_download_through_the_queue() {
+    let home = Home::new();
+    let payload = body(20_000);
+    let base = server(payload.clone(), Duration::ZERO);
+    let hash = format!("{:x}", Sha256::digest(&payload));
+    let bad = format!("{base}/missing.bin");
+    let good = format!("{base}/healthy.bin");
+    // The first mirror always returns 404. Completion proves the CLI sent
+    // one multi-source job that could select the other URL.
+    let output = home.run(&[
+        "add",
+        "--mirror",
+        &bad,
+        "--mirror",
+        &good,
+        "--sha256",
+        &hash,
+        "--to",
+        "mirrored.bin",
+        "--wait",
+    ]);
+    assert_eq!(code(&output), 0, "{}", text(&output.stderr));
+    assert_eq!(home.jobs().len(), 1);
+    assert_eq!(
+        std::fs::read(home.out().join("mirrored.bin")).unwrap(),
+        payload
+    );
+
+    std::fs::write(
+        home.out().join("choices.meta4"),
+        format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+        <file name="unselected.bin"><url>{bad}</url></file>
+        <file name="selected.bin"><size>20000</size><url>{good}</url></file>
+        </metalink>"#
+        ),
+    )
+    .unwrap();
+    let output = home.run(&[
+        "add",
+        "choices.meta4",
+        "--file-index",
+        "1",
+        "--to",
+        "./",
+        "--wait",
+    ]);
+    assert_eq!(code(&output), 0, "{}", text(&output.stderr));
+    assert_eq!(home.jobs().len(), 2);
+    assert_eq!(
+        std::fs::read(home.out().join("selected.bin")).unwrap(),
+        payload
+    );
+    assert!(!home.out().join("unselected.bin").exists());
+}
+
+#[test]
+fn rate_settings_and_running_job_policy_round_trip() {
+    let home = Home::new();
+    assert_eq!(
+        home.json(&["settings", "max-bytes-per-second", "--json"]).1[0]["max_bytes_per_second"],
+        0
+    );
+    for (field, input, key, applied) in [
+        (
+            "max-bytes-per-second",
+            "2MB/s",
+            "max_bytes_per_second",
+            2_097_152,
+        ),
+        ("max-active-per-host", "2", "max_active_per_host", 2),
+    ] {
+        let (exit, lines) = home.json(&["settings", field, input, "--json"]);
+        assert_eq!(exit, 0, "{lines:?}");
+        assert_eq!(lines[0]["view"]["settings"][key], applied);
+        assert_eq!(home.json(&["settings", field, "--json"]).1[0][key], applied);
+        assert_eq!(code(&home.run(&["settings", field, "off"])), 0);
+        assert_eq!(home.json(&["settings", field, "--json"]).1[0][key], 0);
+    }
+    let (base, _hold) = held_server(body(20_000));
+    let (exit, lines) = home.json(&[
+        "add",
+        &format!("{base}/regular.bin"),
+        "--priority",
+        "high",
+        "--limit-rate",
+        "64KB/s",
+        "--at",
+        "+5m",
+        "--json",
+    ]);
+    assert_eq!(exit, 0, "{lines:?}");
+    assert_eq!(lines[0]["job"]["priority"], "high");
+    assert_eq!(lines[0]["job"]["max_bytes_per_second"], 65_536);
+    assert!(
+        lines[0]["job"]["not_before"]
+            .as_str()
+            .is_some_and(|at| !at.starts_with("9999"))
+    );
+    let start = "2099-01-02T03:04:05Z";
+    let (exit, lines) = home.json(&["policy", "1", "--at", start, "--json"]);
+    assert_eq!(exit, 0, "{lines:?}");
+    assert_eq!(lines[0]["job"]["not_before"], start);
+    assert_eq!(home.jobs()[0]["not_before"], start);
+    let conflicting = home.run(&["policy", "1", "--at", start, "--now"]);
+    assert_eq!(code(&conflicting), 2);
+    assert!(text(&conflicting.stderr).contains("use either --at or --now"));
+    assert_eq!(home.jobs()[0]["not_before"], start);
+    assert_eq!(code(&home.run(&["policy", "1", "--now"])), 0);
+    home.wait_for_state(0, "running");
+    let (exit, lines) = home.json(&[
+        "policy",
+        "1",
+        "--priority",
+        "low",
+        "--limit-rate",
+        "32768",
+        "--json",
+    ]);
+    assert_eq!(exit, 0, "{lines:?}");
+    assert_eq!(lines[0]["job"]["priority"], "low");
+    assert_eq!(lines[0]["job"]["max_bytes_per_second"], 32_768);
+    assert_eq!(home.jobs()[0]["priority"], "low");
+    assert_eq!(home.jobs()[0]["max_bytes_per_second"], 32_768);
+    let cleared = home.run(&["policy", "1", "--priority", "normal", "--limit-rate", "off"]);
+    assert_eq!(code(&cleared), 0, "{}", text(&cleared.stderr));
+    assert!(home.jobs()[0]["priority"].is_null());
+    assert!(home.jobs()[0]["max_bytes_per_second"].is_null());
+}
+
+#[test]
+fn add_with_priority_and_no_start_time_runs_immediately() {
+    let home = Home::new();
+    let (base, _hold) = held_server(body(20_000));
+    let (exit, lines) = home.json(&[
+        "add",
+        &format!("{base}/priority.bin"),
+        "--priority",
+        "high",
+        "--json",
+    ]);
+    assert_eq!(exit, 0, "{lines:?}");
+    assert_eq!(lines[0]["job"]["priority"], "high");
+    assert!(lines[0]["job"]["not_before"].is_null());
+    assert_eq!(home.wait_for_state(0, "running")["priority"], "high");
+}
+
+#[test]
+fn userinfo_and_secret_args_are_rejected_before_starting_the_engine() {
+    let secret = "rejected-value-never-print";
+    let injected = format!("ftp://alice:{secret}@localhost/file?foo=bar");
+    let encoded = format!("ftp://al%69ce:{secret}%40@localhost/file");
+    let slash = format!("ftp://alice:pa/{secret}@localhost/file");
+    let query = format!("ftp://alice:pa?{secret}@localhost/file");
+    let inline = format!("--password={secret}");
+    let passphrase = format!("--passphrase={secret}");
+    let inline_stdin = format!("--password-stdin={secret}");
+    let short_password = format!("-p{secret}");
+    let short_inline_password = format!("-p={secret}");
+    let short_passphrase = format!("-P={secret}");
+    let short_userinfo = format!("-ualice:{secret}");
+    let short_unknown = format!("-界{secret}");
+    let long_unknown = format!("--unknown={secret}");
+    let link = "ftp://localhost/file";
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("untouched");
+    for (args, expected) in [
+        (vec!["add", &injected], "userinfo"),
+        (vec!["add", &encoded], "userinfo"),
+        (vec!["add", &slash], "userinfo"),
+        (vec!["add", &query], "userinfo"),
+        (vec![&injected], "userinfo"),
+        (vec!["add", "--mirror", &injected], "userinfo"),
+        (vec!["add", link, &inline], "hidden prompt"),
+        (vec!["add", link, "--password", secret], "hidden prompt"),
+        (vec!["add", link, &inline_stdin], "hidden prompt"),
+        (vec!["add", link, "--passphrase", secret], "hidden prompt"),
+        (vec!["add", link, &passphrase], "hidden prompt"),
+        (vec!["add", link, &short_password], "hidden prompt"),
+        (vec!["add", link, &short_inline_password], "hidden prompt"),
+        (vec!["add", link, &short_passphrase], "hidden prompt"),
+        (vec!["add", link, &short_userinfo], "hidden prompt"),
+        (vec!["add", link, "-p", secret], "hidden prompt"),
+        (vec!["add", link, &short_unknown], "unknown option -界"),
+        (vec!["add", link, &long_unknown], "unknown option --unknown"),
+        (vec!["download", link, &short_unknown], "unknown option -界"),
+        (vec![&short_password], "unknown command -p"),
+        (
+            vec!["add", "sftp://localhost/file", "--username", "alice"],
+            "--known-hosts",
+        ),
+        (
+            vec!["add", "ftps://localhost/file", "--ca-bundle", secret],
+            "--ca-bundle needs the path",
+        ),
+    ] {
+        let result = Command::new(EXE)
+            .args(args)
+            .env("FETCHPATH_APP_DATA_DIR", &state)
+            .output()
+            .unwrap();
+        assert_eq!(code(&result), 2);
+        assert!(
+            text(&result.stderr).contains(expected),
+            "{}",
+            text(&result.stderr)
+        );
+        assert!(!text(&result.stdout).contains(secret));
+        assert!(!text(&result.stderr).contains(secret));
+        assert!(!state.exists());
+    }
+}
+
+#[test]
+fn multi_link_add_identifies_each_failed_source() {
+    let home = Home::new();
+    let result = home.run(&["add", "first.meta4", "second.meta4"]);
+    let stderr = text(&result.stderr);
+    assert_eq!(code(&result), 2, "{stderr}");
+    assert!(stderr.contains("fetchpath: first.meta4:"), "{stderr}");
+    assert!(stderr.contains("fetchpath: second.meta4:"), "{stderr}");
+}
+
+#[test]
+fn corrupt_queue_refuses_mutation_and_keeps_reads_available() {
+    let home = Home::with_queue(Some(b"this is not a SQLite database"));
+    let output = home.run(&["add", "http://127.0.0.1:9/no-transfer.bin", "--json"]);
+    assert_eq!(code(&output), 6, "{}", text(&output.stderr));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["error"]["code"], "storage.queue_corrupt");
+    for (result, expected) in [
+        (output, 6),
+        (home.run(&["status"]), 0),
+        (home.run(&["ls"]), 0),
+        (home.run(&["clean"]), 6),
+        (home.run(&["rm", "all"]), 6),
+        (home.run(&["pause", "all"]), 6),
+        (home.run(&["policy", "1", "--now"]), 6),
+    ] {
+        let error = text(&result.stderr);
+        assert_eq!(code(&result), expected, "{error}");
+        assert!(error.contains("read-only"), "{error}");
+        assert!(
+            error.contains("queue-v1.sqlite3 and queue-v1.sqlite3-wal"),
+            "{error}"
+        );
+        assert!(error.contains("known-good backup"), "{error}");
+    }
+    assert_eq!(home.json(&["status", "--json"]).0, 0);
+    assert_eq!(home.json(&["ls", "--json"]).0, 0);
+    assert_eq!(
+        code(&home.run(&["settings", "max-active-per-host", "2"])),
+        6
+    );
+}
+
+#[test]
+fn ftp_password_from_stdin_is_used_without_appearing_in_cli_output_or_state() {
+    let home = Home::new();
+    let payload = b"FTP fixture data\n";
+    let password = "cli-ftp-test-password-36a7";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("ftp://{}/payload.bin", listener.local_addr().unwrap());
+    // One connection may be used to probe the size before another fetches
+    // the file. Only the authenticated path serves bytes.
+    thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            thread::spawn(move || {
+                let _ = handle_ftp_client(stream, payload, password);
+            });
+        }
+    });
+    let add = |options: &[&str]| {
+        let mut child = home
+            .command(&[
+                "add",
+                &link,
+                "--username",
+                "fixture",
+                "--password-stdin",
+                "--json",
+            ])
+            .args(options)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{password}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!text(&output.stdout).contains(password));
+        assert!(!text(&output.stderr).contains(password));
+        output
+    };
+    let output = add(&["--to", "ftp.bin", "--wait"]);
+    assert_eq!(code(&output), 0, "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("plain FTP sends your password unencrypted"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(std::fs::read(home.out().join("ftp.bin")).unwrap(), payload);
+    let state = home.dir.path().join("data");
+    let secrets = state.join("compat-secrets");
+    let stored = || std::fs::read_dir(&secrets).unwrap().count();
+    let before = stored();
+    let refused = add(&["--to", "refused.bin", "--sha256", "invalid"]);
+    assert_eq!(code(&refused), 2, "{}", text(&refused.stdout));
+    assert_eq!(
+        stored(),
+        before,
+        "a rejected job left an unbound credential"
+    );
+    assert_secret_absent(&state, password.as_bytes());
+}
+
+// The plain FTP subset used by the session compatibility fixture.
+fn handle_ftp_client(mut socket: TcpStream, payload: &[u8], password: &str) -> std::io::Result<()> {
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    socket.write_all(b"220 Fetchpath FTP fixture ready\r\n")?;
+    let mut reader = BufReader::new(socket.try_clone()?);
+    let mut line = String::new();
+    let mut known_user = false;
+    let mut authed = false;
+    let mut data = None;
+    while reader.read_line(&mut line)? != 0 {
+        let command = line.trim_end_matches(['\r', '\n']);
+        let (verb, arg) = command.split_once(' ').unwrap_or((command, ""));
+        let reply = match verb {
+            "USER" => {
+                known_user = arg == "fixture";
+                "331 Password required\r\n".to_owned()
+            }
+            "PASS" if known_user && arg == password => {
+                authed = true;
+                "230 Logged in\r\n".to_owned()
+            }
+            _ if !authed => "530 Login incorrect\r\n".to_owned(),
+            "PWD" => "257 \"/\" is current directory\r\n".to_owned(),
+            "CWD" => "250 Directory changed\r\n".to_owned(),
+            "TYPE" => "200 OK\r\n".to_owned(),
+            "SIZE" => format!("213 {}\r\n", payload.len()),
+            "EPSV" => {
+                let passive = TcpListener::bind("127.0.0.1:0")?;
+                let port = passive.local_addr()?.port();
+                data = Some(passive);
+                format!("229 Entering Extended Passive Mode (|||{port}|)\r\n")
+            }
+            "RETR" if data.is_some() => {
+                socket.write_all(b"150 Opening binary data connection\r\n")?;
+                {
+                    let (mut stream, _) = data.take().unwrap().accept()?;
+                    stream.write_all(payload)?;
+                }
+                "226 Transfer complete\r\n".to_owned()
+            }
+            "QUIT" => {
+                socket.write_all(b"221 Goodbye\r\n")?;
+                break;
+            }
+            _ => "502 Unsupported fixture command\r\n".to_owned(),
+        };
+        socket.write_all(reply.as_bytes())?;
+        line.clear();
+    }
+    Ok(())
+}
+
+fn assert_secret_absent(dir: &std::path::Path, secret: &[u8]) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            assert_secret_absent(&entry.path(), secret);
+        } else if kind.is_file() && entry.file_name() != "instance.lock" {
+            // Only the engine may open its exclusive ownership lock.
+            let bytes = std::fs::read(entry.path()).unwrap_or_else(|error| {
+                panic!("could not scan {}: {error}", entry.path().display())
+            });
+            assert!(
+                !bytes.windows(secret.len()).any(|slice| slice == secret),
+                "plaintext credential in {}",
+                entry.path().display()
+            );
+        }
+    }
 }
 
 #[test]

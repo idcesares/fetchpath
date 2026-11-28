@@ -153,6 +153,26 @@ fn fingerprint(envelope: &CommandEnvelope, principal: &Principal) -> String {
     format!("{:x}", Sha256::digest(canonical))
 }
 
+fn check_command_age(envelope: &CommandEnvelope) -> Result<(), ProtocolError> {
+    let age = now_ms() as i64 - envelope.issued_at.unix_ms();
+    if age > MAX_COMMAND_AGE_MS {
+        return Err(error(
+            "contract.command_expired",
+            ErrorScope::Command,
+            "This command is too old to be carried out. Send it again.",
+        )
+        .with_action(Action::RefreshClient));
+    }
+    if -age > MAX_FUTURE_SKEW_MS {
+        return Err(error(
+            "contract.clock_skew",
+            ErrorScope::Command,
+            "This command is dated in the future. Check the computer's clock.",
+        ));
+    }
+    Ok(())
+}
+
 fn target(command: &Command) -> Option<&JobId> {
     match command {
         Command::Start { job_id }
@@ -385,6 +405,34 @@ impl Engine {
             .commands
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Credential mutations are serialized with enqueue but neither the
+        // request (including ciphertext) nor its reply enters the ledger.
+        match &envelope.payload {
+            Command::RegisterCompatibilityCredential { sealed } => {
+                check_command_age(envelope)?;
+                let (url, context) =
+                    crate::compat_store::open_ipc(sealed.expose()).map_err(|message| {
+                        error("compat.invalid_credential", ErrorScope::Command, message)
+                    })?;
+                let credential_ref = self
+                    .session
+                    .register_compatibility_credential(&url, context)
+                    .map_err(|message| {
+                        error("compat.invalid_credential", ErrorScope::Command, message)
+                    })?;
+                return Ok(CommandResult::CompatibilityCredentialRegistered { credential_ref });
+            }
+            Command::ForgetCompatibilityCredential { credential_ref } => {
+                check_command_age(envelope)?;
+                self.session
+                    .forget_compatibility_credential(credential_ref.as_str())
+                    .map_err(|message| {
+                        error("compat.forget_refused", ErrorScope::Command, message)
+                    })?;
+                return Ok(CommandResult::CompatibilityCredentialForgotten);
+            }
+            _ => {}
+        }
         let fingerprint = fingerprint(envelope, principal);
         let command_key = format!(
             "{}:{}:{fingerprint}",
@@ -416,22 +464,7 @@ impl Engine {
                 }
                 return Ok(result);
             }
-            let age = now_ms() as i64 - envelope.issued_at.unix_ms();
-            if age > MAX_COMMAND_AGE_MS {
-                return Err(error(
-                    "contract.command_expired",
-                    ErrorScope::Command,
-                    "This command is too old to be carried out. Send it again.",
-                )
-                .with_action(Action::RefreshClient));
-            }
-            if -age > MAX_FUTURE_SKEW_MS {
-                return Err(error(
-                    "contract.clock_skew",
-                    ErrorScope::Command,
-                    "This command is dated in the future. Check the computer's clock.",
-                ));
-            }
+            check_command_age(envelope)?;
             if let Some(job_id) = target(&envelope.payload) {
                 let record = state
                     .records
@@ -1270,15 +1303,15 @@ impl Engine {
                     .details(job_id.as_str())
                     .map_err(|_| unknown_job())?;
                 let state = self.session.inner.lock().expect("desktop jobs poisoned");
-                let job = state
+                let record = state
                     .records
                     .iter()
                     .find(|record| record.id == job_id.as_str())
-                    .map(wire::snapshot)
                     .ok_or_else(unknown_job)?;
                 Ok(CommandResult::Details {
                     details: JobDetails {
-                        job,
+                        job: wire::snapshot(record),
+                        hub_transfer: record.view.hub_transfer,
                         segments: details
                             .segments
                             .into_iter()

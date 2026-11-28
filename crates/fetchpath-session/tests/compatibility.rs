@@ -12,6 +12,7 @@ use fetchpath_protocol::command::{
 };
 use fetchpath_protocol::message::CommandResult;
 use fetchpath_protocol::model::JobState;
+use fetchpath_protocol::model::SealedCompatibilityCredential;
 use fetchpath_protocol::principal::{AgentName, DeviceId, Principal};
 use fetchpath_protocol::{ClientId, CredentialRef, EngineClient, SensitiveUrl};
 use fetchpath_session::engine::{Engine, InProcessClient};
@@ -1261,4 +1262,156 @@ fn agent_and_device_cannot_use_compatibility_credential_ref() {
         ))
         .unwrap_err();
     assert_eq!(dup.code.as_str(), "input.invalid_request");
+}
+
+#[test]
+fn compatibility_commands_are_local_user_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::new(fixture_session(dir.path().join("queue-v1.json")));
+    for principal in ["browser", "agent:helper", "device:localweb"] {
+        let principal = Principal::try_from(principal).unwrap();
+        for command in [
+            Command::RegisterCompatibilityCredential {
+                sealed: SealedCompatibilityCredential::new("invalid".into()),
+            },
+            Command::ForgetCompatibilityCredential {
+                credential_ref: CredentialRef::random(),
+            },
+        ] {
+            let error = engine
+                .execute_as(
+                    &principal,
+                    &CommandEnvelope::new(ClientId::random(), command),
+                )
+                .unwrap_err();
+            assert_eq!(error.code.as_str(), "policy.credentials_not_allowed");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn sealed_ipc_registration_and_forget_leave_no_secrets_in_queue_storage() {
+    use fetchpath_session::browser_inbox::{
+        CompatibilityAuthentication, seal_compatibility_credential,
+    };
+    const PASSWORD: &str = "fixture-ipc-password-195AE8D2";
+    const URL: &str = "ftp://example.test/file.bin";
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let session = fixture_session(queue_path.clone());
+    let engine = Engine::new(Arc::clone(&session));
+    let client = InProcessClient::manual(Arc::clone(&engine));
+    let client_id = ClientId::random();
+    let seal = |url| {
+        seal_compatibility_credential(
+            url,
+            Some(CompatibilityAuthentication::Password {
+                username: "fixture-user",
+                password: PASSWORD,
+            }),
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    let sealed = seal(URL);
+    assert!(!sealed.contains(PASSWORD));
+    let command = |sealed: String| Command::RegisterCompatibilityCredential {
+        sealed: SealedCompatibilityCredential::new(sealed),
+    };
+    let bad = client.send(&client_id, command(seal("ftp://@example.test/file.bin")));
+    assert_eq!(bad.unwrap_err().code.as_str(), "compat.invalid_credential");
+    let registration = CommandEnvelope::new(client_id.clone(), command(sealed.clone()));
+    let register = || {
+        let CommandResult::CompatibilityCredentialRegistered { credential_ref } =
+            client.execute(&registration).unwrap()
+        else {
+            panic!("expected credential reference");
+        };
+        credential_ref
+    };
+    let file = |id: &CredentialRef| dir.path().join("compat-secrets").join(format!("{id}.bin"));
+    let bound = register();
+    let forgotten = register();
+    let unbound = register();
+    assert_ne!(bound, forgotten);
+    for id in [&bound, &forgotten, &unbound] {
+        assert!(file(id).is_file());
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            client
+                .send(
+                    &client_id,
+                    Command::ForgetCompatibilityCredential {
+                        credential_ref: forgotten.clone(),
+                    },
+                )
+                .unwrap(),
+            CommandResult::CompatibilityCredentialForgotten
+        );
+    }
+    assert!(!file(&forgotten).exists());
+
+    let mut create = create_cred_job(bound.clone(), &dir.path().join("file.bin"), None);
+    let Command::CreateJob {
+        request: JobRequest::File { not_before, .. },
+    } = &mut create
+    else {
+        unreachable!();
+    };
+    *not_before = Some(fetchpath_protocol::Timestamp::from_unix_ms(
+        fetchpath_protocol::Timestamp::now().unix_ms() + 3_600_000,
+    ));
+    let job = job_of(client.send(&client_id, create).unwrap());
+    assert_eq!(job.state, JobState::Queued);
+    assert!(job.not_before.is_some());
+    let refusal = client.send(
+        &client_id,
+        Command::ForgetCompatibilityCredential {
+            credential_ref: bound.clone(),
+        },
+    );
+    assert_eq!(refusal.unwrap_err().code.as_str(), "compat.forget_refused");
+
+    let read = |name| std::fs::read(dir.path().join(name)).unwrap();
+    let database = read("queue-v1.sqlite3");
+    let wal = read("queue-v1.sqlite3-wal");
+    let command_id = registration.command_id.to_string();
+    for bytes in [&database, &wal] {
+        for forbidden in [PASSWORD, &sealed, command_id.as_str(), unbound.as_str()] {
+            assert!(
+                !bytes
+                    .windows(forbidden.len())
+                    .any(|span| span == forbidden.as_bytes()),
+                "credential registration reached queue storage"
+            );
+        }
+    }
+    // The bound ref is outside the cap. The existing unbound ref occupies
+    // one slot, and forgetting a different one makes room for another retry.
+    let extra: Vec<_> = (0..31).map(|_| register()).collect();
+    let limit = client.execute(&registration).unwrap_err();
+    assert_eq!(limit.code.as_str(), "compat.invalid_credential");
+    assert!(
+        limit
+            .message
+            .contains("32 unused compatibility credentials")
+    );
+    client
+        .send(
+            &client_id,
+            Command::ForgetCompatibilityCredential {
+                credential_ref: extra[0].clone(),
+            },
+        )
+        .unwrap();
+    assert_ne!(register(), extra[0]);
+    drop(client);
+    drop(engine);
+    drop(session);
+    let _restarted = fixture_session(queue_path);
+    assert!(!file(&unbound).exists());
+    assert!(file(&bound).is_file());
 }

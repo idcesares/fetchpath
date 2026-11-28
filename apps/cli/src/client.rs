@@ -14,11 +14,14 @@ use fetchpath_protocol::pipe::{Limits, PipeEngineClient};
 use fetchpath_protocol::principal::Principal;
 use fetchpath_protocol::{ClientId, EngineClient, JobSnapshot, ProtocolError};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Any failure that is not the person's input, a file, the network or a
 /// checksum: the engine could not be reached, or something inside failed.
 pub const EXIT_ENGINE: i32 = 1;
+pub(crate) const QUEUE_CORRUPT: &str = "storage.queue_corrupt";
+pub(crate) const QUEUE_RECOVERY: &str = "The queue is read-only (storage.queue_corrupt). Preserve queue-v1.sqlite3 and queue-v1.sqlite3-wal together for recovery, or restore them from a known-good backup before restarting.";
 
 /// A connection to the engine, started if none is running.
 pub struct Engine {
@@ -105,6 +108,21 @@ impl Engine {
             })
             .collect()
     }
+
+    /// A bulk mutation can otherwise report success on an empty corrupt queue
+    /// without ever issuing a command the engine can refuse.
+    pub fn check_queue_mutable(&self) -> Result<(), ProtocolError> {
+        let result = self.send(Command::EngineStatus)?;
+        let CommandResult::EngineStatus { status } = result else {
+            return Err(unexpected(&result));
+        };
+        if let Some(error) = status.queue_read_only
+            && error.code.as_str() == QUEUE_CORRUPT
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
 }
 
 pub fn unexpected(result: &CommandResult) -> ProtocolError {
@@ -166,6 +184,9 @@ pub fn index_of(jobs: &[JobSnapshot], job: &JobSnapshot) -> Option<usize> {
 /// The exit code for an error, from its code alone, never its text.
 pub fn exit_code(error: &ProtocolError) -> i32 {
     let code = error.code.as_str();
+    if code == "input.interrupted" {
+        return EXIT_CANCELLED;
+    }
     match error.code.family() {
         ErrorFamily::Input => EXIT_USAGE,
         ErrorFamily::Storage if code.ends_with("destination_conflict") => EXIT_CONFLICT,
@@ -198,12 +219,22 @@ pub fn job_exit_code(job: &JobSnapshot) -> i32 {
 pub fn fail(error: &ProtocolError, json: bool) -> i32 {
     if json {
         print_json(&serde_json::json!({ "error": error }));
+        if error.code.as_str() == QUEUE_CORRUPT {
+            eprintln!("{QUEUE_RECOVERY}");
+        }
     } else {
-        eprintln!("fetchpath: {}", error.message);
+        eprintln!("fetchpath: {}", error_message(error));
     }
     exit_code(error)
 }
 
+pub(crate) fn error_message(error: &ProtocolError) -> Cow<'_, str> {
+    if error.code.as_str() == QUEUE_CORRUPT {
+        Cow::Owned(format!("{}\n{QUEUE_RECOVERY}", error.message))
+    } else {
+        Cow::Borrowed(&error.message)
+    }
+}
 pub fn print_json(value: &impl Serialize) {
     println!(
         "{}",
@@ -221,6 +252,14 @@ pub fn catch_interrupt() {
 
 pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
+}
+
+pub(crate) fn interrupt_error() -> ProtocolError {
+    ProtocolError::new(
+        ErrorCode::try_from("input.interrupted".to_owned()).expect("valid code"),
+        ErrorScope::Command,
+        "Cancelled.",
+    )
 }
 
 /// A job is settled when nothing more will happen without a person: done,

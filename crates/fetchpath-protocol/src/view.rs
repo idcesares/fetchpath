@@ -233,12 +233,15 @@ pub struct Segment {
 pub struct JobDetails {
     pub job: JobView,
     pub segments: Vec<Segment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub_transfer: Option<model::HubTransfer>,
 }
 
 impl From<&model::JobDetails> for JobDetails {
     fn from(details: &model::JobDetails) -> Self {
         Self {
             job: job(&details.job, Timestamp::now()),
+            hub_transfer: details.hub_transfer,
             segments: details
                 .segments
                 .iter()

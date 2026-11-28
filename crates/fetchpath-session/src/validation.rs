@@ -197,6 +197,9 @@ pub(crate) fn validated_compatibility_source(raw: &str) -> Result<String, String
                 .into(),
         );
     }
+    if crate::policy::has_userinfo(url) {
+        return Err("FTP, FTPS, and SFTP addresses cannot include userinfo.".into());
+    }
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err(
             "FTP, FTPS, and SFTP addresses cannot include query strings or fragments.".into(),

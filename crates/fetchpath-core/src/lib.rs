@@ -24,7 +24,7 @@ pub use fetchpath_http::{
     Authentication, BandwidthPacer, CompatibilityCapabilities, CompatibilityContext,
     CompatibilityProtocol, ConnectionPartition, ConnectionPool, CredentialScope, CredentialSecret,
     LinkFacts, MIN_BANDWIDTH_BYTES_PER_SECOND, PoolKey, SegmentProgress, TokenBucket,
-    validate_compatibility_request,
+    fetch_single_request, validate_compatibility_request,
 };
 
 /// Looks at an HTTP(S) link's headers without downloading it. Errors carry
@@ -59,7 +59,7 @@ pub use verified::{
 pub use fetchpath_cache;
 
 use fetchpath_http::SegmentMonitor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -119,7 +119,8 @@ impl CancellationToken {
     fn mark_published(&self) {
         self.0.published.store(true, Ordering::Release);
     }
-    fn set_received(&self, value: u64) {
+    /// Updates byte progress for the active transfer.
+    pub fn set_received(&self, value: u64) {
         self.0.received.store(value, Ordering::Release);
     }
     /// Bytes received so far, for a progress display.
@@ -128,7 +129,7 @@ impl CancellationToken {
     }
     /// Records the total the source actually stated. `None` and a stated zero
     /// both leave the total unknown rather than inventing one.
-    fn set_total(&self, value: Option<u64>) {
+    pub fn set_total(&self, value: Option<u64>) {
         if let Some(total) = value.filter(|total| *total > 0) {
             self.0.total.store(total, Ordering::Release);
         }
@@ -387,7 +388,7 @@ pub enum DownloadError {
         detail: String,
         staging: Option<PathBuf>,
     },
-    /// The bytes do not match the checksum the person supplied. When
+    /// The bytes do not match the expected checksum. When
     /// `published` is `None` nothing was saved and the bytes were discarded.
     /// When it is a path, an earlier run had already published that file
     /// before crashing; it is reported, never deleted.
@@ -397,8 +398,7 @@ pub enum DownloadError {
         published: Option<PathBuf>,
         staging: Option<PathBuf>,
     },
-    /// Rejected by an explicit authentication, TLS certificate, SSH host-key,
-    /// or URL boundary on a compatibility transport (never retried automatically).
+    /// An explicit trust or integrity refusal (never retried automatically).
     SecurityRejected {
         code: &'static str,
         detail: String,
@@ -544,6 +544,8 @@ pub struct FileJobSnapshot {
     pub reused_from_cache: bool,
     /// The fingerprint of the paired device it came from, when it did.
     pub from_peer: Option<[u8; 32]>,
+    /// The alternate file materializer provided the published bytes.
+    pub used_materializer: bool,
 }
 #[derive(Clone, Debug)]
 pub struct FileJobEvent {
@@ -563,12 +565,20 @@ enum JobSource {
     Multi(VerifiedDownloadRequest),
 }
 
+/// Materializes an independently verified source at the supplied staging
+/// path. Returns its byte count and observed SHA-256, or falls back with
+/// `None`. The file job owns verification against the requested checksum,
+/// checkpointing and the publication fence.
+type FileMaterializer =
+    Box<dyn FnOnce(&DownloadRequest, &Path) -> Result<Option<(u64, String)>, DownloadError> + Send>;
+
 struct JobInner {
     snapshot: FileJobSnapshot,
     events: Vec<FileJobEvent>,
     request: Option<JobSource>,
     cache: Option<(PathBuf, fetchpath_cache::CacheConfig)>,
     peers: Vec<Arc<dyn PeerSource + Send + Sync>>,
+    materializer: Option<FileMaterializer>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 #[derive(Clone)]
@@ -642,6 +652,7 @@ impl FileJob {
             error: None,
             reused_from_cache: false,
             from_peer: None,
+            used_materializer: false,
         };
         Self {
             inner: Arc::new(Mutex::new(JobInner {
@@ -655,6 +666,7 @@ impl FileJob {
                 request: Some(JobSource::Multi(request)),
                 cache: None,
                 peers: Vec::new(),
+                materializer: None,
                 worker: None,
             })),
             cancellation,
@@ -681,6 +693,7 @@ impl FileJob {
             error: None,
             reused_from_cache: false,
             from_peer: None,
+            used_materializer: false,
         };
         Self {
             inner: Arc::new(Mutex::new(JobInner {
@@ -704,6 +717,7 @@ impl FileJob {
                 })),
                 cache: None,
                 peers: Vec::new(),
+                materializer: None,
                 worker: None,
             })),
             cancellation,
@@ -741,6 +755,26 @@ impl FileJob {
             return Err("contract.invalid_transition");
         }
         inner.cache = Some((root, config));
+        Ok(())
+    }
+
+    /// Attaches a provider materializer to a queued single-source file job.
+    /// It writes verified bytes at the given staging path. `Ok(None)` permits
+    /// fallback to the original source. An error fails the attempt.
+    pub fn use_materializer(
+        &self,
+        materialize: impl FnOnce(
+            &DownloadRequest,
+            &Path,
+        ) -> Result<Option<(u64, String)>, DownloadError>
+        + Send
+        + 'static,
+    ) -> Result<(), &'static str> {
+        let mut inner = self.inner.lock().unwrap();
+        if !matches!(inner.request, Some(JobSource::Single(_))) {
+            return Err("contract.invalid_transition");
+        }
+        inner.materializer = Some(Box::new(materialize));
         Ok(())
     }
 
@@ -826,6 +860,7 @@ impl FileJob {
         };
         let cache = inner.cache.take().filter(|_| has_trusted_id);
         let peers = std::mem::take(&mut inner.peers);
+        let materializer = inner.materializer.take();
         transition(&mut inner, FileJobState::Running);
         let shared = self.inner.clone();
         let token = self.cancellation.clone();
@@ -834,6 +869,7 @@ impl FileJob {
                 .and_then(|(root, config)| fetchpath_cache::ContentCache::open(&root, config).ok());
             let mut reused_from_cache = false;
             let mut from_peer = None;
+            let mut used_materializer = false;
             let mut remember_single: Option<(DownloadRequest, PathBuf)> = None;
 
             let result: Result<DownloadedFile, DownloadError> = match source {
@@ -853,10 +889,18 @@ impl FileJob {
                                     from_peer = Some(fingerprint);
                                     Ok(done)
                                 }
-                                None => download(request.clone()),
+                                None => transfer::download_or_materialize(
+                                    &request,
+                                    materializer,
+                                    &mut used_materializer,
+                                ),
                             }
                         }
-                        None => download(request.clone()),
+                        None => transfer::download_or_materialize(
+                            &request,
+                            materializer,
+                            &mut used_materializer,
+                        ),
                     };
                     if let Ok(done) = &res
                         && !reused_from_cache
@@ -906,11 +950,12 @@ impl FileJob {
             match result {
                 Ok(done) => {
                     state.snapshot.bytes_received = done.bytes;
-                    if reused_from_cache || from_peer.is_some() {
+                    if reused_from_cache || from_peer.is_some() || used_materializer {
                         state.snapshot.total_bytes = Some(done.bytes);
                     }
                     state.snapshot.reused_from_cache = reused_from_cache;
                     state.snapshot.from_peer = from_peer;
+                    state.snapshot.used_materializer = used_materializer;
                     state.snapshot.destination = Some(done.destination);
                     state.snapshot.observed_sha256 = Some(done.observed_sha256);
                     state.snapshot.staging_cleanup_pending = done.staging_cleanup_pending;

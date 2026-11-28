@@ -130,6 +130,15 @@ pub(crate) fn outside_folder_choices() -> ProtocolError {
 /// May `principal` send `command` at all? Ownership of the job it names is
 /// checked separately, and answers as if the job did not exist.
 pub(crate) fn authorize(principal: &Principal, command: &Command) -> Result<(), ProtocolError> {
+    if !principal.is_user()
+        && matches!(
+            command,
+            Command::RegisterCompatibilityCredential { .. }
+                | Command::ForgetCompatibilityCredential { .. }
+        )
+    {
+        return Err(credentials_not_allowed());
+    }
     let allowed = match principal {
         Principal::User => true,
         Principal::Browser => matches!(
