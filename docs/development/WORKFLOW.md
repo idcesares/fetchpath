@@ -47,8 +47,8 @@ Claude Fable are excluded, including for reviews.
 
 | Allowed | Codex | Claude Code |
 |---|---|---|
-| Strongest (lead, boundary reviews) | GPT-6.1 Sol, higher effort | Opus |
-| Implementation, repair rechecks | GPT-6.1 Sol | Sonnet |
+| Strongest (lead, boundary reviews) | GPT-6.2 Sol, higher effort | Opus |
+| Implementation, repair rechecks | GPT-6.2 Sol | Sonnet |
 | Search, mechanical edits | GPT-6 Luna | Haiku |
 
 Choose by cost per accepted change, not tokens; make no savings claim without
