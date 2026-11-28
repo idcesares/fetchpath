@@ -5207,6 +5207,41 @@
       "blockedReason": null
     },
     {
+      "id": "FP-162",
+      "title": "Build and install the 0.5.0 local candidate",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-159"
+      ],
+      "status": "done",
+      "owner": "claude-lead",
+      "priority": "P0",
+      "modelTier": "terra-medium",
+      "review": "standard",
+      "files": [
+        "apps/cli/Cargo.toml",
+        "apps/desktop/package.json",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "Cargo.lock",
+        "CHANGELOG.md",
+        "apps/desktop/src-tauri/THIRD-PARTY-NOTICES.md",
+        "crates/fetchpath-core/src/transfer.rs",
+        "docs/development/RELEASE-CANDIDATE.md"
+      ],
+      "acceptanceIds": [
+        "A04",
+        "A12"
+      ],
+      "acceptance": "Bump the CLI and desktop to 0.5.0, pass the full local gate (fmt, strict workspace clippy, workspace tests, repository Node tests, notices check), build the NSIS installer with the CLI sidecar and record its SHA-256 as a local build hash, then install it over the owner's 0.4.1 on this PC after backing up the per-user data: the CLI and desktop report 0.5.0, the existing queue migrates to SQLite and the engine serves it. No push, tag or publish.",
+      "verification": "Record the gate results, installer hash, data backup location, post-install version, migration and launch checks in RELEASE-CANDIDATE.md. Checks not run stay listed as open gates.",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md",
+        "CHANGELOG.md"
+      ],
+      "blockedReason": null
+    },
+    {
       "id": "FP-161",
       "title": "Reconstruct pinned Hub files from live Xet CAS xorbs",
       "milestone": "M22",

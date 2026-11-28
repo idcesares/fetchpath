@@ -1,9 +1,17 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.5.0 candidate, not published)
 
 ### Added
 
+- Engine 2.0: one download can use several mirrors, or a local `.meta4` or
+  `.metalink` file, with integrity checks before the file is published.
+- FTP, FTPS and SFTP downloads from the CLI and desktop. FTPS checks the server
+  certificate, SFTP requires a trusted `known_hosts` file, and passwords are
+  read from a hidden prompt or standard input, never from arguments or URLs.
+- Per-download priority, rate limit and scheduled start (`fetchpath policy`,
+  and the desktop download details).
+- HTTP/3 where the server offers it, falling back to HTTP/2 or HTTP/1.1.
 - Share a file by link: a share server with single-use link tickets, Tunnel
   mode and a guided setup in Settings. The download page is restyled and the
   link QR code can be saved as an image.
@@ -14,6 +22,14 @@
 
 ### Changed
 
+- The queue is stored in SQLite (`queue-v1.sqlite3`) instead of
+  `queue-v1.json`, so large queues save faster and a crash cannot leave a
+  half-written file.
+- Faster resumes and less disk work: interrupted downloads keep a record of
+  finished byte ranges, and each file is hashed once.
+- Pinned Hugging Face files report how they arrived (`Pinned HTTP` or `Xet`).
+  This release does not yet read the Hub's live Xet format, so Hub downloads
+  use pinned HTTP with SHA-256 verification.
 - Desktop queue: rows sit on a 4px grid, labels are sentence case, the active
   filter has an underline, and the browser and media tool setup states have an
   icon as well as text.
@@ -21,6 +37,9 @@
 
 ### Upgrade notes
 
+- The first 0.5.0 start moves the 0.4.x JSON queue into SQLite. A 0.4.x
+  build cannot read the migrated queue, so keep a copy of the data folder
+  before upgrading if you may go back.
 - Changing the relay address, port, mode or key turns sharing off and revokes
   existing links.
 

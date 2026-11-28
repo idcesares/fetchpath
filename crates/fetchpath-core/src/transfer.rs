@@ -1868,7 +1868,14 @@ mod tests {
         let destination = dir.join("file.bin");
         let body = patterned(12 * segment());
         let served = body.clone();
-        let server = range_server(move |req| honest(&served, "\"v1\"", req));
+        let server = range_server(move |req| {
+            let mut answer = honest(&served, "\"v1\"", req);
+            // About 30 MB/s per lane, so the controller widens before the
+            // first lane finishes the remainder.
+            answer.pace = Duration::from_millis(2);
+            answer.chunk = 64 * 1024;
+            answer
+        });
         seed_checkpoint(&server.url, &destination, &body, 2 * segment());
 
         let done = download(request(server.url.clone(), destination.clone())).unwrap();
