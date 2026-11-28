@@ -481,6 +481,8 @@ struct SftpFixtureState {
     max_read_offset: AtomicU64,
     first_read_offset_second_open: AtomicU64,
     open_count: AtomicUsize,
+    /// `(open sequence, first read offset)` for every opened handle.
+    first_reads: std::sync::Mutex<Vec<(usize, u64)>>,
 }
 
 #[derive(Clone)]
@@ -543,6 +545,11 @@ impl russh_sftp::server::Handler for SftpSubHandler {
     ) -> Result<russh_sftp::protocol::Data, Self::Error> {
         if !self.saw_first_read {
             self.saw_first_read = true;
+            self.state
+                .first_reads
+                .lock()
+                .unwrap()
+                .push((self.open_seq, offset));
             if self.open_seq >= 1 {
                 self.state
                     .first_read_offset_second_open
@@ -691,6 +698,7 @@ fn spawn_sftp_server(
         max_read_offset: AtomicU64::new(0),
         first_read_offset_second_open: AtomicU64::new(0),
         open_count: AtomicUsize::new(0),
+        first_reads: std::sync::Mutex::new(Vec::new()),
     });
 
     let std_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1095,14 +1103,16 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
     assert!(!resume_dest.exists());
 
     // Resume from committed checkpoint and finish.
-    client
-        .execute(&CommandEnvelope::new(
-            ClientId::random(),
-            Command::Resume {
-                job_id: resume_job.job_id.clone(),
-            },
-        ))
-        .unwrap();
+    let resumed = job_of(
+        client
+            .execute(&CommandEnvelope::new(
+                ClientId::random(),
+                Command::Resume {
+                    job_id: resume_job.job_id.clone(),
+                },
+            ))
+            .unwrap(),
+    );
     let resumed_done = wait_until_settled(&client, &resume_job.job_id, Duration::from_secs(15));
     assert_eq!(
         resumed_done.state,
@@ -1120,11 +1130,14 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
             .first_read_offset_second_open
             .load(Ordering::Relaxed)
             > 0,
-        "resumed SFTP transfer must seek past byte 0 (saw offset {})",
+        "resumed SFTP transfer must seek past byte 0 (saw offset {}; paused at {} bytes,          {} bytes right after resume; first reads per open {:?})",
         server
             .state
             .first_read_offset_second_open
-            .load(Ordering::Relaxed)
+            .load(Ordering::Relaxed),
+        paused.progress.bytes_received,
+        resumed.progress.bytes_received,
+        server.state.first_reads.lock().unwrap()
     );
 
     // 4) Cancel an active SFTP transfer cleanly (staging removed, nothing published).
