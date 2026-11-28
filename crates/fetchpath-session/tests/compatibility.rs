@@ -1052,8 +1052,11 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
             .unwrap(),
     );
 
-    // Wait until at least one chunk has been received, then pause.
-    let wait_bytes = Instant::now() + Duration::from_secs(10);
+    // Wait until at least one chunk has been received, then pause. A slow
+    // runner can spend seconds on the SSH handshake, so the wait is generous
+    // and a timeout fails here instead of pausing before any byte arrived.
+    let wait_bytes = Instant::now() + Duration::from_secs(60);
+    let mut reached = false;
     while Instant::now() < wait_bytes {
         let CommandResult::Job { job } = client
             .send(
@@ -1066,11 +1069,18 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
         else {
             unreachable!();
         };
-        if job.progress.bytes_received >= 32 * 1024 || job.state == JobState::Completed {
+        assert_ne!(
+            job.state,
+            JobState::Completed,
+            "the paced transfer finished before it could be paused"
+        );
+        if job.progress.bytes_received >= 32 * 1024 {
+            reached = true;
             break;
         }
         thread::sleep(Duration::from_millis(15));
     }
+    assert!(reached, "no SFTP bytes arrived within 60 s");
     let paused = job_of(
         client
             .execute(&CommandEnvelope::new(

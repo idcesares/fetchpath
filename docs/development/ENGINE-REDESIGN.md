@@ -131,7 +131,7 @@ Medians of time to verified file; `curl` 200 ms in both profiles. Overhead fell 
 
 - The controlled HTTP/3 and compatibility fixtures passed. Live HTTP/3, FTP/FTPS/SFTP and Hub results are in the FP-159 section below. 0.5.0 readiness is in [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md).
 
-- Sub-second 64 MiB loopback bursts keep a small engine overhead over raw transfer (final `sync_all`, SQLite commit, CLI/daemon IPC); FP-159 measured it after the WAL switch (below). The 5,000-job latency gate was measured in isolation. Parallel fixture contention can push p95 past 5 ms.
+- Sub-second 64 MiB loopback bursts keep a small engine overhead over raw transfer (final `sync_all`, SQLite commit, CLI/daemon IPC); FP-159 measured it after the WAL switch (below). The 5,000-job latency gate was measured in isolation and is an ignored test, run alone with `cargo test -p fetchpath-session --lib five_thousand_job_commit_latency -- --ignored`. Parallel fixture contention and shared CI runners push p95 past 5 ms (45 ms on GitHub Actions).
 - Process-kill and software WAL replay tests verify recovery from the tested interruptions. Physical power-loss durability remains unverified.
 - Interrupted shutdown or busy readers can leave WAL frames on disk until a later checkpoint.
 - FTP, FTPS, and SFTP lack HTTP strong ETags; compatibility resume requires a declared remote `SIZE`/file size (and verifies full-file `expected_sha256` before publication when supplied), and custom `tls_ca_pem` bundles use best-effort CRL revocation on Windows Schannel while keeping strict peer and hostname verification enabled.
