@@ -1926,9 +1926,9 @@ fn automatic_policy_restarts_running_helpers_and_applies_at_start() {
                     &hash[..32]
                 ));
                 fs::write(&marker, b"recovery evidence").unwrap();
-                let blocked = output.path().join("blocked-parent");
-                fs::write(&blocked, b"not a directory").unwrap();
-                let queue = blocked.join("queue.json");
+                // A queue path with no open store fails every commit, as an
+                // unwritable queue database would.
+                let queue = output.path().join("queue-v1.json");
                 let mut persistent = jobs;
                 persistent.state_path = Some(queue.clone());
                 let mut state = persistent.inner.lock().unwrap();
@@ -1938,7 +1938,8 @@ fn automatic_policy_restarts_running_helpers_and_applies_at_start() {
                 persistent.durable.lock().unwrap().defer = false;
                 assert!(persistent.save_locked(&mut state).is_err());
                 assert!(marker.exists());
-                fs::remove_file(&blocked).unwrap();
+                let (_, _, store) = crate::persist::open_store(&queue).unwrap();
+                persistent.durable.lock().unwrap().store = Some(store.unwrap());
                 persistent.save_locked(&mut state).unwrap();
                 assert!(!marker.exists());
             }
