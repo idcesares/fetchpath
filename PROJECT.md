@@ -1,6 +1,6 @@
 # Fetchpath project state
 
-Updated 27 November 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`) is complete**. M21 covers Engine 2.0 client integration and 0.5.0 release readiness. The latest published release is **0.4.1** ([release record](docs/development/RELEASE-CANDIDATE.md)). The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)).
+Updated 28 November 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`) and M21 (Engine 2.0 clients and the 0.5.0 local candidate, `FP-157`–`FP-160`, `FP-162`) are complete**. 0.5.0 is built and installed locally but not published: live Hub Xet (`FP-161`, M22) and the Sandbox, audit and CI gates are open. The latest published release is **0.4.1** ([release record](docs/development/RELEASE-CANDIDATE.md)). The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)).
 
 ## Confirmed purpose
 
@@ -39,7 +39,7 @@ The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the t
 
 ## Next development
 
-Run `node tools/tasks.mjs next` for ready work and `node tools/tasks.mjs show FP-XXX` for its acceptance and verification. **M21** starts with CLI (`FP-157`) and desktop (`FP-158`) integration. Live verification and the 0.5.0 release-readiness verdict (`FP-159`) follow both. The [Engine 2.0 record](docs/development/ENGINE-REDESIGN.md) holds M20 evidence and remaining limits. Older tracks retain their status in the backlog.
+Run `node tools/tasks.mjs next` for ready work and `node tools/tasks.mjs show FP-XXX` for its acceptance and verification. M21 delivered CLI (`FP-157`) and desktop (`FP-158`) integration, live verification (`FP-159`), the Hub tree-listing and CAS header fix (`FP-160`) and the installed 0.5.0 local candidate (`FP-162`); its open publishing gates are in the [release record](docs/development/RELEASE-CANDIDATE.md). **M22** starts with live Xet reconstruction (`FP-161`). The [Engine 2.0 record](docs/development/ENGINE-REDESIGN.md) holds M20 evidence and remaining limits. Older tracks retain their status in the backlog.
 
 0.1.0 was published on 28 September 2026 as [v0.1.0](https://github.com/idcesares/fetchpath/releases/tag/v0.1.0), with its installer and `SHA256SUMS.txt`. On 4 October 2026, [v0.2.0](https://github.com/idcesares/fetchpath/releases/tag/v0.2.0) was published after the recorded release gate and GitHub CI passed. On 9 October 2026, [v0.3.0](https://github.com/idcesares/fetchpath/releases/tag/v0.3.0) was published the same way. On 20 October 2026, [v0.4.0](https://github.com/idcesares/fetchpath/releases/tag/v0.4.0) was published the same way. On 25 October 2026, [v0.4.1](https://github.com/idcesares/fetchpath/releases/tag/v0.4.1) followed as a dependency security patch.
 

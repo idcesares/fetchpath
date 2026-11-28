@@ -9,7 +9,7 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 ## Engine 2.0
 
 - [Engine 2.0 architecture spec](../architecture/specs/2026-11-26-engine-redesign.md) — M20 blueprint (`FP-145`–`FP-156`): scheduler/H2 repair, single-pass hashing, extent-bitmap checkpoints v2, coalesced async I/O, pacing/priorities, shared host pool, pure-Rust H1/H2/H3 backend, unified multi-source/FTP/SFTP/Xet, and scalable persistence.
-- [Engine 2.0 verification record](ENGINE-REDESIGN.md) — completed M20 implementation and verification, with M21 client integration and 0.5.0 readiness tracked as `FP-157`–`FP-159` in the backlog.
+- [Engine 2.0 verification record](ENGINE-REDESIGN.md) — completed M20 implementation and verification, with M21 client integration, live verification and the Xet status (`FP-157`–`FP-161`).
 
 ## Control plane & platform
 
@@ -45,6 +45,6 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 ## Release & quality
 
 - [Local development quality](LOCAL-QUALITY.md) — FP-106–112, FP-136, FP-137, FP-139–141, FP-144: build reproducibility, fixtures, stabilization, cleanup.
-- [Release gate](RELEASE-CANDIDATE.md) — 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
+- [Release gate](RELEASE-CANDIDATE.md) — 0.5.0 readiness and local candidate (FP-159, FP-162), 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
 - [Windows UX and packaging](WINDOWS-PACKAGING.md) — FP-017.
 - [First end-user test](FIELD-FEEDBACK.md) — FP-040 onward.
