@@ -5145,8 +5145,8 @@
         "FP-157",
         "FP-158"
       ],
-      "status": "todo",
-      "owner": "agent",
+      "status": "in_progress",
+      "owner": "claude-lead+sonnet",
       "priority": "P0",
       "modelTier": "terra-medium",
       "review": "standard",
@@ -5165,6 +5165,65 @@
       ],
       "acceptance": "Repeat the 64 MiB unshaped and no-ETag loopback engine-versus-transfer pairs after SQLite WAL and record verified usable-file time, incremental overhead and comparison to the FP-148 baseline. Run live Hub CAS paired Fetchpath and hf_xet transfers for the same pinned revisions with comparable cold and warm cache states, recording timings, fetched and reused bytes where observable, and output hashes. Smoke-test live HTTP/3 negotiation, blocked-UDP fallback and FTP/FTPS/SFTP transfers with verified outputs and expected trust failures. Record the 0.5.0 release-candidate revision, supported Windows package and upgrade checks, queue migration and recovery results, unresolved gates and release-readiness verdict. For unavailable prerequisites, record the exact blocker and the checks still pending.",
       "verification": "Use tools/bench/README.md, docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/development/RELEASE-CANDIDATE.md. Record revisions, commands, endpoint and binary prerequisites, fixture settings and raw paired results where claims rely on them. Distinguish live results, controlled evidence and environment-limited checks.",
+      "evidence": [],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-160",
+      "title": "Read Hub Xet hashes from the tree listing and send CAS auth headers",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-157"
+      ],
+      "status": "done",
+      "owner": "claude-lead+sonnet",
+      "priority": "P0",
+      "modelTier": "terra-medium",
+      "review": "strong",
+      "files": [
+        "adapters/providers",
+        "crates/fetchpath-http",
+        "crates/fetchpath-core/src/verified.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/user/CLI.md"
+      ],
+      "acceptanceIds": [
+        "A07"
+      ],
+      "acceptance": "The live Hub revision listing (?blobs=true) omits xetHash, so pinned Hub jobs never reached the Xet path. Obtain each file's Xet hash from the first page of the pinned-commit tree listing, bounded in size, and keep pinned HTTP fallback when the hash is missing, malformed or the extra request fails. The commit, sizes and SHA-256 identity still come from the revision listing; a Xet hash never replaces SHA-256 verification. fetch_single_request sends RequestContext.custom_headers so the CAS reconstruction request carries its Bearer token. Live Xet reconstruction itself is out of scope (the live CAS format differs from the FP-155 parser) and is deferred to FP-161 by owner decision; docs state that live Hub jobs report pinned_http.",
+      "verification": "Unit tests for tree xetHash fill, malformed/absent hashes, tree failure fallback and revision-hash precedence; an HTTP test that fails without the header fix. Live pinned Hub job completes with the Hub-published SHA-256 after reaching the CAS reconstruction (no 401). Obtain independent strong review.",
+      "evidence": [
+        "adapters/providers/src/lib.rs",
+        "crates/fetchpath-http/tests/compatibility_contract.rs",
+        "docs/architecture/JOB-CONTRACT.md"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-161",
+      "title": "Reconstruct pinned Hub files from live Xet CAS xorbs",
+      "milestone": "M22",
+      "dependsOn": [
+        "FP-160"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P2",
+      "modelTier": "terra-medium",
+      "review": "strong",
+      "files": [
+        "adapters/providers",
+        "crates/fetchpath-cache",
+        "crates/fetchpath-session/src/xet.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/ENGINE-REDESIGN.md"
+      ],
+      "acceptanceIds": [
+        "A07"
+      ],
+      "acceptance": "Parse the live Hub CAS reconstruction response (terms with xorb hash, unpacked length and chunk range; fetch_info URL ranges) and decode the binary xorb format, including its compression schemes, verifying chunks by the Xet keyed-BLAKE3 chunk and xorb Merkle hashes before caching or use, and the whole file by its Hub-published SHA-256 before publication; a CAS-supplied SHA-256 must never override the listing's (today `raw.expected_sha256.or(fallback)` in adapters/providers/src/xet.rs prefers it). Remove or replace the FP-155 fixture-only JSON chunk-digest schema. Any new dependency (LZ4, BLAKE3) needs owner approval first. Keep pinned HTTP fallback and create-only publication.",
+      "verification": "Fixtures built from real xorb bytes, tamper rejection without cache poisoning, and a live pinned Hub job reporting hub_transfer=xet paired against hf_xet for cold and warm caches with fetched and reused bytes. Obtain independent strong review.",
       "evidence": [],
       "blockedReason": null
     }

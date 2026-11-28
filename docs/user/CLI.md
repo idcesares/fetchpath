@@ -176,7 +176,9 @@ For pinned public Hub files, Fetchpath tries verified Xet reconstruction
 when available and can fall back to the same pinned HTTP URL. After a
 transfer, `fetchpath show JOB` reports **Xet** or **Pinned HTTP** when the
 engine has recorded which route was used. With `--json`, this is the optional
-top-level `hub_transfer` field (`xet` or `pinned_http`).
+top-level `hub_transfer` field (`xet` or `pinned_http`). This release does not
+yet read the Hugging Face Hub's own Xet format, so live Hub downloads report
+**Pinned HTTP**.
 
 ## For scripts
 

@@ -1861,7 +1861,8 @@ fn perform_url(
         cookie_lines: request.context.cookie_lines.clone(),
         referer: request.context.referer.clone(),
         user_agent: request.context.user_agent.clone(),
-        custom_headers: request.context.custom_headers.clone(),
+        // Mirrors are other origins: request headers stay with the source.
+        custom_headers: Vec::new(),
         proxy: request.context.proxy.clone(),
         http2_prior_knowledge: false,
         pacer: request.pacer.clone(),
