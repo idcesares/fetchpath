@@ -17,7 +17,9 @@ Assessed 28 November 2026 at `951a061` (FP-157 CLI and FP-158 desktop on top of 
 5. **Not run for 0.5.0:** a desktop window and accessibility check on the new Engine 2.0 views, and CI at the candidate commit (the full workspace tests and strict clippy ran locally for FP-162). Power-loss durability stays an accepted limit (A04).
 6. **Speed claims.** Loopback overhead did not improve as a ratio against FP-148 (x1.26 and x1.33 against x1.16 and x1.37, noisy). No Internet speed advantage is claimed; the live Hub pair compares Fetchpath pinned HTTP (3.16 s cold) with `hf_xet` (3.49 s) on one 17.7 MB file only.
 
-**Next actions.** Run CI at the candidate commit, check the Engine 2.0 desktop views, sign, then re-assess for publishing. Nothing was pushed, tagged or published.
+**CI fix after the build.** CI on PR #78 found that an FTP or SFTP download paused after its last byte but before completion kept only the last periodic checkpoint, so Resume could start again from byte 0 (the SHA-256 still matched; nothing mixed). The compatibility transfer now commits every written byte on that pause; an independent strong review approved it. A pause that arrives while the final hash is joining can still fall back to the last periodic checkpoint (at most about 1 s of transfer). The 73a19dfe installer predates this fix, so the release build must come from the final commit.
+
+**Next actions.** Get CI green on PR #78, rebuild the installer from the final commit, check the Engine 2.0 desktop views, sign, then re-assess for publishing. The release branch is pushed; nothing was tagged or published.
 
 # 0.4.1 security patch (FP-114)
 

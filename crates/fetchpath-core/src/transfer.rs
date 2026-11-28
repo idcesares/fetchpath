@@ -967,6 +967,20 @@ fn perform_compatibility_attempt(
         if remove_cancel || size_changed.get() {
             commit_queue.abort();
         } else if transfer_result.is_ok() {
+            // A pause that lands after the last byte but before completion
+            // still keeps every written byte: the attempt returns Cancelled
+            // below, so the next start resumes from this checkpoint instead
+            // of the last periodic one.
+            if retain_cancel && final_written > commit_queue.committed() {
+                commit_queue.submit_commit(CommitRequest {
+                    prefix: final_written,
+                    extents: Vec::new(),
+                    source_key: key.clone(),
+                    strong_etag: None,
+                    expected_total: observed_total.get(),
+                    persist_small_extents: true,
+                });
+            }
             commit_queue.finish(final_written);
         } else if retain_cancel
             || (matches!(transfer_result, Err(TransferError::Transport(_)))

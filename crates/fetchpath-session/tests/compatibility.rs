@@ -483,6 +483,9 @@ struct SftpFixtureState {
     open_count: AtomicUsize,
     /// `(open sequence, first read offset)` for every opened handle.
     first_reads: std::sync::Mutex<Vec<(usize, u64)>>,
+    /// While set, the first open's reads past 64 KiB wait (up to 10 s), so a
+    /// pause lands mid-transfer however slow or fast the runner is.
+    hold_first_open: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -559,6 +562,14 @@ impl russh_sftp::server::Handler for SftpSubHandler {
         self.state
             .max_read_offset
             .fetch_max(offset, Ordering::Relaxed);
+        if self.open_seq == 0 && offset >= 64 * 1024 {
+            let until = tokio::time::Instant::now() + Duration::from_secs(10);
+            while self.state.hold_first_open.load(Ordering::Relaxed)
+                && tokio::time::Instant::now() < until
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
         if !self.state.chunk_delay.is_zero() {
             tokio::time::sleep(self.state.chunk_delay).await;
         }
@@ -699,6 +710,7 @@ fn spawn_sftp_server(
         first_read_offset_second_open: AtomicU64::new(0),
         open_count: AtomicUsize::new(0),
         first_reads: std::sync::Mutex::new(Vec::new()),
+        hold_first_open: std::sync::atomic::AtomicBool::new(false),
     });
 
     let std_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -960,6 +972,7 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
         secret_pass,
         Duration::from_millis(25),
     );
+    server.state.hold_first_open.store(true, Ordering::Relaxed);
     let url = format!("sftp://{}/remote/file.bin", server.addr);
 
     let good_known_hosts = dir.path().join("known_hosts_good");
@@ -1100,9 +1113,15 @@ fn sftp_known_hosts_auth_resume_and_cancel_through_session() {
             .unwrap(),
     );
     assert_eq!(paused.state, JobState::Paused);
+    assert!(
+        paused.progress.bytes_received < payload.len() as u64,
+        "pause must land mid-transfer to prove a seek (paused at {} bytes)",
+        paused.progress.bytes_received
+    );
     assert!(!resume_dest.exists());
 
     // Resume from committed checkpoint and finish.
+    server.state.hold_first_open.store(false, Ordering::Relaxed);
     let resumed = job_of(
         client
             .execute(&CommandEnvelope::new(
