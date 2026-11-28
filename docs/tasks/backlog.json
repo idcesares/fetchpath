@@ -9,7 +9,6 @@
       "dependsOn": [],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "README.md",
         "AGENTS.md",
@@ -34,7 +33,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "prototypes/desktop",
         "docs/product/UX.md"
@@ -58,7 +56,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "tools/bench",
         "tests/bench"
@@ -85,7 +82,6 @@
       ],
       "status": "done",
       "owner": "benchmark_harness",
-      "modelTier": "terra-medium",
       "files": [
         "tools/spikes/http-backend",
         "docs/development"
@@ -110,7 +106,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "docs/architecture"
       ],
@@ -136,7 +131,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "work/browser-spike",
         "tools/spikes/browser",
@@ -162,7 +156,6 @@
       ],
       "status": "done",
       "owner": "ux_foundation",
-      "modelTier": "terra-medium",
       "files": [
         "tools/spikes/media",
         "docs/development"
@@ -186,7 +179,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "work/ui-spike",
         "docs/architecture",
@@ -214,7 +206,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "crates",
         "apps/cli"
@@ -243,7 +234,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "apps/desktop",
         "Cargo.toml",
@@ -274,7 +264,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-storage",
         "crates/fetchpath-core/src/checkpoint.rs",
@@ -311,7 +300,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "apps/desktop/index.html",
         "apps/desktop/src/main.ts",
@@ -352,7 +340,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "extensions/browser",
         "apps/desktop/src-tauri",
@@ -387,7 +374,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/media",
         "apps/desktop",
@@ -423,7 +409,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-core",
         "crates/fetchpath-http",
@@ -455,7 +440,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-http",
         "tests/compatibility",
@@ -484,7 +468,6 @@
       ],
       "status": "done",
       "owner": "windows_packaging",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "tests/compatibility/windows",
@@ -530,7 +513,6 @@
       ],
       "status": "done",
       "owner": "release_candidate",
-      "modelTier": "astra-high",
       "files": [
         "tests",
         "docs/development"
@@ -569,7 +551,6 @@
       ],
       "status": "done",
       "owner": "metalink_repair",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-metalink",
         "crates/fetchpath-core",
@@ -599,7 +580,6 @@
       ],
       "status": "done",
       "owner": "cache_lan",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-cache",
         "adapters/lan",
@@ -637,7 +617,6 @@
       ],
       "status": "done",
       "owner": "codex (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/torrent",
         "crates/fetchpath-session",
@@ -676,7 +655,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/providers",
         "crates/fetchpath-session",
@@ -709,7 +687,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "work/cdc",
         "tools/bench",
@@ -740,7 +717,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "work/transport-research",
         "tools/bench",
@@ -769,7 +745,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "docs/product"
       ],
@@ -796,7 +771,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-core/src",
         "apps/desktop/src-tauri/src",
@@ -824,7 +798,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src"
@@ -852,7 +825,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src"
@@ -879,7 +851,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src",
@@ -906,7 +877,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri",
         "tools/licenses",
@@ -933,7 +903,6 @@
       ],
       "status": "done",
       "owner": "desktop_verify",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "apps/desktop/src-tauri/src/media_setup.rs",
@@ -969,7 +938,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-session",
         "crates/fetchpath-protocol",
@@ -1006,7 +974,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "docs/product/UX.md",
@@ -1040,7 +1007,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "adapters/lan",
         "docs/development",
@@ -1076,7 +1042,6 @@
       ],
       "status": "done",
       "owner": "release_ui",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/index.html",
         "apps/desktop/src",
@@ -1105,7 +1070,6 @@
       ],
       "status": "done",
       "owner": "release_browser",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
         "apps/desktop/src-tauri/tauri.conf.json",
@@ -1138,7 +1102,6 @@
       ],
       "status": "done",
       "owner": "release_cli",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli",
         "apps/desktop/src-tauri/tauri.conf.json",
@@ -1166,7 +1129,6 @@
       ],
       "status": "done",
       "owner": "release_docs",
-      "modelTier": "astra-high",
       "files": [
         "README.md",
         "CONTRIBUTING.md",
@@ -1200,7 +1162,6 @@
       ],
       "status": "done",
       "owner": "release_media",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/media-tools.json",
         "docs/development/MEDIA-INTEGRATION.md"
@@ -1226,7 +1187,6 @@
       ],
       "status": "done",
       "owner": "media_fixes",
-      "modelTier": "astra-high",
       "files": [
         "adapters/media",
         "apps/desktop/src-tauri/src/media_setup.rs",
@@ -1252,7 +1212,6 @@
       ],
       "status": "done",
       "owner": "link_analysis",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src",
         "apps/desktop/index.html",
@@ -1279,7 +1238,6 @@
       ],
       "status": "done",
       "owner": "browser_ux",
-      "modelTier": "astra-high",
       "files": [
         "extensions/browser",
         "apps/desktop/src-tauri/src",
@@ -1307,7 +1265,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "tests/compatibility/windows",
         "docs/development",
@@ -1334,7 +1291,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli/build.rs",
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -1363,7 +1319,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-http/src/lib.rs",
         "crates/fetchpath-core/src",
@@ -1391,7 +1346,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "docs/architecture/REPOSITORY.md",
         "docs/architecture/specs",
@@ -1425,7 +1379,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "docs/architecture/specs/2026-09-24-engine-platform-design.md",
@@ -1458,7 +1411,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src-tauri/src/characterization.rs",
@@ -1492,7 +1444,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -1526,7 +1477,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol",
@@ -1559,7 +1509,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session"
@@ -1589,7 +1538,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/pipe",
@@ -1618,7 +1566,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli/src/engine",
@@ -1651,7 +1598,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/policy",
@@ -1685,7 +1631,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop"
@@ -1717,7 +1662,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src-tauri/src/browser_bridge.rs",
@@ -1750,7 +1694,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -1784,7 +1727,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src",
@@ -1815,7 +1757,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "apps/cli/src/tui",
@@ -1867,7 +1808,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/dashboard"
@@ -1896,7 +1836,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/flows"
@@ -1925,7 +1864,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/config",
@@ -1954,7 +1892,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/history.rs",
@@ -1988,7 +1925,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/rules.rs",
@@ -2021,7 +1957,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli/src/mcp",
@@ -2053,7 +1988,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -2083,7 +2017,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/tests",
@@ -2116,7 +2049,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/user",
@@ -2164,7 +2096,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "docs/development",
@@ -2202,7 +2133,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2232,7 +2162,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "work",
@@ -2272,7 +2201,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/tests/engine.rs",
@@ -2299,7 +2227,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/link.rs",
@@ -2332,7 +2259,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -2361,7 +2287,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -2396,7 +2321,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -2430,7 +2354,6 @@
       "status": "done",
       "owner": "cursor",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "tests/compatibility/windows",
@@ -2459,7 +2382,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -2492,7 +2414,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/torrent/build.rs",
@@ -2522,7 +2443,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/torrent",
@@ -2556,7 +2476,6 @@
       "status": "done",
       "owner": "codex packaging agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -2590,7 +2509,6 @@
       "status": "done",
       "owner": "codex desktop agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/index.html",
@@ -2624,7 +2542,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs/2026-09-29-stream-first-http-scheduler-design.md",
@@ -2652,7 +2569,6 @@
       "status": "done",
       "owner": "claude sonnet bench agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "tools/bench",
@@ -2683,7 +2599,6 @@
       "status": "done",
       "owner": "codex lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2740,7 +2655,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2777,7 +2691,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2813,7 +2726,6 @@
       "status": "done",
       "owner": "Codex (Sol/medium implementation; Astra/low independent review)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2849,7 +2761,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2886,7 +2797,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2925,7 +2835,6 @@
       "status": "blocked",
       "owner": "Isaac",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -2961,7 +2870,6 @@
       "status": "blocked",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps",
@@ -2993,7 +2901,6 @@
       "status": "blocked",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -3023,7 +2930,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/product/UX.md",
@@ -3058,7 +2964,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -3092,7 +2997,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli",
@@ -3121,7 +3025,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -3152,7 +3055,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -3183,7 +3085,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri",
@@ -3222,7 +3123,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri",
@@ -3260,7 +3160,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol",
@@ -3297,7 +3196,6 @@
       "status": "done",
       "owner": "codex (lead; CLI registration and installer integration)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3337,7 +3235,6 @@
       "status": "done",
       "owner": "codex (lead; release integration, validation and publication)",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "Cargo.lock",
@@ -3389,7 +3286,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3427,7 +3323,6 @@
       "status": "done",
       "owner": "claude (lead; release integration, validation and publication)",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "Cargo.lock",
@@ -3464,7 +3359,6 @@
       "status": "done",
       "owner": "codex (lead; baseline and local acceptance)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/tasks/backlog.json",
@@ -3500,7 +3394,6 @@
       "status": "done",
       "owner": "codex (lead; isolated local UX acceptance)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src",
@@ -3535,7 +3428,6 @@
       "status": "done",
       "owner": "codex (lead; startup launcher, registration and packaging)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3567,7 +3459,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "extensions/browser",
@@ -3601,7 +3492,6 @@
       "status": "done",
       "owner": "claude (lead; three bounded agents)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session",
@@ -3634,7 +3524,6 @@
       "status": "done",
       "owner": "claude (lead; four bounded agents)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "extensions/browser",
@@ -3667,7 +3556,6 @@
       "status": "done",
       "owner": "claude (lead; four read-only checks)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3696,7 +3584,6 @@
       "status": "done",
       "owner": "claude (lead); owner publishes",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "docs/development/RELEASE-CANDIDATE.md",
@@ -3722,7 +3609,6 @@
       "status": "done",
       "owner": "claude (lead); owner published",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "files": [
         "docs/development/RELEASE-CANDIDATE.md",
         "CHANGELOG.md"
@@ -3744,7 +3630,6 @@
       "dependsOn": [],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src",
@@ -3785,7 +3670,6 @@
       "dependsOn": [],
       "status": "done",
       "priority": "P2",
-      "modelTier": "astra-high",
       "files": [
         "docs/development/SHARE-RELAY.md",
         "docs/development/README.md",
@@ -3811,7 +3695,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3854,7 +3737,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli",
         "apps/desktop",
@@ -3887,7 +3769,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "files": [
         "docs/development/SHARE-RELAY.md",
         "docs/user/RELAY.md"
@@ -3911,7 +3792,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3939,7 +3819,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates",
@@ -3966,7 +3845,6 @@
       ],
       "status": "done",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3995,7 +3873,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4022,7 +3899,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4050,7 +3926,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4077,7 +3952,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4106,7 +3980,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol/src/model.rs",
@@ -4141,7 +4014,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/share",
@@ -4178,7 +4050,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         ".github/workflows/checks.yml",
@@ -4206,7 +4077,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-relay/fetchpath-relay.service",
@@ -4236,7 +4106,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         ".github/workflows",
@@ -4259,7 +4128,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "adapters/lan/src/protect.rs",
@@ -4286,7 +4154,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/pipe",
@@ -4315,7 +4182,6 @@
       "status": "blocked",
       "owner": "Isaac",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli/src/share",
@@ -4343,7 +4209,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -4367,7 +4232,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol/src/pipe/server.rs",
@@ -4394,7 +4258,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/index.html",
@@ -4425,7 +4288,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src/main.ts",
@@ -4458,7 +4320,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -4493,7 +4354,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "adapters/media/src/lib.rs",
@@ -4520,7 +4380,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-core/src/page_image.rs",
@@ -4549,7 +4408,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "extensions/browser/policy.js",
@@ -4585,7 +4443,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "extensions/browser/background.js",
@@ -4616,7 +4473,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/Cargo.toml",
@@ -4672,7 +4528,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/scheduler.rs",
@@ -4706,7 +4561,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/transfer.rs",
@@ -4738,7 +4592,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-storage/src/lib.rs",
@@ -4770,7 +4623,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/transfer.rs",
@@ -4803,7 +4655,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-http/src/lib.rs",
@@ -4834,7 +4685,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/command.rs",
@@ -4868,7 +4718,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/pool.rs",
@@ -4901,7 +4750,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/Cargo.toml",
@@ -4936,7 +4784,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/verified.rs",
@@ -4968,7 +4815,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/compatibility.rs",
@@ -4998,7 +4844,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "adapters/providers/Cargo.toml",
@@ -5033,7 +4878,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/Cargo.toml",
@@ -5067,7 +4911,6 @@
       "status": "done",
       "owner": "claude-lead+codex",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -5111,7 +4954,6 @@
       "status": "done",
       "owner": "claude-lead+codex",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/desktop",
@@ -5149,7 +4991,6 @@
       "status": "done",
       "owner": "claude-lead+sonnet",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/development/ENGINE-REDESIGN.md",
@@ -5184,7 +5025,6 @@
       "status": "done",
       "owner": "claude-lead+sonnet",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/providers",
@@ -5216,7 +5056,6 @@
       "status": "done",
       "owner": "claude-lead",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/Cargo.toml",
@@ -5251,7 +5090,6 @@
       "status": "todo",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/providers",

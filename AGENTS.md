@@ -12,7 +12,7 @@ Keep any indexing scoped to this repository. Never index the home directory, ins
 
 ## Tasks and ownership
 
-`docs/tasks/backlog.json` is authoritative. Use task IDs in branches and handoffs. A ready task is a todo task whose dependencies are done; take the highest priority ready task unless the user says otherwise. `modelTier` names a role (see docs/development/WORKFLOW.md for the model per tool); `review: "strong"` requires an independent strong-model review before done. Before work, record in_progress, owner, and a narrow owned file area. Only one owner changes shared contracts, task state, root configs, lockfiles, and migrations at a time. The lead owns integration and backlog mutations while agents run.
+`docs/tasks/backlog.json` is authoritative. Use task IDs in branches and handoffs. A ready task is a todo task whose dependencies are done; take the highest priority ready task unless the user says otherwise. Tasks name no model; the lead chooses models and reasoning efforts when the work runs (docs/development/WORKFLOW.md). `review: "strong"` requires an independent strong-model review before done. Before work, record in_progress, owner, and a narrow owned file area. Only one owner changes shared contracts, task state, root configs, lockfiles, and migrations at a time. The lead owns integration and backlog mutations while agents run.
 
 Use isolated worktrees when a committed baseline exists; otherwise disjoint file ownership. Agents never commit or change files outside their packet unless the lead expands scope. Return exact changed files, checks actually run, results, and remaining limitations.
 
@@ -22,7 +22,7 @@ Mark done only with reachable evidence and passing acceptance; never mark a whol
 
 ## Model routing
 
-Lead: preserve the user-selected model; otherwise use GPT-6.1 Sol/low in Codex, increasing to medium for substantive implementation. Use GPT-6 Astra/low for difficult diagnosis, design judgment, and consequential review; use high for exceptional complexity or an explicit user selection. GPT-6.1 Sol/medium is the bounded Codex implementation candidate and GPT-6 Luna/high handles mechanical work. Claude Code keeps Opus for lead work and Sonnet for implementation. An initial independent strong-model review is required for integrity/persistence/unsafe/FFI and credential boundaries; bounded repair rechecks follow the rule above. Evaluate cost per accepted change; no unmeasured savings claims. No model calls belong in the download data path.
+The lead decides how each task is organized and picks every model and reasoning effort itself, per task and at run time, from the allowed pool in docs/development/WORKFLOW.md. Never use frontier models (GPT-6 and GPT-6.2 Astra, Claude Fable), even for review. Task records carry no model assignment. An initial independent strong-model review is required for integrity/persistence/unsafe/FFI and credential boundaries; bounded repair rechecks follow the rule above. Evaluate cost per accepted change; no unmeasured savings claims. No model calls belong in the download data path.
 
 ## Checks and invariants
 
@@ -42,4 +42,4 @@ Finish authorized work and report evidence concisely. Local development does not
 
 ## Codex delegation
 
-Codex may proactively delegate independent subtasks when useful. Use bounded context, at most three children by default, and exclusive ownership of edited paths. Route exploration to GPT-6 Luna/high, implementation and repair rechecks to GPT-6.1 Sol/medium, and first consequential boundary reviews or unresolved difficult findings to GPT-6 Astra/low. The project config provides a bounded_reviewer role; load its TOML before use. Keep explicit user model selections and the project's stronger verification requirements. The parent integrates and performs final relevant validation; avoid recursive delegation.
+Codex may proactively delegate independent subtasks when useful. Use bounded context, at most three children by default, and exclusive ownership of edited paths. Pick each child's model and effort from the allowed pool; never a frontier model. The project config provides a bounded_reviewer role; load its TOML before use. Keep explicit user model selections and the project's stronger verification requirements. The parent integrates and performs final relevant validation; avoid recursive delegation.

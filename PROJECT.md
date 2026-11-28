@@ -6,7 +6,7 @@ Updated 28 November 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`) and M
 
 Build a general-purpose Windows download manager with exceptional usability for ordinary users and optional advanced controls for power users. Compatibility ambition is comparable to IDM and related tools. Video/audio downloading and quality selection are confirmed requirements for the first public release. Keep the production core portable.
 
-The user builds with agents in Codex and Claude Code, using proportional model effort and bounded reviews. Project launch defaults live in `.codex/config.toml`; explicit user selections take precedence. The backlog's `modelTier` names a role, mapped to models and review scope in [building with agents](docs/development/WORKFLOW.md). These choices are not evidence of globally optimal cost or quality.
+The user builds with agents in Codex and Claude Code, using proportional model effort and bounded reviews. Project launch defaults live in `.codex/config.toml`; explicit user selections take precedence. Tasks name no model: the lead picks models and reasoning efforts per task at run time, never a frontier model (Astra, Fable), as [building with agents](docs/development/WORKFLOW.md) describes. These choices are not evidence of globally optimal cost or quality.
 
 ## Source of truth
 
