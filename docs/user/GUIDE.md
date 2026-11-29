@@ -531,7 +531,7 @@ shows whether the engine used Xet or pinned HTTP when that information is availa
 
 Speed depends on the website and your connection. More connections cannot
 remove a limit shared by the whole download. Fetchpath makes no blanket
-promise to beat your browser. The [development comparisons](../development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026)
+promise to beat your browser. The [development comparisons](../development/ADAPTIVE-HTTP.md#tool-comparisons-fp-163-29-november-2026)
 show the full engine against curl, aria2, wget2 and Chrome, with the settings,
 connections used and slower cases. They do not describe every website or
 promise the same result from the released installer.

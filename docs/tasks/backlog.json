@@ -5105,6 +5105,63 @@
       "verification": "Fixtures built from real xorb bytes, tamper rejection without cache poisoning, and a live pinned Hub job reporting hub_transfer=xet paired against hf_xet for cold and warm caches with fetched and reused bytes. Obtain independent strong review.",
       "evidence": [],
       "blockedReason": null
+    },
+    {
+      "id": "FP-163",
+      "title": "Re-run the speed comparison against current tools on the 0.5.0 engine",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-162"
+      ],
+      "status": "done",
+      "owner": "claude-lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "docs/development/ADAPTIVE-HTTP.md",
+        "docs/development/evidence/http-adaptive",
+        "README.md",
+        "docs/user/GUIDE.md",
+        "docs/tasks/backlog.json"
+      ],
+      "acceptanceIds": [
+        "A09"
+      ],
+      "acceptance": "Re-run the FP-087 loopback comparison (64 MiB, five repetitions, every profile) with the 0.5.0 release CLI and transfer layer against curl, aria2 (default and x16), wget2 and Chrome, plus a three-run internet corpus. State per profile where Fetchpath is faster, equal or slower, with intervals, connections, settings and versions. Any public speed statement uses only results that pass the FP-087 gate (all files verified, at least 10% median advantage, disjoint intervals).",
+      "verification": "Raw observations committed under docs/development/evidence/http-adaptive; ADAPTIVE-HTTP.md tool comparison updated in place; independent strong review of every claim against its evidence before README or guide use.",
+      "evidence": [
+        "docs/development/ADAPTIVE-HTTP.md",
+        "docs/development/evidence/http-adaptive/fp163-comparison.json",
+        "docs/development/evidence/http-adaptive/fp163-internet.json",
+        "docs/development/evidence/http-adaptive/fp163-hf-trace.json"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-164",
+      "title": "Restore Hugging Face throughput on the 0.5.0 transfer layer",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-163"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "crates/fetchpath-http/src",
+        "crates/fetchpath-http/tests",
+        "docs/development/ADAPTIVE-HTTP.md",
+        "docs/development/evidence/http-adaptive"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A09"
+      ],
+      "acceptance": "Find why the 0.5.0 transfer layer takes about 2.6x curl on the 440 MB Hugging Face file over HTTP/2 (FP-163 trace: 27.66 s against 10.54 s, about 15.5 MiB/s, peak 8 concurrent requests over 4 connections, no replacements or retries) when FP-145 reached 16.5 s, 1.13x curl, with peak 4 concurrent requests over 2 connections. Fix the cause and meet FP-145 acceptance again (<=1.15x curl median, paired) without regressing the FP-163 loopback per-connection-limit, delay or per-client-limit medians beyond their intervals.",
+      "verification": "Bisect or trace between the FP-145 run's recorded commit 1fd6a45 and e462cd1; paired Hugging Face run with FETCHPATH_HTTP_TRACE=1 and three repetitions; FP-163 loopback profiles re-run; cargo fmt, strict clippy and cargo test -p fetchpath-http; independent strong review.",
+      "evidence": [],
+      "blockedReason": null
     }
   ]
 }
