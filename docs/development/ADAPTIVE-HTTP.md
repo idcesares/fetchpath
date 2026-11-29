@@ -44,51 +44,62 @@ Redirect-reuse fixture (64 MiB, five paired repetitions, four HTTP/1.1 profiles,
 
 Hugging Face gap (FP-086, unmet target): three final-build pairs, all verified, Fetchpath transfer median **192.71 s** [164.84-232.36] against curl **37.80 s** [37.37-57.02], about **5.1 times slower**, so the 10% target is **not met**. All Fetchpath runs negotiate HTTP/1.1 and resolve exactly one redirect; pinning works but cannot provide HTTP/2 multiplexing on this path. They record 78, 131 and 164 replacements, all triggered by prefix starvation, which creates repeated fresh-connection/range churn. The origin or transport cause of the blocked prefix is not isolated; no causal percentage is claimed. Raw pairs and bounded trace counters: [Internet evidence](evidence/http-adaptive/fp086-internet.json). Reproduce with the Internet corpus restricted to its Hugging Face entry, the release benchmark binary, three repetitions and `FETCHPATH_HTTP_TRACE=1`; raw URLs and traces are not committed.
 
-## Tool comparisons (FP-087, 30 September 2026)
+## Tool comparisons (FP-163, 29 November 2026)
 
-The full Fetchpath engine is faster than single-connection curl, default aria2 and wget2 on the per-connection-limit and delay fixtures. It is slower on unshaped, redirect, weak/no-ETag and stall workloads. With a shared client limit it has no gain: observed engine medians are 8-11% higher than those single-connection tools. aria2 at 16 connections is faster on connection limits and delay. No general browser or Internet speed advantage is claimed.
+On the 0.5.0 engine, Fetchpath is faster than single-connection curl, default aria2 and wget2 where a server limits each connection (**2.93 s against 8.26 s** for curl) and where every response starts late (**1.51 s against 2.34 s**). Both comparisons pass the gate below. With no server limit, with redirects, and with weak or absent ETags, it is within noise of curl: the medians are 0.03-0.09 s apart and the intervals overlap. It is slower on the stall fixture, and aria2 with 16 connections is faster on connection limits and delay. A shared client limit gives no gain. On the Internet corpus Fetchpath's median was slower than curl's on all three files; on Hugging Face it took 2.35 times curl's time, a regression since FP-145 that FP-164 tracks. No general browser or Internet speed advantage is claimed.
 
-This is a **development build** starting at `f6053ef`, not a measurement of the published 0.1.0 installer. Fresh release CLI and transfer-layer binaries use the same source. Windows 11, NTFS, SSD, HTTP/1.1 loopback, 64 MiB, five repetitions per profile/client, seeded randomized order (15015). All **280/280** outputs match the fixture's SHA-256. Each time includes the independent hash pass; Fetchpath's column is the full engine/CLI, including its own checkpoint, digest and publication work.
+Fetchpath 0.5.0 release binaries built from `e462cd1` (the tagged code), run from `16165e2`. Windows 11, NTFS, SSD, HTTP/1.1 loopback, 64 MiB, five repetitions per profile and client, seeded randomized order (15015). All **280/280** outputs match the fixture's SHA-256. Each time includes the independent hash pass; Fetchpath's column is the full engine and CLI, including its own checkpoint, digest and publication work.
 
-Median **seconds to verified file / total TCP connections carrying requests**
-(not peak concurrent lanes). Connections include redirect hops and retries.
+Median **seconds to verified file / total TCP connections carrying requests** (not peak concurrent lanes). Connections include redirect hops and retries.
 
 | profile | Fetchpath engine | curl | aria2 default | aria2 ×16 | wget2 | Chrome cold† |
 |---|---|---|---|---|---|---|
-| unshaped | 0.69 / 3 | 0.34 / 1 | 0.43 / 1 | 0.37 / 16 | 0.39 / 1 | 1.41 / 1 |
-| per-connection-limit | 3.24 / 5 | 8.20 / 1 | 8.27 / 1 | 0.79 / 16 | 8.30 / 1 | 8.94 / 1 |
-| per-client-limit | 4.64 / 5 | 4.19 / 1 | 4.24 / 1 | 4.30 / 16 | 4.29 / 1 | 4.95 / 1 |
-| delay | 1.70 / 3 | 2.26 / 1 | 2.37 / 1 | 0.52 / 17 | 2.33 / 1 | 2.93 / 1 |
-| stall | 6.77 / 6 | 0.26 / 1 | 0.43 / 1 | 3.38 / 17 | 0.36 / 1 | 1.72 / 1 |
-| redirect | 0.82 / 4 | 0.25 / 2 | 0.43 / 2 | 0.37 / 33 | 0.39 / 2 | 1.32 / 2 |
-| weak-etag | 0.77 / 1 | 0.27 / 1 | 0.44 / 1 | 0.34 / 16 | 0.37 / 1 | 1.67 / 1 |
-| no-etag | 0.73 / 1 | 0.28 / 1 | 0.43 / 1 | 0.37 / 16 | 0.39 / 1 | 1.71 / 1 |
+| unshaped | 0.51 / 3 | 0.43 / 1 | 0.71 / 1 | 0.61 / 16 | 0.59 / 1 | 1.79 / 1 |
+| per-connection-limit | 2.93 / 5 | 8.26 / 1 | 8.40 / 1 | 0.94 / 16 | 8.45 / 1 | 9.49 / 1 |
+| per-client-limit | 4.40 / 5 | 4.19 / 1 | 4.40 / 1 | 4.48 / 16 | 4.44 / 1 | 5.46 / 1 |
+| delay | 1.51 / 3 | 2.34 / 1 | 2.45 / 1 | 0.70 / 17 | 2.49 / 1 | 3.61 / 1 |
+| stall | 3.52 / 4 | 0.48 / 1 | 0.72 / 1 | 3.59 / 17 | 0.55 / 1 | 1.67 / 1 |
+| redirect | 0.50 / 4 | 0.41 / 2 | 0.71 / 2 | 0.59 / 32 | 0.65 / 2 | 1.81 / 2 |
+| weak-etag | 0.44 / 1 | 0.41 / 1 | 0.72 / 1 | 0.64 / 16 | 0.57 / 1 | 1.83 / 1 |
+| no-etag | 0.46 / 1 | 0.42 / 1 | 0.69 / 1 | 0.55 / 16 | 0.54 / 1 | 1.78 / 1 |
 
-Uncertainty is the seeded 2,000-resample bootstrap 95% interval in the [raw comparison](evidence/http-adaptive/fp087-comparison.json). The comparative-claim gate requires all five files verified, at least a 10% median advantage, and disjoint intervals for a positive speed statement. Overlapping intervals are inconclusive. The connection-limit engine/curl pair is 3.24 s [3.08-3.25] versus 8.20 s [8.15-8.24], using 5 versus 1 total connections; delay is 1.70 s [1.57-1.77] versus 2.26 s [2.23-2.28], 3 versus 1. These two scoped comparisons pass the gate. Shared-client limiting shows no acceleration.
+Uncertainty is the harness's seeded bootstrap 95% interval of the median in the [raw comparison](evidence/http-adaptive/fp163-comparison.json); with five runs it is close to the observed range. The comparative-claim gate requires all files verified, at least a 10% median advantage, and disjoint intervals for a positive speed statement; overlapping intervals are inconclusive. Connection limit: engine 2.93 s [2.68-3.02] against curl 8.26 [8.08-8.33], aria2 8.40 [8.10-8.47] and wget2 8.45 [8.16-8.48], with 5 against 1 connections. Delay: 1.51 [1.28-1.68] against curl 2.34 [2.13-2.36], aria2 2.45 [2.21-2.50] and wget2 2.49 [2.23-2.60], 3 against 1. These pass the gate. Unshaped is 0.51 [0.23-0.59] against curl 0.43 [0.18-0.50]: inconclusive.
 
-† Chrome's native download manager runs in an isolated headless instance with a fresh profile/cache and disabled extensions/proxy. The table includes **cold startup and shutdown**, whereas the Fetchpath engine is warmed by an unmeasured download, so those columns do not establish an advantage over an already running browser. The following diagnostic is the median of each Chrome run's `nativeDownloadMs + verifyMs`, excluding startup/shutdown; brackets are **observed min-max**, not a confidence interval or a warm-browser test.
+Against FP-087 (`f6053ef`, a 0.1.0 development build) the engine improved where it was slowest: unshaped 0.69 to 0.51 s, redirect 0.82 to 0.50, weak-etag 0.77 to 0.44, no-etag 0.73 to 0.46, stall 6.77 to 3.52, connection limit 3.24 to 2.93. The two runs are on different days with different tool versions, so these are observations, not gated claims. Engine time over the transfer layer is 0.01-0.13 s (ratio 1.01-1.34, highest on unshaped).
+
+† Chrome's native download manager runs in an isolated headless instance with a fresh profile and cache, and extensions and proxy disabled. The table includes **cold startup and shutdown**, whereas the Fetchpath engine is warmed by an unmeasured download, so those columns do not establish an advantage over an already running browser. The diagnostic below is the median of each Chrome run's `nativeDownloadMs + verifyMs`, excluding startup and shutdown; brackets are **observed min-max**, not a confidence interval or a warm-browser test.
 
 | profile | Chrome native download phase + hash, seconds [range] |
 |---|---|
-| unshaped | 0.62 [0.57–0.69] |
-| per-connection-limit | 8.27 [8.21–8.35] |
-| per-client-limit | 4.25 [4.22–4.32] |
-| delay | 2.32 [2.27–2.32] |
-| stall | 0.60 [0.52–0.66] |
-| redirect | 0.62 [0.51–0.69] |
-| weak-etag | 0.63 [0.60–0.64] |
-| no-etag | 0.62 [0.56–0.69] |
+| unshaped | 0.88 [0.55–0.94] |
+| per-connection-limit | 8.42 [8.11–8.49] |
+| per-client-limit | 4.48 [4.11–4.51] |
+| delay | 2.61 [2.17–2.71] |
+| stall | 0.79 [0.49–0.99] |
+| redirect | 0.91 [0.50–0.98] |
+| weak-etag | 0.92 [0.49–1.16] |
+| no-etag | 0.90 [0.49–0.94] |
 
-The stall fixture pauses every fourth sufficiently large range; curl, default aria2, wget2 and Chrome use a single non-range request and encounter no pause, so these are different request workloads, not proof of weaker recovery against an equally stalled single stream. Fetchpath can hit a second pause (engine interval 3.74-6.79 s). Claims about faster stall recovery are withheld. The engine minus transfer-layer median is 0.34 to 0.50 s across this corpus; FP-088 addresses the remaining scheduling and completion-notification delay.
+The stall fixture pauses every fourth sufficiently large range; curl, default aria2, wget2 and Chrome use a single non-range request and meet no pause, so these are different request workloads, not proof of weaker recovery against an equally stalled single stream. Claims about stall recovery are withheld.
 
-Versions/settings: Fetchpath 0.1.0, default 2-4 lanes and 16 KiB receive buffers. curl 8.21.0 uses one HTTP/1.1 connection, follows redirects and ignores user configuration/proxies. aria2 1.37.0 uses defaults or explicit `-x16 -s16 -k1M`, without user configuration/proxies. wget2 2.2.1 uses `--no-config --no-proxy` with its HSTS/OCSP files in scratch; this is the [upstream Windows asset](https://github.com/rockdaboot/wget2/releases/tag/v2.2.1), matched to SHA-256 `c65f66842888b878d1fad48294d1372553985b86613f279cf4ed9612c4f80428`; no 2.3.0 Windows result is implied. Chrome is 154.0.8037.93. No licensed IDM copy was available, so no IDM row exists. CLI engines use scratch data-directory overrides; personal cache, peer policy and browser profiles are not read. CPU/memory do not cover the CLI engine process tree; Chrome CPU/memory is unmeasured, so no resource efficiency claim is made.
+Internet: one home connection, three repetitions, all **45/45** outputs match the corpus SHA-256. Median seconds to verified file [bootstrap interval], [raw](evidence/http-adaptive/fp163-internet.json):
+
+| file | Fetchpath engine | curl | aria2 default | aria2 ×16 | wget2 |
+|---|---|---|---|---|---|
+| GitHub release, 113 MB | 2.69 [2.59-3.06] | 2.50 [2.43-2.60] | 2.78 [2.51-3.26] | 2.97 [2.88-8.01] | 2.55 [2.30-6.14] |
+| Hugging Face, 440 MB | 27.38 [25.02-30.23] | 11.63 [10.18-11.91] | 12.28 [10.75-14.38] | 12.04 [11.19-12.55] | 10.49 [10.31-10.89] |
+| kernel.org mirror, 140 MB | 3.58 [3.43-3.83] | 3.06 [2.93-3.12] | 3.10 [3.09-3.45] | 2.98 [2.93-3.70] | 2.96 [2.74-154.62] |
+
+GitHub is within noise. On the kernel mirror the engine is about 17% slower than curl, with disjoint intervals. On Hugging Face it takes 2.35 times curl's time. A traced Hugging Face run ([raw](evidence/http-adaptive/fp163-hf-trace.json), `FETCHPATH_HTTP_TRACE=1`) gives the transfer layer 27.66 s and the engine 25.26 s against curl 10.54 s, so the cost is in the transfer layer, not the engine. It negotiated HTTP/2, peaked at 8 concurrent requests over 4 connections with 128 KiB buffered, and recorded no replacements, retries, prefix starvation or throttling: about 15.5 MiB/s against curl's 42 MiB/s. At FP-145 the same file took the transfer layer 16.5 s (about 28 MiB/s, peak 4 concurrent requests over 2 connections, 64 KiB buffered) against curl's 14.7 s. The cause is not isolated; FP-164 owns it.
+
+Versions and settings: Fetchpath 0.5.0, default lanes and 16 KiB receive buffers. curl 8.22.0 (Windows build, Schannel) uses one connection, follows redirects and ignores user configuration and proxies. aria2 1.37.0 uses defaults or explicit `-x16 -s16 -k1M`, without user configuration or proxies. wget2 2.2.1 uses `--no-config --no-proxy` with its HSTS and OCSP files in scratch; this is the [upstream Windows asset](https://github.com/rockdaboot/wget2/releases/tag/v2.2.1), matched to SHA-256 `c65f66842888b878d1fad48294d1372553985b86613f279cf4ed9612c4f80428`. Chrome 158.0.8127.89, loopback only. Node v26.13.1. No licensed IDM copy was available, so no IDM row exists. CLI engines use scratch data-directory overrides; personal cache, peer policy and browser profiles are not read. CPU and memory do not cover the CLI engine process tree and Chrome's are unmeasured, so no resource efficiency claim is made.
 
 Reproduce after the release build with:
 
 `node tools/bench/benchmark.mjs --output-dir work/bench-comparison --size 64m --repetitions 5 --clients fetchpath-http,fetchpath-cli,curl,aria2,aria2-x16,wget2,chrome --wget2 PATH --chrome PATH --timeout-s 120`
 
-The Hugging Face evidence above is a prior transfer-layer observation, not a new full-engine or cross-tool Internet run.
+and for the Internet set `--corpus internet --repetitions 3 --clients fetchpath-cli,curl,aria2,aria2-x16,wget2 --wget2 PATH --timeout-s 600`. The superseded FP-087 run stays in [fp087-comparison.json](evidence/http-adaptive/fp087-comparison.json) as the pre-M20 baseline that the engine redesign cites.
 
 ## Limits carried forward
 
-No speed advantage over curl is claimed on one unthrottled connection: loopback shows parity within noise, and the engine adds a fixed cost that FP-085 did not remove. Loopback does not model RTT, loss, congestion, blocked UDP, slow storage or competing traffic. aria2 with 16 connections is faster than four lanes wherever a per-connection limit or a delay dominates. The default cap of 4 lanes is unchanged, and doubling to 8 needs more 1 s windows than a 64 MiB file lasts. Weak or absent validators make the transfer-layer binary fail ("segmentation requires a strong ETag"); the engine falls back to a single stream, about 2x curl's time on loopback. Under a stall profile every range round waits for its slowest range; curl never stalls there. With timely checkpoint completion, an interruption loses about 4 s of recent transfer, or 64 KiB, whichever is larger; storage stalls can extend checkpoint lag. A packaged HTTP/3 backend, controlled H3 endpoint, and blocked-UDP fallback run remain required before any H3 support claim. The Hugging Face throughput gap above is unresolved.
+No speed advantage over curl is claimed on one unthrottled connection: loopback shows parity within noise, and the engine adds a fixed cost that FP-085 did not remove. Loopback does not model RTT, loss, congestion, blocked UDP, slow storage or competing traffic. aria2 with 16 connections is faster than four lanes wherever a per-connection limit or a delay dominates. The default cap of 4 lanes is unchanged, and doubling to 8 needs more 1 s windows than a 64 MiB file lasts. With weak or absent validators both the transfer layer and the engine use one non-range stream, within noise of curl on loopback (FP-163). Under a stall profile every range round waits for its slowest range; curl never stalls there. With timely checkpoint completion, an interruption loses about 4 s of recent transfer, or 64 KiB, whichever is larger; storage stalls can extend checkpoint lag. A packaged HTTP/3 backend, controlled H3 endpoint, and blocked-UDP fallback run remain required before any H3 support claim. The Hugging Face throughput gap above is unresolved.

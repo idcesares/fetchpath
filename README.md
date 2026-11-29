@@ -26,7 +26,7 @@ code-signed. The
 | **One engine, every frontend** | Desktop, terminal UI, command line, browser extension and MCP all talk to the same engine. Start a download in one, watch it in another. Close any of them and it keeps going. |
 | **Agents are first-class** | Claude Code, Codex and other MCP clients download through `fetchpath mcp`, into folders you grant, with everything else waiting for your approval. Agents and people share one list and one set of rules. |
 | **Verified, never trusted** | Paste a publisher's SHA-256 and the file is saved only if it matches. Resumes only when the file is unchanged. Never replaces what is already on disk. |
-| **Honest speed** | Adaptive parallel connections beat single-connection curl, aria2 and wget2 where servers limit each connection (3.2 s against 8.2 s in our fixture), and lose where they don't. We publish both, with settings. [Measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026). |
+| **Honest speed** | Adaptive parallel connections beat single-connection curl, aria2 and wget2 where servers limit each connection (2.9 s against 8.3 s in our fixture), and lose where they don't. We publish both, with settings. [Measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-163-29-november-2026). |
 | **Small, local stack** | A Rust engine and a Tauri desktop. No model call anywhere in the download path. |
 
 ## What it does
@@ -126,7 +126,7 @@ and the unsigned installer can't be run; see the [user guide](docs/user/GUIDE.md
 - Fetchpath doesn't claim to download faster than your browser does.
 - Not code-signed, and x64 only.
 
-[Development speed measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026) compare the full engine with curl, aria2, wget2 and Chrome, including settings, connection counts and verification time. They are local fixture results; the published installer and Internet performance are not promised by them.
+[Development speed measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-163-29-november-2026) compare the full engine with curl, aria2, wget2 and Chrome, including settings, connection counts and verification time. They are loopback fixture results plus a small three-file Internet set on one connection; they don't promise how fast any particular download will be.
 
 See the [changelog](CHANGELOG.md) for changes since 0.1.0 and the
 [release candidate record](docs/development/RELEASE-CANDIDATE.md) for the
