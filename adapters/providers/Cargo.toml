@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+fetchpath-cache = { path = "../../crates/fetchpath-cache" }
 fetchpath-http = { path = "../../crates/fetchpath-http" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

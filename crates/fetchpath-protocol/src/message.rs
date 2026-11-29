@@ -68,11 +68,15 @@ pub enum ReplyResult {
     Error(ProtocolError),
 }
 
-/// A successful command's result. A repeated command returns its original
-/// result even if the job has moved on since (contract §5).
+/// A successful command's result. A repeated ledgered command returns its
+/// original result even if the job has moved on since (contract §5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type")]
 pub enum CommandResult {
+    CompatibilityCredentialRegistered {
+        credential_ref: crate::CredentialRef,
+    },
+    CompatibilityCredentialForgotten,
     /// One job, after the command.
     Job {
         job: JobSnapshot,

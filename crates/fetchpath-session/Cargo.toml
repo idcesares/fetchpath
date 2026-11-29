@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 fetchpath-browser-inbox = { path = "../fetchpath-browser-inbox" }
 fetchpath-core = { path = "../fetchpath-core" }
 fetchpath-lan = { path = "../../adapters/lan" }
@@ -30,4 +31,10 @@ url = { workspace = true }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+rcgen = "0.14.10"
+russh = { version = "0.65.0", default-features = false, features = ["flate2", "ring", "rsa"] }
+russh-sftp = "3.0.0"
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "1.15.1", features = ["std"] }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "rt-multi-thread", "sync", "time"] }

@@ -5,13 +5,16 @@ use crate::durable::{RecordDurable, Reported};
 use crate::persist::PersistedRecord;
 use crate::policy;
 use crate::rate::RateEstimate;
-use crate::types::{APPROVAL_EXPIRY_MS, Approval, JobSnapshot, Origin, TorrentPolicy};
+use crate::types::{
+    APPROVAL_EXPIRY_MS, Approval, JobSnapshot, MultiSourceSpec, Origin, TorrentPolicy,
+};
 use crate::validation::{
     display_url, published_inside, restartable_url, torrent_metadata_path, verify_torrent_metadata,
 };
 use crate::{QueueState, ReconcileWake};
 use fetchpath_core::{
-    CancelResult, FileJob, FileJobState, RequestContext, TokenBucket, normalize_sha256,
+    CancelResult, FileJob, FileJobState, MirrorSource, ParseLimits, PieceMap, RequestContext,
+    TokenBucket, VerifiedDownloadRequest, normalize_sha256,
 };
 use fetchpath_media::{MediaJob, MediaJobState, MediaTools};
 use fetchpath_protocol::model::JobPriority;
@@ -129,6 +132,12 @@ pub(crate) struct QueueRecord {
     /// Live per-job token bucket shared with any active `FileJob` so live
     /// `UpdatePolicy` bandwidth changes take effect immediately (FP-150).
     pub(crate) job_pacer: Arc<TokenBucket>,
+    /// Live multi-source / Metalink mirror specification (may include signed
+    /// mirror URLs kept in memory only, FP-153).
+    pub(crate) live_multi_source: Option<MultiSourceSpec>,
+    /// Restartable multi-source specification persisted to `queue.json`
+    /// (excludes any mirror URL with query/fragment/userinfo).
+    pub(crate) persisted_multi_source: Option<MultiSourceSpec>,
     pub(crate) view: JobSnapshot,
 }
 
@@ -212,7 +221,11 @@ impl QueueRecord {
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         let display = display_url(&url);
-        let restart_url = restartable_url(&url);
+        let restart_url = if live_context.compatibility().is_some() {
+            None
+        } else {
+            restartable_url(&url)
+        };
         let public_origin = credential_ref.is_none()
             && live_context.is_credential_free()
             && !policy::has_userinfo(&url);
@@ -271,6 +284,8 @@ impl QueueRecord {
             priority: JobPriority::Normal,
             max_bytes_per_second: None,
             job_pacer: Arc::new(TokenBucket::new(0)),
+            live_multi_source: None,
+            persisted_multi_source: None,
             view: JobSnapshot {
                 waiting_for_space: false,
                 job_id: id,
@@ -296,10 +311,130 @@ impl QueueRecord {
                 quality_label: None,
                 reused_from_cache: false,
                 from_paired_device: None,
+                hub_transfer: None,
                 priority: None,
                 max_bytes_per_second: None,
             },
         }
+    }
+
+    /// A multi-source / Metalink record backed by concurrent extent striping (FP-153).
+    pub(crate) fn new_multi_source(
+        spec: MultiSourceSpec,
+        destination: PathBuf,
+        not_before_ms: Option<u64>,
+        expected_sha256: Option<String>,
+    ) -> Result<Self, String> {
+        let primary_url = spec
+            .mirrors
+            .first()
+            .map(|m| m.url.clone())
+            .ok_or_else(|| "Add at least one mirror address.".to_string())?;
+        let now = now_ms();
+        let id = uuid::Uuid::new_v4().to_string();
+        let display = display_url(&primary_url);
+        let public_origin = spec
+            .mirrors
+            .iter()
+            .all(|m| restartable_url(&m.url).is_some() && !policy::has_userinfo(&m.url));
+        let persisted_mirrors: Vec<_> = spec
+            .mirrors
+            .iter()
+            .filter(|m| restartable_url(&m.url).is_some() && !policy::has_userinfo(&m.url))
+            .cloned()
+            .collect();
+        let restart_url = persisted_mirrors.first().map(|m| m.url.clone());
+        let persisted_multi_source = (!persisted_mirrors.is_empty()).then(|| MultiSourceSpec {
+            mirrors: persisted_mirrors,
+            expected_bytes: spec.expected_bytes,
+            piece_length: spec.piece_length,
+            piece_sha256s: spec.piece_sha256s.clone(),
+        });
+        let conflict = destination.exists();
+        let scheduled = not_before_ms.is_some_and(|due| due > now);
+        // Validate piece map eagerly so invalid metadata fails before queuing.
+        let _ = build_piece_map(&spec)?;
+        let job = if conflict {
+            None
+        } else {
+            Some(JobHandle::File(multi_source_file_job(
+                &spec,
+                destination.clone(),
+                RequestContext::default(),
+                expected_sha256.as_deref(),
+            )?))
+        };
+        let state = if conflict {
+            "failed"
+        } else if scheduled {
+            "scheduled"
+        } else {
+            "queued"
+        };
+        let total_bytes = spec.expected_bytes;
+        Ok(Self {
+            id: id.clone(),
+            live_url: Some(primary_url),
+            live_context: RequestContext::default(),
+            credential_ref: None,
+            restart_url,
+            display_url: display.clone(),
+            destination: destination.clone(),
+            not_before_ms,
+            created_at_ms: now,
+            finished_at_ms: conflict.then_some(now),
+            media_variant_id: None,
+            media_quality: None,
+            torrent_policy: None,
+            torrent_metadata_sha256: None,
+            torrent_metadata_path: None,
+            torrent_auto: false,
+            job,
+            rate: RateEstimate::default(),
+            attempt: 0,
+            retry_at_ms: None,
+            durable: RecordDurable::default(),
+            principal: Principal::User,
+            approval: None,
+            size_approved: false,
+            folder_approved: false,
+            public_origin,
+            provenance_marked: false,
+            priority: JobPriority::Normal,
+            max_bytes_per_second: None,
+            job_pacer: Arc::new(TokenBucket::new(0)),
+            live_multi_source: Some(spec),
+            persisted_multi_source,
+            view: JobSnapshot {
+                waiting_for_space: false,
+                job_id: id,
+                source: display,
+                state: state.into(),
+                bytes_received: 0,
+                total_bytes,
+                bytes_per_second: None,
+                eta_seconds: None,
+                attempt: 0,
+                destination: Some(destination.display().to_string()),
+                observed_sha256: None,
+                expected_sha256,
+                cleanup_pending: false,
+                error: conflict.then(|| "A file already exists at this destination.".into()),
+                error_code: None,
+                action: conflict.then(|| "choose_new_path".into()),
+                retryable: conflict,
+                created_at_ms: now,
+                not_before_ms,
+                finished_at_ms: conflict.then_some(now),
+                kind: "file".into(),
+                quality_label: None,
+                reused_from_cache: false,
+                from_paired_device: None,
+                hub_transfer: None,
+                priority: None,
+                max_bytes_per_second: None,
+            },
+        })
     }
 
     pub(crate) fn new_media(
@@ -362,6 +497,8 @@ impl QueueRecord {
             priority: JobPriority::Normal,
             max_bytes_per_second: None,
             job_pacer: Arc::new(TokenBucket::new(0)),
+            live_multi_source: None,
+            persisted_multi_source: None,
             view: JobSnapshot {
                 waiting_for_space: false,
                 job_id: id,
@@ -387,6 +524,7 @@ impl QueueRecord {
                 quality_label: Some(quality_label),
                 reused_from_cache: false,
                 from_paired_device: None,
+                hub_transfer: None,
                 priority: None,
                 max_bytes_per_second: None,
             },
@@ -440,6 +578,7 @@ impl QueueRecord {
         saved: PersistedRecord,
         now: u64,
         browser_store: Option<&BridgeStore>,
+        compat_store: Option<&crate::compat_store::CompatCredentialStore>,
         media_tools: Option<&MediaTools>,
         state_path: &Path,
     ) -> Self {
@@ -455,19 +594,26 @@ impl QueueRecord {
             .and_then(|result| result.as_ref().err().copied());
         let metadata_path = metadata.and_then(Result::ok);
         let terminal = is_terminal(&saved.view.state);
-        let browser_secret = saved
-            .credential_ref
-            .as_deref()
-            .and_then(|credential_ref| browser_store?.load_secret(credential_ref).ok())
-            .and_then(|secret| {
-                let context = RequestContext::new(secret.cookie_lines, secret.referer).ok()?;
-                Some((secret.url, context))
-            });
+        let stored_secret = saved.credential_ref.as_deref().and_then(|credential_ref| {
+            if let Some((url, compat)) =
+                compat_store.and_then(|store| store.load(credential_ref).ok())
+            {
+                return Some((
+                    url,
+                    RequestContext::default()
+                        .with_compatibility(compat)
+                        .with_credential_id(credential_ref.to_owned()),
+                ));
+            }
+            let secret = browser_store?.load_secret(credential_ref).ok()?;
+            let context = RequestContext::new(secret.cookie_lines, secret.referer).ok()?;
+            Some((secret.url, context))
+        });
         let live_url = saved
             .restart_url
             .clone()
-            .or_else(|| browser_secret.as_ref().map(|(url, _)| url.clone()));
-        let live_context = browser_secret
+            .or_else(|| stored_secret.as_ref().map(|(url, _)| url.clone()));
+        let live_context = stored_secret
             .as_ref()
             .map(|(_, context)| context.clone())
             .unwrap_or_default();
@@ -552,6 +698,15 @@ impl QueueRecord {
                         tools.clone(),
                     ))
                 })
+            } else if let Some(spec) = saved.multi_source.as_ref() {
+                multi_source_file_job(
+                    spec,
+                    PathBuf::from(&saved.destination),
+                    live_context.clone(),
+                    saved.view.expected_sha256.as_deref(),
+                )
+                .ok()
+                .map(JobHandle::File)
             } else {
                 file_job(
                     url.clone(),
@@ -667,6 +822,8 @@ impl QueueRecord {
             priority,
             max_bytes_per_second,
             job_pacer: Arc::new(TokenBucket::new(max_bytes_per_second.unwrap_or(0))),
+            live_multi_source: saved.multi_source.clone(),
+            persisted_multi_source: saved.multi_source,
             view,
         }
     }
@@ -720,6 +877,8 @@ impl QueueRecord {
             priority: saved.priority,
             max_bytes_per_second: saved.max_bytes_per_second,
             job_pacer: Arc::new(TokenBucket::new(0)),
+            live_multi_source: None,
+            persisted_multi_source: saved.multi_source,
             view,
         }
     }
@@ -772,6 +931,23 @@ pub(crate) fn refresh_record(record: &mut QueueRecord) {
             record.view.cleanup_pending = snapshot.staging_cleanup_pending.is_some();
             record.view.error = snapshot.error;
             record.view.reused_from_cache = snapshot.reused_from_cache;
+            if snapshot.state == FileJobState::Completed
+                && !snapshot.reused_from_cache
+                && snapshot.from_peer.is_none()
+                && record.live_multi_source.is_none()
+                && record
+                    .live_url
+                    .as_deref()
+                    .and_then(crate::xet::pinned_file)
+                    .is_some()
+            {
+                use fetchpath_protocol::model::HubTransfer;
+                record.view.hub_transfer = Some(if snapshot.used_materializer {
+                    HubTransfer::Xet
+                } else {
+                    HubTransfer::PinnedHttp
+                });
+            }
             record.view.from_paired_device = snapshot
                 .from_peer
                 .map(|fingerprint| fetchpath_lan::Fingerprint(fingerprint).to_string());
@@ -904,6 +1080,91 @@ pub(crate) fn file_job(
     }
 }
 
+fn decode_sha256_bytes(text: &str) -> Result<[u8; 32], String> {
+    let normalized = normalize_sha256(text).ok_or_else(|| {
+        "Each piece checksum must be a 64-character SHA-256 hex digest.".to_string()
+    })?;
+    let mut bytes = [0u8; 32];
+    for (idx, slot) in bytes.iter_mut().enumerate() {
+        let start = idx * 2;
+        *slot = u8::from_str_radix(&normalized[start..start + 2], 16)
+            .map_err(|_| "Each piece checksum must be valid hexadecimal.".to_string())?;
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn build_piece_map(spec: &MultiSourceSpec) -> Result<Option<PieceMap>, String> {
+    if spec.piece_length.is_none() && spec.piece_sha256s.is_empty() {
+        return Ok(None);
+    }
+    let piece_length = spec.piece_length.ok_or_else(|| {
+        "Piece checksums require a positive piece_length and expected_bytes.".to_string()
+    })?;
+    let total_size = spec.expected_bytes.ok_or_else(|| {
+        "Piece checksums require expected_bytes so piece ranges can be verified.".to_string()
+    })?;
+    if spec.piece_sha256s.is_empty() {
+        return Err("piece_length requires at least one SHA-256 piece checksum.".to_string());
+    }
+    let mut hashes = Vec::with_capacity(spec.piece_sha256s.len());
+    for digest in &spec.piece_sha256s {
+        hashes.push(decode_sha256_bytes(digest)?);
+    }
+    PieceMap::new(piece_length, total_size, hashes, &ParseLimits::default())
+        .map(Some)
+        .map_err(|err| err.to_string())
+}
+
+pub(crate) fn multi_source_file_job(
+    spec: &MultiSourceSpec,
+    destination: PathBuf,
+    context: RequestContext,
+    expected_sha256: Option<&str>,
+) -> Result<FileJob, String> {
+    if spec.mirrors.is_empty() {
+        return Err("Add at least one mirror address.".to_string());
+    }
+    let pieces = build_piece_map(spec)?;
+    let mirrors = spec
+        .mirrors
+        .iter()
+        .map(|m| MirrorSource {
+            url: m.url.clone(),
+            priority: m.priority,
+            location: m.location.clone(),
+        })
+        .collect();
+    let mut request = VerifiedDownloadRequest::new(mirrors, destination);
+    request.expected_bytes = spec.expected_bytes;
+    request.pieces = pieces;
+    request.context = context;
+    let job = FileJob::create_multi_source(request);
+    match expected_sha256 {
+        None => Ok(job),
+        Some(expected) => job
+            .with_expected_sha256(expected)
+            .map_err(|_| UNREADABLE_CHECKSUM.to_string()),
+    }
+}
+
+pub(crate) fn file_job_for_record(record: &QueueRecord, url: String) -> Result<FileJob, String> {
+    if let Some(spec) = record.live_multi_source.as_ref() {
+        multi_source_file_job(
+            spec,
+            record.destination.clone(),
+            record.live_context.clone(),
+            record.view.expected_sha256.as_deref(),
+        )
+    } else {
+        file_job(
+            url,
+            record.destination.clone(),
+            record.live_context.clone(),
+            record.view.expected_sha256.as_deref(),
+        )
+    }
+}
+
 pub(crate) fn torrent_job(
     record: &QueueRecord,
     source: String,
@@ -959,7 +1220,12 @@ pub(crate) fn action_for_code(code: &str, error: &str) -> &'static str {
         "storage.destination_conflict" | "media.destination_conflict" | "destination.conflict" => {
             "choose_new_path"
         }
-        "torrent.path_invalid" | "torrent.metadata_invalid" | "source.unsupported" => "edit_link",
+        "torrent.path_invalid"
+        | "torrent.metadata_invalid"
+        | "source.unsupported"
+        | "source.authentication_failed"
+        | "source.certificate_untrusted"
+        | "source.host_key_rejected" => "edit_link",
         "media.invalid_source" => "edit_link",
         "source.transfer_failed" if refused_by_server(error) => "edit_link",
         code if code.starts_with("input.") => "edit_link",

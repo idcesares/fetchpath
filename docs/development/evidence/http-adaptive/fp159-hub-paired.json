@@ -1,0 +1,107 @@
+[
+ {
+  "pair": 0,
+  "order": [
+   "fp",
+   "hf"
+  ],
+  "fpCold": {
+   "wallMs": 3215.1,
+   "verifyMs": 15,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  },
+  "fpWarm": {
+   "wallMs": 1892.5,
+   "verifyMs": 13.9,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  },
+  "hfCold": {
+   "wallMs": 3489.1,
+   "verifyMs": 16.5,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 34758
+  },
+  "hfWarm": {
+   "wallMs": 3521.1,
+   "verifyMs": 16.4,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 70381
+  }
+ },
+ {
+  "pair": 1,
+  "order": [
+   "hf",
+   "fp"
+  ],
+  "hfCold": {
+   "wallMs": 3572.9,
+   "verifyMs": 16.5,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 34758
+  },
+  "hfWarm": {
+   "wallMs": 3341.8,
+   "verifyMs": 16.2,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 70381
+  },
+  "fpCold": {
+   "wallMs": 3039.3,
+   "verifyMs": 17.2,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  },
+  "fpWarm": {
+   "wallMs": 1675.6,
+   "verifyMs": 14.2,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  }
+ },
+ {
+  "pair": 2,
+  "order": [
+   "fp",
+   "hf"
+  ],
+  "fpCold": {
+   "wallMs": 3160.4,
+   "verifyMs": 15,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  },
+  "fpWarm": {
+   "wallMs": 1733.6,
+   "verifyMs": 19.8,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "result": "downloaded_observed",
+   "hub_transfer": "pinned_http",
+   "reused_from_cache": null
+  },
+  "hfCold": {
+   "wallMs": 3409.6,
+   "verifyMs": 17.9,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 34758
+  },
+  "hfWarm": {
+   "wallMs": 3422.7,
+   "verifyMs": 14.3,
+   "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+   "xetCacheBytes": 70381
+  }
+ }
+]

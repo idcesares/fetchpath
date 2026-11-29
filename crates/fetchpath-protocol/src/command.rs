@@ -2,15 +2,20 @@
 
 use crate::SCHEMA_VERSION;
 use crate::ids::{ClientId, CommandId, CredentialRef, InstanceId, JobId, Timestamp};
-use crate::model::{EngineSettings, RelayKey, RuleSpec, SensitiveUrl};
+use crate::model::{
+    EngineSettings, RelayKey, RuleSpec, SealedCompatibilityCredential, SensitiveUrl,
+};
 use crate::principal::{AgentName, AgentPolicy, Principal};
 use crate::send::OfferSource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Every command a client sends. The engine deduplicates by
-/// `(client_id, command_id)` and acknowledges only after the mutation commits,
-/// so a client that lost the reply resends the same envelope unchanged.
+/// Every command a client sends. Ledgered commands deduplicate by
+/// `(client_id, command_id)` and acknowledge only after the mutation commits.
+/// A client that lost a ledgered reply resends the same envelope unchanged.
+/// Compatibility credential registration is outside the ledger. A retry
+/// yields a fresh reference. Clients should use
+/// `ForgetCompatibilityCredential` for references they will not use.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CommandEnvelope {
     pub schema_version: u32,
@@ -62,6 +67,14 @@ impl CommandEnvelope {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type")]
 pub enum Command {
+    /// Registers a DPAPI-sealed FTP, FTPS, or SFTP source for the local user.
+    RegisterCompatibilityCredential {
+        sealed: SealedCompatibilityCredential,
+    },
+    /// Forgets a compatibility credential that has not been bound to a job.
+    ForgetCompatibilityCredential {
+        credential_ref: CredentialRef,
+    },
     // Job commands from the contract.
     CreateJob {
         request: JobRequest,
@@ -345,6 +358,8 @@ impl Command {
     /// The wire name, as it appears in `type`.
     pub fn name(&self) -> &'static str {
         match self {
+            Self::RegisterCompatibilityCredential { .. } => "RegisterCompatibilityCredential",
+            Self::ForgetCompatibilityCredential { .. } => "ForgetCompatibilityCredential",
             Self::CreateJob { .. } => "CreateJob",
             Self::CreateJobs { .. } => "CreateJobs",
             Self::Start { .. } => "Start",
@@ -412,9 +427,9 @@ impl Command {
         }
     }
 
-    /// True when the command changes engine state, and so goes through the
-    /// durable command ledger. The LAN commands change device state, not the
-    /// queue, and carry pairing codes, so they are not. `TakeLinkReviews` and `TakeBrowserCaptures`
+    /// True when the command changes queue or credential state. Compatibility
+    /// credential commands bypass the durable command ledger. LAN commands
+    /// change device state and carry pairing codes. `TakeLinkReviews` and `TakeBrowserCaptures`
     /// only take the browser inbox in and hand it out, as any query's intake
     /// does, and deal in links, which must never reach the ledger, so they
     /// are not.
@@ -530,6 +545,17 @@ pub enum JobRequest {
     },
 }
 
+/// One mirror source supplied in a multi-source `JobInput::Mirrors` request (FP-153).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MirrorInput {
+    pub url: SensitiveUrl,
+    /// Lower advisory priority is preferred; measured behavior overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
 /// Where a job's bytes come from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -546,6 +572,24 @@ pub enum JobInput {
     /// secret stays where it is stored.
     CredentialRef {
         credential_ref: CredentialRef,
+    },
+    /// Multi-source download across explicit HTTP(S) mirrors with optional
+    /// trusted SHA-256 piece hashes for concurrent striping and selective repair (FP-153).
+    Mirrors {
+        mirrors: Vec<MirrorInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        piece_length: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        piece_sha256s: Vec<String>,
+    },
+    /// A local Metalink 4 (`.meta4`) XML file whose file entry supplies mirror
+    /// URLs and optional trusted whole-file/piece SHA-256 hashes (FP-153).
+    MetalinkFile {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_index: Option<usize>,
     },
 }
 

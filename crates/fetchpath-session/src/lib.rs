@@ -6,6 +6,11 @@
 //! transport types; every client reaches it through `fetchpath-protocol`.
 
 pub use fetchpath_browser_inbox as browser_inbox;
+pub use fetchpath_core::{
+    Authentication, CompatibilityCapabilities, CompatibilityContext, CompatibilityProtocol,
+    CredentialSecret,
+};
+mod compat_store;
 mod durable;
 pub mod engine;
 pub mod lan;
@@ -21,11 +26,13 @@ pub mod space;
 mod types;
 mod validation;
 mod wire;
+mod xet;
 
 pub(crate) use record::{error_code, failure_code};
 pub use types::{
     APPROVAL_EXPIRY_MS, CancelResponse, JobDetails, JobDraft, JobSnapshot, MAX_CACHE_QUOTA_BYTES,
-    MIN_CACHE_QUOTA_BYTES, MediaDraft, QueueStats, TorrentDraft, TorrentPolicy,
+    MIN_CACHE_QUOTA_BYTES, MediaDraft, MultiSourceDraft, MultiSourceSpec, PersistedMirror,
+    QueueStats, TorrentDraft, TorrentPolicy,
 };
 pub(crate) use types::{Origin, PublishedOutput, SegmentView};
 pub(crate) use validation::plain_path;
@@ -43,18 +50,16 @@ use fetchpath_protocol::model::JobPriority;
 use fetchpath_protocol::principal::{AgentName, AgentPolicy, ApprovalReason, Principal};
 #[cfg(test)]
 use fetchpath_torrent::JobState as TorrentJobState;
-use persist::{
-    ENGINE_FILE, Loaded, PersistedQueue, load_engine, load_persisted, newer_queue_explanation,
-    write_json_atomically, write_queue,
-};
 #[cfg(test)]
-use persist::{PersistedRecord, save_persisted};
+use persist::{ENGINE_FILE, PersistedQueue, PersistedRecord, load_persisted, save_persisted};
+use persist::{Loaded, newer_queue_explanation, write_json_atomically};
 #[cfg(test)]
 use rate::RateEstimate;
 use record::{
-    JobHandle, QueueRecord, UNREADABLE_CHECKSUM, checked_checksum, discover_media_tools, file_job,
-    find_record, find_record_mut, has_checksum, is_terminal, now_ms, refresh_record,
-    remaining_bytes, retried_automatically, sample_rate, show_waiting_for_space, torrent_job,
+    JobHandle, QueueRecord, UNREADABLE_CHECKSUM, checked_checksum, discover_media_tools,
+    file_job_for_record, find_record, find_record_mut, has_checksum, is_terminal, now_ms,
+    refresh_record, remaining_bytes, retried_automatically, sample_rate, show_waiting_for_space,
+    torrent_job,
 };
 #[cfg(test)]
 use record::{action_for_error, recovery_action};
@@ -69,8 +74,8 @@ use std::time::Duration;
 use validation::published_inside;
 use validation::{
     display_url, is_media_page, redact_userinfo, restartable_url, torrent_metadata_path,
-    unique_browser_destination, validated_destination, validated_source,
-    validated_torrent_destination, validated_torrent_source,
+    unique_browser_destination, validated_compatibility_source, validated_destination,
+    validated_source, validated_torrent_destination, validated_torrent_source,
 };
 
 const QUEUE_SCHEMA_VERSION: u32 = 2;
@@ -82,6 +87,73 @@ pub const DEFAULT_MAX_ACTIVE: usize = 3;
 const MAX_SOURCE_LENGTH: usize = 8_192;
 /// Upper bound for a destination path. Windows long paths stop well below this.
 pub const MAX_DESTINATION_LENGTH: usize = 4_096;
+const MAX_UNBOUND_COMPATIBILITY_CREDENTIALS: usize = 32;
+
+type ProvenanceWorker = (OutputIdentity, std::thread::JoinHandle<(bool, bool)>);
+
+#[derive(Clone)]
+struct OutputIdentity {
+    destination: PathBuf,
+    job_revision: u64,
+    observed_sha256: Option<String>,
+}
+
+impl OutputIdentity {
+    fn of(record: &QueueRecord) -> Self {
+        Self {
+            destination: record.destination.clone(),
+            job_revision: record.durable.job_revision,
+            observed_sha256: record.view.observed_sha256.clone(),
+        }
+    }
+
+    fn matches(&self, record: &QueueRecord) -> bool {
+        record.view.state == "completed"
+            && self.destination == record.destination
+            && self.job_revision == record.durable.job_revision
+            && self.observed_sha256 == record.view.observed_sha256
+    }
+}
+
+/// A retry time holds only while the record still waits for it. Any other
+/// record drops it, whether or not automatic retry is on, so an attempt
+/// that started (and maybe failed) never reads as retrying again.
+fn drop_stale_retry_times(records: &mut [QueueRecord], now: u64) {
+    for record in records {
+        let waiting =
+            record.view.state == "scheduled" && record.retry_at_ms.is_some_and(|due| due > now);
+        if !waiting {
+            record.retry_at_ms = None;
+        }
+    }
+}
+
+fn needs_output_marker(record: &QueueRecord) -> bool {
+    record.view.state == "completed"
+        && !record.provenance_marked
+        && (!record.public_origin
+            || record
+                .restart_url
+                .as_deref()
+                .is_some_and(policy::has_userinfo))
+}
+
+enum ReadOnlyQueue {
+    Newer(String),
+    Corrupt,
+}
+
+impl ReadOnlyQueue {
+    fn message(&self) -> &str {
+        match self {
+            Self::Newer(message) => message,
+            Self::Corrupt => {
+                "The SQLite download list is damaged and Fetchpath has paused the queue. \
+                Keep queue-v1.sqlite3 and its WAL together for recovery or restore them from a known-good backup before restarting."
+            }
+        }
+    }
+}
 
 pub struct Session {
     inner: Mutex<QueueState>,
@@ -91,7 +163,9 @@ pub struct Session {
     state_path: Option<PathBuf>,
     /// Hashes of credentialed outputs (contract D8, FP-121). Locked after
     /// `inner`, never before it.
-    provenance: Mutex<provenance::Provenance>,
+    provenance: Arc<Mutex<provenance::Provenance>>,
+    provenance_work: Mutex<HashMap<String, ProvenanceWorker>>,
+    directory_work: Mutex<HashMap<PathBuf, std::thread::JoinHandle<()>>>,
     settings_path: Option<PathBuf>,
     /// Guarded separately from the queue so reading a setting never waits on a
     /// transfer, and so a settings write cannot deadlock against the poll.
@@ -99,6 +173,7 @@ pub struct Session {
     /// True when the stored settings file had to be repaired on load.
     settings_repaired: bool,
     browser_store: Option<BridgeStore>,
+    compat_store: compat_store::CompatCredentialStore,
     browser_download_dir: Option<PathBuf>,
     media_tools: Mutex<Option<MediaTools>>,
     /// The ledger, the event log and the subscribers (FP-051). Locked after
@@ -116,7 +191,7 @@ pub struct Session {
     /// Set when the queue was written by a newer Fetchpath (FP-070): the
     /// saved list is shown as it is, nothing starts, and nothing is written
     /// over it. Holds the explanation.
-    read_only: Option<String>,
+    read_only: Option<ReadOnlyQueue>,
     /// What each configured agent may do without asking (contract D1).
     agents: Mutex<BTreeMap<AgentName, AgentPolicy>>,
     agents_path: Option<PathBuf>,
@@ -199,6 +274,9 @@ const REMEMBERED_SIZES: usize = 64;
 #[derive(Default)]
 struct QueueState {
     records: Vec<QueueRecord>,
+    /// Registered refs awaiting enqueue or Forget. Startup prunes disk refs
+    /// without a committed job, so this set starts empty.
+    unbound_compatibility_credentials: HashSet<String>,
     /// Downloads stopped at their checkpoint because their drive reached
     /// the disk reserve (FP-101). They go back to the queue once stopped
     /// and start again when there is room. Not saved: after a restart the
@@ -230,20 +308,26 @@ impl Session {
         max_active: usize,
         browser_download_dir: Option<PathBuf>,
     ) -> io::Result<Self> {
-        let (persisted, newer) = match load_persisted(&state_path)? {
-            Loaded::Current(queue) => (Some(queue), None),
-            Loaded::Newer { version, queue } => (None, Some((version, queue))),
-            Loaded::Missing => (None, None),
+        let (loaded_queue, loaded_engine, store) = persist::open_store(&state_path)?;
+        let (persisted, displayed, read_only) = match loaded_queue {
+            Loaded::Current(queue) => (Some(queue), None, None),
+            Loaded::Newer { version, queue } => (
+                None,
+                queue,
+                Some(ReadOnlyQueue::Newer(newer_queue_explanation(version))),
+            ),
+            Loaded::Corrupt => (None, None, Some(ReadOnlyQueue::Corrupt)),
+            Loaded::Missing => (None, None, None),
         };
         let (generation, cursor) = persisted.as_ref().map_or((0, 0), |queue| {
             (queue.engine_generation, queue.engine_cursor)
         });
-        let engine_path = state_path.with_file_name(ENGINE_FILE);
-        let (engine, discarded, seen) = load_engine(&engine_path).committed(generation, cursor);
+        let (engine, discarded, seen) = loaded_engine.committed(generation, cursor);
         let now = now_ms();
         let browser_store = state_path
             .parent()
             .map(|parent| BridgeStore::new(parent.to_path_buf()));
+        let compat_store = compat_store::CompatCredentialStore::for_state_path(Some(&state_path));
         let settings_path = state_path.with_file_name("settings-v1.json");
         let agents_path = state_path.with_file_name(policy::AGENTS_FILE);
         let loaded = settings::load(&settings_path);
@@ -265,6 +349,7 @@ impl Session {
                             saved,
                             now,
                             browser_store.as_ref(),
+                            Some(&compat_store),
                             media_tools.as_ref(),
                             &state_path,
                         )
@@ -272,15 +357,17 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default();
-        let mut records = records;
-        let read_only = newer.map(|(version, queue)| {
-            // Shown as the newer build saved them: no download is prepared
-            // and no browser secret is opened for them.
-            records = queue
-                .map(|queue| queue.records.into_iter().map(QueueRecord::shown).collect())
-                .unwrap_or_default();
-            newer_queue_explanation(version)
+        // Show newer rows as saved, without preparing jobs or opening secrets.
+        let mut records = displayed.map_or(records, |queue| {
+            queue.records.into_iter().map(QueueRecord::shown).collect()
         });
+        if read_only.is_none() {
+            let bound = records
+                .iter()
+                .filter_map(|record| record.credential_ref.as_deref())
+                .collect();
+            compat_store.prune_unbound(&bound);
+        }
         for record in &mut records {
             seen.advance(record);
         }
@@ -291,15 +378,21 @@ impl Session {
                 records,
                 ..QueueState::default()
             }),
-            provenance: Mutex::new(provenance::Provenance::load(state_path.parent())),
+            provenance: Arc::new(Mutex::new(provenance::Provenance::load(
+                state_path.parent(),
+            ))),
+            provenance_work: Mutex::default(),
+            directory_work: Mutex::default(),
             state_path: Some(state_path),
             settings_path: Some(settings_path),
             settings: Mutex::new(stored),
             settings_repaired: loaded.repaired,
             browser_store,
+            compat_store,
             browser_download_dir,
             media_tools: Mutex::new(media_tools),
             durable: Mutex::new(Durable {
+                store,
                 engine,
                 // Rewrite the engine file once without what never committed.
                 engine_changed: discarded,
@@ -334,12 +427,15 @@ impl Session {
         Self {
             wake: Arc::default(),
             inner: Mutex::new(QueueState::default()),
-            provenance: Mutex::default(),
+            provenance: Arc::default(),
+            provenance_work: Mutex::default(),
+            directory_work: Mutex::default(),
             state_path: None,
             settings_path: None,
             settings: Mutex::new(stored),
             settings_repaired: false,
             browser_store: None,
+            compat_store: compat_store::CompatCredentialStore::for_state_path(None),
             browser_download_dir: None,
             media_tools: Mutex::new(None),
             durable: Mutex::new(Durable::default()),
@@ -405,7 +501,7 @@ impl Session {
     /// Why the queue cannot be changed, when it was written by a newer
     /// Fetchpath (FP-070).
     pub fn read_only(&self) -> Option<&str> {
-        self.read_only.as_deref()
+        self.read_only.as_ref().map(ReadOnlyQueue::message)
     }
 
     /// Media pages sent from the browser, each handed out once. Only now is
@@ -476,6 +572,24 @@ impl Session {
             commit: listing.commit,
             skipped: listing.skipped,
         })
+    }
+
+    /// Reconstructs a public Hugging Face Xet file into `destination` using
+    /// verified chunk reuse from this session's `ContentCache` (FP-155).
+    pub fn materialize_xet_file(
+        &self,
+        plan: &fetchpath_providers::XetReconstruction,
+        destination: &str,
+    ) -> Result<fetchpath_providers::XetTransferReport, String> {
+        let destination = validated_destination(destination)?;
+        let mut cache = self.open_cache()?;
+        fetchpath_providers::reconstruct_xet_file_http(
+            plan,
+            &destination,
+            &mut cache,
+            fetchpath_core::fetchpath_cache::Provenance::Public,
+        )
+        .map_err(|error| error.to_string())
     }
 
     /// Keeps paired devices and the sharing switch in `dir`, sharing from
@@ -714,6 +828,299 @@ impl Session {
             .filter(|record| created_ids.contains(&record.id))
             .map(|record| record.view.clone())
             .collect())
+    }
+
+    /// Registers explicit FTP, FTPS, or SFTP transport credentials and trust
+    /// settings in the sealed credential store and returns an opaque
+    /// `CredentialRef` for use with `JobInput::CredentialRef` (FP-154).
+    ///
+    /// Credentials are validated eagerly (refusing embedded URL userinfo,
+    /// missing SFTP `known_hosts`, or invalid protocol/auth combinations) and
+    /// are never persisted in plaintext or logged.
+    pub fn register_compatibility_credential(
+        &self,
+        url: &str,
+        context: CompatibilityContext,
+    ) -> Result<fetchpath_protocol::CredentialRef, String> {
+        let url = validated_compatibility_source(url)?;
+        if matches!(
+            &context.authentication,
+            Some(Authentication::SshKey { private_key, .. }) if !private_key.is_absolute()
+        ) || context
+            .ssh_known_hosts
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("SFTP private key and known_hosts paths must be absolute.".into());
+        }
+        fetchpath_core::validate_compatibility_request(&url, &context)
+            .map_err(|error| error.to_string())?;
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if state.unbound_compatibility_credentials.len() >= MAX_UNBOUND_COMPATIBILITY_CREDENTIALS {
+            return Err(
+                "There are already 32 unused compatibility credentials. Use or forget one before registering another."
+                    .into(),
+            );
+        }
+        let id = self.compat_store.store(url, &context)?;
+        state.unbound_compatibility_credentials.insert(id.clone());
+        fetchpath_protocol::CredentialRef::try_from(id)
+    }
+
+    pub(crate) fn forget_compatibility_credential(
+        &self,
+        credential_ref: &str,
+    ) -> Result<(), &'static str> {
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if state
+            .records
+            .iter()
+            .any(|record| record.credential_ref.as_deref() == Some(credential_ref))
+        {
+            return Err("This credential belongs to a download. Remove the download to forget it.");
+        }
+        self.compat_store
+            .remove(credential_ref)
+            .map_err(|_| "The compatibility credential could not be removed.")?;
+        state
+            .unbound_compatibility_credentials
+            .remove(credential_ref);
+        Ok(())
+    }
+
+    /// Enqueues a file download backed by an opaque sealed `CredentialRef`
+    /// (compatibility FTP/FTPS/SFTP credentials or a browser capture secret).
+    pub(crate) fn enqueue_credential_ref_for(
+        &self,
+        credential_ref: &str,
+        destination: &str,
+        not_before_ms: Option<u64>,
+        checksum: Option<String>,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        let (url, context) = if let Ok((url, compat)) = self.compat_store.load(credential_ref) {
+            let url = validated_compatibility_source(&url)?;
+            fetchpath_core::validate_compatibility_request(&url, &compat)
+                .map_err(|err| err.to_string())?;
+            (
+                url,
+                RequestContext::default()
+                    .with_compatibility(compat)
+                    .with_credential_id(credential_ref.to_owned()),
+            )
+        } else if let Some(secret) = self
+            .browser_store
+            .as_ref()
+            .and_then(|store| store.load_secret(credential_ref).ok())
+        {
+            let url = validated_source(&secret.url)?;
+            let ctx = RequestContext::new(secret.cookie_lines, secret.referer)
+                .map_err(|_| "The stored browser context could not be read.".to_string())?;
+            (url, ctx)
+        } else {
+            return Err("The stored credential reference is missing or cannot be unlocked.".into());
+        };
+        let destination = validated_destination(destination)?;
+        let checksum = match checksum.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let mut record = QueueRecord::new_with_context(
+            url,
+            destination,
+            not_before_ms,
+            Some(credential_ref.to_owned()),
+            context,
+            checksum,
+        );
+        record.apply(origin);
+        let id = record.id.clone();
+        if state
+            .records
+            .iter()
+            .any(|existing| existing.credential_ref.as_deref() == Some(credential_ref))
+        {
+            return Err(
+                "That credential reference is already bound to another download. Register a fresh credential reference for each job."
+                    .into(),
+            );
+        }
+        self.reconcile_locked(&mut state);
+        state.records.push(record);
+        state
+            .unbound_compatibility_credentials
+            .remove(credential_ref);
+        self.reconcile_locked(&mut state);
+        self.save_locked(&mut state)?;
+        Ok(find_record(&state, &id)?.view.clone())
+    }
+
+    /// Enqueues a multi-source / Metalink file download backed by concurrent
+    /// extent striping (FP-153).
+    pub(crate) fn enqueue_multi_source_for(
+        &self,
+        draft: MultiSourceDraft,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        if draft.mirrors.is_empty() {
+            return Err("Add at least one mirror address.".into());
+        }
+        if draft.mirrors.len() > fetchpath_core::MAX_MIRRORS {
+            return Err(format!(
+                "A multi-source download supports at most {} mirrors.",
+                fetchpath_core::MAX_MIRRORS
+            ));
+        }
+        let mut mirrors = Vec::with_capacity(draft.mirrors.len());
+        for mirror in draft.mirrors {
+            let url = validated_source(&mirror.url)?;
+            mirrors.push(PersistedMirror {
+                url,
+                priority: mirror.priority,
+                location: mirror.location,
+            });
+        }
+        let destination = validated_destination(&draft.destination)?;
+        let checksum = match draft.checksum.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let piece_sha256s = draft
+            .piece_sha256s
+            .into_iter()
+            .map(|digest| {
+                normalize_sha256(&digest).ok_or_else(|| {
+                    "Each piece checksum must be a 64-character SHA-256 hex digest.".to_string()
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let spec = MultiSourceSpec {
+            mirrors,
+            expected_bytes: draft.expected_bytes,
+            piece_length: draft.piece_length,
+            piece_sha256s,
+        };
+        let mut record =
+            QueueRecord::new_multi_source(spec, destination, draft.not_before_ms, checksum)?;
+        record.apply(origin);
+        let id = record.id.clone();
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        self.reconcile_locked(&mut state);
+        state.records.push(record);
+        self.reconcile_locked(&mut state);
+        self.save_locked(&mut state)?;
+        Ok(find_record(&state, &id)?.view.clone())
+    }
+
+    /// Parses a local Metalink 4 (`.meta4` / `.metalink`) file under bounded
+    /// XML limits and enqueues the selected entry for concurrent striping (FP-153).
+    pub(crate) fn enqueue_metalink_file_for(
+        &self,
+        source: &Path,
+        destination: &str,
+        file_index: Option<usize>,
+        not_before_ms: Option<u64>,
+        checksum_override: Option<String>,
+        origin: &Origin,
+    ) -> Result<JobSnapshot, String> {
+        if !source.is_absolute() {
+            return Err("Choose a Metalink file by its full path.".into());
+        }
+        let limits = fetchpath_core::ParseLimits::default();
+        let attributes =
+            fs::symlink_metadata(source).map_err(|_| "That Metalink file could not be read.")?;
+        let valid_ext = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.ends_with(".meta4") || lower.ends_with(".metalink")
+            });
+        if !attributes.file_type().is_file()
+            || attributes.len() > limits.max_bytes as u64
+            || !valid_ext
+        {
+            return Err("Choose a regular .meta4 or .metalink file of at most 4 MiB.".into());
+        }
+        let bytes = fs::read(source).map_err(|_| "That Metalink file could not be read.")?;
+        if bytes.len() > limits.max_bytes {
+            return Err("Choose a Metalink file of at most 4 MiB.".into());
+        }
+        let document = fetchpath_core::parse_metalink(&bytes).map_err(|error| error.to_string())?;
+        if document.files.is_empty() {
+            return Err("metalink.malformed: Metalink document contains no files.".into());
+        }
+        let index = file_index.unwrap_or(0);
+        let entry = document.files.get(index).ok_or_else(|| {
+            format!(
+                "metalink.invalid_file_index: file_index {index} is out of range ({} file(s) in document).",
+                document.files.len()
+            )
+        })?;
+        let mut mirrors = Vec::new();
+        for candidate in entry.mirrors_by_priority() {
+            if mirrors.len() >= fetchpath_core::MAX_MIRRORS {
+                break;
+            }
+            if let Ok(valid_url) = validated_source(&candidate.url) {
+                mirrors.push(PersistedMirror {
+                    url: valid_url,
+                    priority: candidate.priority.unwrap_or(100),
+                    location: candidate.location.clone(),
+                });
+            }
+        }
+        if mirrors.is_empty() {
+            return Err(
+                "metalink.no_usable_mirrors: Metalink entry has no supported HTTP or HTTPS mirrors."
+                    .into(),
+            );
+        }
+        let override_sha = match checksum_override.as_deref() {
+            Some(text) => checked_checksum(text)?,
+            None => None,
+        };
+        let meta_sha = entry.expected_sha256().map(str::to_owned);
+        let checksum = match (override_sha, meta_sha) {
+            (Some(supplied), Some(declared)) if supplied != declared => {
+                return Err(
+                    "integrity.checksum_conflict: supplied SHA-256 does not match the Metalink file's SHA-256."
+                        .into(),
+                );
+            }
+            (Some(supplied), _) => Some(supplied),
+            (None, declared) => declared,
+        };
+        let (piece_length, piece_sha256s) = match entry.pieces.as_ref() {
+            Some(pieces) => {
+                let mut hashes = Vec::with_capacity(pieces.piece_count());
+                for idx in 0..pieces.piece_count() {
+                    if let Some(digest) = pieces.piece_hash(idx) {
+                        let mut hex = String::with_capacity(64);
+                        for byte in digest {
+                            use std::fmt::Write as _;
+                            let _ = write!(&mut hex, "{byte:02x}");
+                        }
+                        hashes.push(hex);
+                    }
+                }
+                (Some(pieces.piece_length()), hashes)
+            }
+            None => (None, Vec::new()),
+        };
+        self.enqueue_multi_source_for(
+            MultiSourceDraft {
+                mirrors,
+                destination: destination.to_owned(),
+                not_before_ms,
+                checksum,
+                expected_bytes: entry.size,
+                piece_length,
+                piece_sha256s,
+            },
+            origin,
+        )
     }
 
     pub fn inspect_media(&self, source: &str) -> Result<MediaInspection, String> {
@@ -1458,11 +1865,14 @@ impl Session {
             record.view.source = record.display_url.clone();
             record.restart_url = restartable_url(&url);
             record.live_url = Some(url);
+            record.live_multi_source = None;
+            record.persisted_multi_source = None;
             record.live_context = RequestContext::default();
-            if let Some(credential_ref) = record.credential_ref.take()
-                && let Some(store) = self.browser_store.as_ref()
-            {
-                let _ = store.remove_secret(&credential_ref);
+            if let Some(credential_ref) = record.credential_ref.take() {
+                let _ = self.compat_store.remove(&credential_ref);
+                if let Some(store) = self.browser_store.as_ref() {
+                    let _ = store.remove_secret(&credential_ref);
+                }
             }
         }
         // An unchanged destination keeps an automatic torrent automatic.
@@ -1501,12 +1911,7 @@ impl Session {
                     tools,
                 ))
             } else {
-                JobHandle::File(file_job(
-                    live_url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )?)
+                JobHandle::File(file_job_for_record(record, live_url)?)
             });
             record.not_before_ms = None;
             record.finished_at_ms = None;
@@ -1631,12 +2036,7 @@ impl Session {
             // A recoverable job validates the retained checkpoint against the
             // source before reusing a single byte of it, so a source that
             // changed while paused restarts instead of splicing.
-            record.job = Some(JobHandle::File(file_job(
-                url,
-                record.destination.clone(),
-                record.live_context.clone(),
-                record.view.expected_sha256.as_deref(),
-            )?));
+            record.job = Some(JobHandle::File(file_job_for_record(record, url)?));
         }
         record.view.state = "queued".into();
         record.view.error = None;
@@ -1667,10 +2067,11 @@ impl Session {
                     last_seq: record.durable.last_seq,
                 });
         }
-        if let Some(credential_ref) = record.credential_ref.as_deref()
-            && let Some(store) = self.browser_store.as_ref()
-        {
-            let _ = store.remove_secret(credential_ref);
+        if let Some(credential_ref) = record.credential_ref.as_deref() {
+            let _ = self.compat_store.remove(credential_ref);
+            if let Some(store) = self.browser_store.as_ref() {
+                let _ = store.remove_secret(credential_ref);
+            }
         }
         if let Some(job) = record.job {
             job.cancel();
@@ -1768,14 +2169,9 @@ impl Session {
                     )),
                 // A recoverable job validates any retained checkpoint against
                 // the source before reusing a byte of it.
-                None => file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )
-                .map(JobHandle::File)
-                .map_err(|_| ("failed", UNREADABLE_CHECKSUM, "check_checksum")),
+                None => file_job_for_record(record, url)
+                    .map(JobHandle::File)
+                    .map_err(|_| ("failed", UNREADABLE_CHECKSUM, "check_checksum")),
             },
         };
         match prepared {
@@ -2093,71 +2489,145 @@ impl Session {
     /// best-effort pass, sets the row's flag. Until then the live row still
     /// refuses by path. Returns whether any marker holds for the output.
     fn mark_credentialed_output(&self, record: &mut QueueRecord) -> bool {
-        let destination = std::fs::canonicalize(&record.destination)
-            .unwrap_or_else(|_| record.destination.clone());
-        let Ok(files) = provenance::files_under(&destination) else {
-            return false;
-        };
-        if files.len() == 1 && files[0] == destination {
-            let saved = record
-                .view
-                .observed_sha256
-                .as_deref()
-                .and_then(normalize_sha256)
-                .or_else(|| provenance::hash_file(&destination).ok())
-                .is_some_and(|hash| {
-                    self.provenance
-                        .lock()
-                        .expect("provenance poisoned")
-                        .remember(&hash)
-                        .is_ok()
-                });
-            let streamed = provenance::mark_if_needed(&destination);
-            record.provenance_marked = saved;
-            return saved || streamed;
+        let mut pending = self
+            .provenance_work
+            .lock()
+            .expect("provenance work poisoned");
+        if let Some((identity, worker)) = pending.get(&record.id) {
+            let matches = identity.matches(record);
+            if matches && !worker.is_finished() {
+                return false;
+            }
+            let (_, worker) = pending.remove(&record.id).expect("pending worker");
+            if matches && let Ok((marked, holds)) = worker.join() {
+                record.provenance_marked = marked && holds;
+                return holds;
+            }
         }
-        // A torrent's folder has no single hash, so each file carries the
-        // stream. One pass: a volume that refuses streams would otherwise be
-        // retried at every reconcile. The path stays refused through the row.
-        // Every file is tried, not just until one succeeds.
-        let marked: Vec<bool> = files
-            .iter()
-            .map(|file| provenance::mark_if_needed(file))
-            .collect();
-        let streamed = marked.contains(&true);
-        record.provenance_marked = true;
-        streamed
+        if pending.len() >= 2 {
+            return false;
+        }
+        let identity = OutputIdentity::of(record);
+        let path = identity.destination.clone();
+        let observed = identity.observed_sha256.clone();
+        let provenance = Arc::clone(&self.provenance);
+        let wake = Arc::clone(&self.wake);
+        let worker = std::thread::spawn(move || {
+            let result = provenance::mark_output(&path, observed.as_deref(), &provenance);
+            wake.notify();
+            result
+        });
+        pending.insert(record.id.clone(), (identity, worker));
+        false
+    }
+
+    /// Directory creation is a bounded preflight off the queue lock. A job
+    /// stays queued until preparation completes and still obeys scheduling.
+    fn directory_ready(&self, parent: &Path, limit: usize) -> bool {
+        if parent.is_dir() {
+            return true;
+        }
+        let mut pending = self.directory_work.lock().expect("directory work poisoned");
+        if let Some(worker) = pending.get(parent) {
+            if !worker.is_finished() {
+                return false;
+            }
+            let worker = pending.remove(parent).expect("directory worker");
+            let _ = worker.join();
+            return true;
+        }
+        pending.retain(|_, worker| !worker.is_finished());
+        if pending.len() >= limit {
+            return false;
+        }
+        let path = parent.to_path_buf();
+        let wake = Arc::clone(&self.wake);
+        pending.insert(
+            parent.to_path_buf(),
+            std::thread::spawn(move || {
+                let _ = fs::create_dir_all(path);
+                wake.notify();
+            }),
+        );
+        false
     }
 
     /// Makes sure a finished credentialed job's output carries a marker
     /// before its row is removed (contract D8, FP-121). A job that is public,
     /// not finished, or already marked needs nothing.
     pub(crate) fn ensure_output_marked(&self, job_id: &str) -> Result<(), String> {
-        let mut state = self.inner.lock().expect("desktop jobs poisoned");
-        let Some(record) = state.records.iter_mut().find(|record| record.id == job_id) else {
-            return Ok(());
+        let identity = {
+            let state = self.inner.lock().expect("desktop jobs poisoned");
+            let Some(record) = state.records.iter().find(|record| record.id == job_id) else {
+                return Ok(());
+            };
+            if !needs_output_marker(record) {
+                return Ok(());
+            }
+            OutputIdentity::of(record)
         };
-        if record.view.state != "completed"
-            || record.provenance_marked
-            || (record.public_origin
-                && !record
-                    .restart_url
-                    .as_deref()
-                    .is_some_and(policy::has_userinfo))
-        {
-            return Ok(());
-        }
-        if self.mark_credentialed_output(record) {
+        if self.mark_current_output(job_id, &identity)?.1 {
             Ok(())
         } else {
-            Err("This download's file could not be marked as coming from a login, so it was                  not removed from the list. Try again."
-                .into())
+            Err("This download's file could not be marked as coming from a login, so it was not removed from the list. Try again.".into())
         }
+    }
+
+    fn mark_current_output(
+        &self,
+        job_id: &str,
+        identity: &OutputIdentity,
+    ) -> Result<(bool, bool), String> {
+        let result @ (marked, holds) = provenance::mark_output(
+            &identity.destination,
+            identity.observed_sha256.as_deref(),
+            &self.provenance,
+        );
+        let mut state = self.inner.lock().expect("desktop jobs poisoned");
+        if let Some(record) = state.records.iter_mut().find(|r| r.id == job_id) {
+            if !identity.matches(record) {
+                return Err(
+                    "This download changed while its output was being marked. Try again.".into(),
+                );
+            }
+            record.provenance_marked |= marked && holds;
+        }
+        Ok(result)
     }
 
     /// True when these bytes are those of a credentialed output (contract D8,
     /// FP-121), whatever the file is now called or where it sits.
     pub(crate) fn is_credentialed_content(&self, sha256: &str) -> bool {
+        let pending = {
+            let state = self.inner.lock().expect("desktop jobs poisoned");
+            let mut unresolved = Vec::new();
+            for record in state
+                .records
+                .iter()
+                .filter(|record| needs_output_marker(record))
+            {
+                match record.view.observed_sha256.as_deref() {
+                    Some(hash) if hash.eq_ignore_ascii_case(sha256) => return true,
+                    Some(_) => {}
+                    None => unresolved.push((record.id.clone(), OutputIdentity::of(record))),
+                }
+            }
+            unresolved
+        };
+        for (id, identity) in pending {
+            match identity.destination.try_exists() {
+                Ok(false) => continue,
+                Err(_) => return true,
+                Ok(true) => {}
+            }
+            if !self
+                .mark_current_output(&id, &identity)
+                .is_ok_and(|(marked, holds)| marked && holds)
+                && !matches!(identity.destination.try_exists(), Ok(false))
+            {
+                return true;
+            }
+        }
         self.provenance
             .lock()
             .expect("provenance poisoned")
@@ -2492,14 +2962,7 @@ impl Session {
                         ))
                     })
                 } else {
-                    file_job(
-                        url,
-                        record.destination.clone(),
-                        record.live_context.clone(),
-                        record.view.expected_sha256.as_deref(),
-                    )
-                    .ok()
-                    .map(JobHandle::File)
+                    file_job_for_record(record, url).ok().map(JobHandle::File)
                 };
                 record.view.state = if record.not_before_ms.is_some_and(|due| due > now_ms()) {
                     "scheduled".into()
@@ -2523,23 +2986,26 @@ impl Session {
         }
         let settings = self.settings();
         let max_active = settings.max_active_downloads;
+        self.provenance_work
+            .lock()
+            .expect("provenance work poisoned")
+            .retain(|id, (identity, _)| {
+                state.records.iter().any(|record| {
+                    record.id == *id && identity.matches(record) && needs_output_marker(record)
+                })
+            });
         for record in &mut state.records {
             refresh_record(record);
-            if record.view.state == "completed"
-                && !record.provenance_marked
-                && !(record.public_origin
-                    && !record
-                        .restart_url
-                        .as_deref()
-                        .is_some_and(policy::has_userinfo))
-            {
+            if needs_output_marker(record) {
                 self.mark_credentialed_output(record);
             }
             if record.view.state == "completed"
                 && let Some(credential_ref) = record.credential_ref.take()
-                && let Some(store) = self.browser_store.as_ref()
             {
-                let _ = store.remove_secret(&credential_ref);
+                let _ = self.compat_store.remove(&credential_ref);
+                if let Some(store) = self.browser_store.as_ref() {
+                    let _ = store.remove_secret(&credential_ref);
+                }
             }
         }
         // A download being stopped at the disk reserve reads as waiting for
@@ -2551,6 +3017,7 @@ impl Session {
         }
         self.stop_below_reserve(state, &settings);
         self.stop_oversize_agent_jobs(state);
+        drop_stale_retry_times(&mut state.records, now_ms());
         if settings.auto_retry {
             self.schedule_automatic_retries(state, &settings);
         }
@@ -2665,6 +3132,15 @@ impl Session {
                     continue;
                 }
             }
+            // Prepare a file's folder after approval and before reserving disk space.
+            if (matches!(record.job, Some(JobHandle::File(_)))
+                || (record.job.is_none() && record.live_url.is_some()))
+                && let Some(parent) = record.destination.parent()
+                && !parent.as_os_str().is_empty()
+                && !self.directory_ready(parent, max_active)
+            {
+                continue;
+            }
             // The disk reserve (FP-101): a download starts only when its
             // drive has room for what it still needs above the reserve,
             // after what running downloads there still need. Otherwise it
@@ -2701,12 +3177,7 @@ impl Session {
                     record.view.action = Some("edit_link".into());
                     continue;
                 };
-                match file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                ) {
+                match file_job_for_record(record, url) {
                     Ok(job) => record.job = Some(JobHandle::File(job)),
                     Err(message) => {
                         record.view.waiting_for_space = false;
@@ -2771,18 +3242,22 @@ impl Session {
                 {
                     let _ = file.limit_connections(connections as usize);
                 }
-                // A download into a folder that does not exist yet, such as
-                // a repository's subfolder, gets it as it starts: after any
-                // approval, never while it waits for one.
-                if let Some(parent) = record.destination.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    let _ = fs::create_dir_all(parent);
-                }
                 if !matches!(record.principal, Principal::Agent(_))
                     && let Some(root) = self.cache_root.lock().expect("cache poisoned").clone()
                 {
-                    let _ = file.use_cache(root, Self::cache_config(&settings));
+                    let config = Self::cache_config(&settings);
+                    if record.principal.is_user()
+                        && record.public_origin
+                        && record.live_multi_source.is_none()
+                        && let Some(reference) =
+                            record.live_url.as_deref().and_then(xet::pinned_file)
+                    {
+                        let xet_root = root.clone();
+                        let _ = file.use_materializer(move |request, staging| {
+                            xet::try_pinned_file(&reference, request, staging, &xet_root, config)
+                        });
+                    }
+                    let _ = file.use_cache(root, config);
                 }
                 // Paired devices are asked for the person's and the browser's
                 // checksum-verified downloads only, like the cache.
@@ -2824,11 +3299,6 @@ impl Session {
     fn schedule_automatic_retries(&self, state: &mut QueueState, settings: &Settings) {
         let now = now_ms();
         for record in &mut state.records {
-            let due = record.retry_at_ms.is_some_and(|due| due <= now);
-            if due && record.view.state == "scheduled" {
-                record.retry_at_ms = None;
-                continue;
-            }
             if record.view.state != "failed"
                 || record.attempt >= settings.auto_retry_max_attempts
                 || record.retry_at_ms.is_some()
@@ -2866,14 +3336,7 @@ impl Session {
                     tools,
                 )))
             } else {
-                file_job(
-                    url,
-                    record.destination.clone(),
-                    record.live_context.clone(),
-                    record.view.expected_sha256.as_deref(),
-                )
-                .ok()
-                .map(JobHandle::File)
+                file_job_for_record(record, url).ok().map(JobHandle::File)
             };
             record.not_before_ms = Some(due_at);
             record.retry_at_ms = Some(due_at);
@@ -2964,99 +3427,73 @@ impl Session {
             return Ok(());
         }
         durable.derive_events(&mut state.records, now_ms());
-        durable.prune_ledger(now_ms());
         self.write_locked(state, &mut durable)
     }
 
     /// Writes the queue and engine state, then hands the committed events to
     /// subscribers. Events are never shown before they are on disk.
     ///
-    /// Ordering: the engine file (ledger and events, tagged with the new
-    /// generation) is written first and the queue file, which names that
-    /// generation, second. The queue file's rename is the commit point: until
-    /// it happens, a load discards the new generation's entries.
+    /// SQLite COMMIT publishes records, retained events, ledger entries, and
+    /// generation metadata together. Subscribers receive events only afterward.
     fn write_locked(&self, state: &QueueState, durable: &mut Durable) -> Result<(), String> {
         // The last line of defense: a newer build's queue is never written
         // over, whatever path got here.
-        if let Some(reason) = &self.read_only {
-            return Err(reason.clone());
+        if let Some(reason) = self.read_only() {
+            return Err(reason.to_owned());
         }
+        let cutoff = durable::ledger_cutoff(now_ms());
         if let Some(path) = self.state_path.as_ref() {
+            let mut engine = durable.engine.clone();
+            engine.prune_ledger(cutoff);
+            engine.schema_version = ENGINE_SCHEMA_VERSION;
             if durable.engine_changed {
-                let mut engine = durable.engine.clone();
-                engine.schema_version = ENGINE_SCHEMA_VERSION;
                 engine.generation = durable.pending_generation();
-                let engine_path = path.with_file_name(ENGINE_FILE);
-                write_json_atomically(&engine_path, &engine).map_err(|error| {
+            }
+            durable
+                .store
+                .as_mut()
+                .ok_or("Queue store unavailable")?
+                .commit(state, &engine, cutoff)
+                .map_err(|error| {
                     format!(
-                        "Could not save the engine journal at {}: {error}",
-                        engine_path.display()
+                        "Could not save download history at {}: {error}",
+                        path.display()
                     )
                 })?;
-                durable.engine.generation = engine.generation;
-                durable.engine_changed = false;
-            }
-            write_queue(
-                path,
-                state,
-                durable.engine.generation,
-                durable.engine.cursor,
-            )
-            .map_err(|error| {
-                format!(
-                    "Could not save download history at {}: {error}",
-                    path.display()
-                )
-            })?;
+            durable.engine.generation = engine.generation;
+            durable.engine.ledger = engine.ledger;
+            durable.engine_changed = false;
             let mut retired = self
                 .retired_torrent_metadata
                 .lock()
                 .expect("torrent cleanup poisoned");
             if !retired.is_empty() {
-                // The previous queue remains as a recovery backup. Do not
-                // remove metadata it still names; the next successful save
-                // rotates that reference away.
-                let backup_refs = match fs::read(path.with_extension("json.bak")) {
-                    Ok(bytes) => {
-                        serde_json::from_slice::<PersistedQueue>(&bytes)
-                            .ok()
-                            .map(|queue| {
-                                queue
-                                    .records
-                                    .into_iter()
-                                    .filter(|record| record.torrent_metadata_sha256.is_some())
-                                    .map(|record| record.id)
-                                    .collect::<HashSet<_>>()
-                            })
+                retired.retain(|snapshot| {
+                    let id = snapshot
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or_default();
+                    if state
+                        .records
+                        .iter()
+                        .any(|record| record.id == id && record.torrent_metadata_sha256.is_some())
+                    {
+                        return true;
                     }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => Some(HashSet::new()),
-                    Err(_) => None,
-                };
-                if let Some(backup_refs) = backup_refs {
-                    retired.retain(|snapshot| {
-                        let id = snapshot
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .unwrap_or_default();
-                        if backup_refs.contains(id)
-                            || state.records.iter().any(|record| {
-                                record.id == id && record.torrent_metadata_sha256.is_some()
-                            })
-                        {
-                            return true;
-                        }
-                        match fs::remove_file(snapshot) {
-                            Ok(()) => false,
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                            Err(_) => true,
-                        }
-                    });
-                }
+                    match fs::remove_file(snapshot) {
+                        Ok(()) => false,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                        Err(_) => true,
+                    }
+                });
             }
-        } else if durable.engine_changed {
-            // Nothing to write to: everything in memory counts as committed.
-            durable.engine.generation = durable.pending_generation();
-            durable.engine_changed = false;
+        } else {
+            durable.engine.prune_ledger(cutoff);
+            if durable.engine_changed {
+                // Nothing to write to: everything in memory counts as committed.
+                durable.engine.generation = durable.pending_generation();
+                durable.engine_changed = false;
+            }
         }
         // Publication recovery evidence outlives the helper. Only the queue
         // commit above makes the completed row and its final path durable.

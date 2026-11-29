@@ -1,14 +1,9 @@
 //! The durable side of the engine (FP-051): the command ledger, the retained
 //! event log and the per-job revision and sequence counters.
 //!
-//! The ledger and events are saved in `engine-v1.json`, beside the queue.
-//! Every entry and event carries the generation of the commit that added it,
-//! and the queue file records the generation it committed. A commit that adds
-//! engine data writes the engine file first and the queue file second, so on
-//! load anything newer than the queue's generation belongs to a change that
-//! never committed and is discarded. A command's change, its ledger entry and
-//! its events therefore commit together or not at all, while a save that
-//! adds no events rewrites only the small queue file, as before.
+//! Queue rows, ledger entries, events, and commit metadata share one SQLite
+//! transaction. Generation counters remain part of the JSON migration and
+//! in-memory pending-event protocol; publication follows successful COMMIT.
 
 use crate::engine::Subscriber;
 use crate::{QueueRecord, wire};
@@ -30,6 +25,10 @@ pub(crate) const MAX_FUTURE_SKEW_MS: i64 = 2 * 60 * 1_000;
 /// can still be accepted once its entry could have been purged (contract §5).
 pub(crate) const LEDGER_RETENTION_MS: i64 = MAX_COMMAND_AGE_MS + MAX_FUTURE_SKEW_MS;
 
+pub(crate) fn ledger_cutoff(now_ms: u64) -> i64 {
+    now_ms as i64 - LEDGER_RETENTION_MS
+}
+
 /// The engine file's contents.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +47,12 @@ pub(crate) struct DurableEngine {
 }
 
 impl DurableEngine {
+    /// Drops ledger entries past their retention.
+    pub fn prune_ledger(&mut self, cutoff: i64) {
+        self.ledger
+            .retain(|entry| entry.received_at_ms as i64 >= cutoff);
+    }
+
     /// Keeps only what the queue file committed: entries and events of a
     /// later generation belong to a change whose queue write never happened.
     ///
@@ -155,7 +160,7 @@ pub(crate) struct Reported {
 
 /// Saved with each record; omitted while unused, so a 0.1.0 record reads and
 /// writes back unchanged.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordDurable {
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -185,6 +190,7 @@ pub(crate) struct Correlating {
 /// In-memory engine state, locked after the queue lock and never before it.
 #[derive(Default)]
 pub(crate) struct Durable {
+    pub store: Option<crate::persist::Store>,
     pub engine: DurableEngine,
     /// While a ledgered command runs, saves only mark the state dirty; the
     /// command's own commit then writes everything at once.
@@ -367,14 +373,6 @@ impl Durable {
             }
             record.durable.reported = Some(current);
         }
-    }
-
-    /// Drops ledger entries past their retention.
-    pub fn prune_ledger(&mut self, now_ms: u64) {
-        let now = now_ms as i64;
-        self.engine
-            .ledger
-            .retain(|entry| now - (entry.received_at_ms as i64) <= LEDGER_RETENTION_MS);
     }
 
     /// Hands committed events to subscribers after a successful write.

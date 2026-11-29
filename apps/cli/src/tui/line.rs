@@ -756,7 +756,7 @@ fn execute(
                 if number > 0 {
                     reply.say(Tone::Normal, "");
                 }
-                for line in queue::job_lines(job) {
+                for line in queue::listed_job_lines(engine, job) {
                     reply.say(Tone::Normal, line);
                 }
             }
@@ -961,7 +961,7 @@ fn execute(
                 ),
             );
             if let Some(reason) = status.queue_read_only {
-                reply.say(Tone::Bad, reason.message);
+                reply.say(Tone::Bad, client::error_message(&reason));
             }
             if let Some(notice) = status.inbox_notice {
                 reply.say(Tone::Bad, notice);
@@ -1037,7 +1037,7 @@ fn add(
         // A repository is queued file by file at once, pinned to one commit;
         // there is nothing to choose on a card.
         if queue::is_repository_link(link) {
-            match queue::queue_repository(engine, link, parsed.to.as_deref(), at) {
+            match queue::queue_repository(engine, link, parsed.to.as_deref(), at, None) {
                 Ok((repository, folder, jobs)) => {
                     for line in queue::repository_lines(&repository, &folder, &jobs) {
                         reply.say(Tone::Normal, line);

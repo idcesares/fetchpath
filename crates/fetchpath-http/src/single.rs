@@ -2,7 +2,10 @@
 //! downloads and piece repair. Keeps all libcurl FFI strictly inside
 //! `fetchpath-http`.
 
-use super::{ProtocolCapabilities, ProtocolDecision, RequestContext, configure, decide_protocol};
+use super::{
+    ProtocolCapabilities, ProtocolDecision, RequestContext, configure, decide_protocol,
+    request_headers,
+};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -44,6 +47,14 @@ where
     let mut easy = curl::easy::Easy::new();
     configure(&mut easy, url, context, &decision)
         .map_err(|error| SingleTransferError::Protocol(error.to_string()))?;
+    // Callers such as the Xet CAS client pass an Authorization header here;
+    // without this the request went out unauthenticated.
+    if !context.custom_headers.is_empty() {
+        let headers = request_headers(None, true, &context.custom_headers)
+            .map_err(|error| SingleTransferError::Protocol(error.to_string()))?;
+        easy.http_headers(headers)
+            .map_err(|error| SingleTransferError::Protocol(error.to_string()))?;
+    }
     easy.buffer_size(buffer_bytes)
         .map_err(|error| SingleTransferError::Protocol(error.to_string()))?;
     // A hard ceiling inside libcurl, so a mirror that stalls cannot hold the

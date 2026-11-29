@@ -29,6 +29,7 @@ pub struct Board<'a> {
     pub first: usize,
     /// The chosen download's ranges in flight, when asked.
     pub segments: Option<&'a [Segment]>,
+    pub hub_transfer: Option<fetchpath_protocol::model::HubTransfer>,
     /// Speed a second for the last minute, oldest first.
     pub speeds: &'a [Option<u64>],
     pub glyphs: &'a Glyphs,
@@ -321,6 +322,9 @@ impl Board<'_> {
             lines.push(field("Progress", &progress));
         }
         lines.push(field("From", &job.source_display));
+        if let Some(transfer) = self.hub_transfer {
+            lines.push(field("Hub", crate::queue::hub_transfer_label(transfer)));
+        }
         lines.push(field(
             "To",
             job.destination.as_deref().unwrap_or("not chosen yet"),
@@ -576,6 +580,7 @@ mod tests {
             selected: 0,
             first: 0,
             segments: Some(&SEGMENTS),
+            hub_transfer: None,
             speeds: &speeds,
             glyphs,
             tick: 0,
@@ -681,6 +686,7 @@ mod tests {
             selected: 1,
             first: 0,
             segments: None,
+            hub_transfer: None,
             speeds: &[],
             glyphs: &ASCII,
             tick: 0,
@@ -712,6 +718,7 @@ mod tests {
             selected: 1,
             first: 0,
             segments: None,
+            hub_transfer: None,
             speeds: &[],
             glyphs: &ASCII,
             tick: 0,
@@ -741,6 +748,7 @@ mod tests {
             selected: 0,
             first: 0,
             segments: None,
+            hub_transfer: None,
             speeds: &[],
             glyphs: &ASCII,
             tick: 0,

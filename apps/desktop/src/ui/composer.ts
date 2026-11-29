@@ -61,6 +61,7 @@ export interface ComposerContext {
   hasToolsStatus(): boolean;
   refreshToolsStatus(): Promise<void>;
   hasBlockingModalOpen(): boolean;
+  canChangeQueue(): boolean;
   onSubmitted(count: number): Promise<void>;
   onDialogClose(): void;
 }
@@ -74,6 +75,7 @@ export interface Composer {
   beginChecksumEdit(job: JobSnapshot): void;
   showNotice(message: string): void;
   renderPreview(): void;
+  setWritable(writable: boolean): void;
   reanalyzeIfReady(wasReady: boolean, ready: boolean): void;
 }
 
@@ -91,6 +93,21 @@ const FILE_EXTENSIONS = new Set([
 ]);
 
 type LinkKind = "file" | "media" | "torrent" | "unknown";
+
+function compatibilityScheme(url: string): string | undefined {
+  return /^(ftp|ftps|sftp):/i.exec(url)?.[1].toLowerCase();
+}
+
+function hasUserInfo(url: string): boolean {
+  // Include an empty user-info prefix, which URL normalizes away.
+  if (/^[a-z][\w+.-]*:\/{2}[^/?#\\]*@/i.test(url)) return true;
+  try {
+    const parsed = new URL(url);
+    return Boolean(parsed.username || parsed.password);
+  } catch {
+    return false;
+  }
+}
 
 function classifyLink(value: string): LinkKind {
   if (/^magnet:\?/i.test(value.trim())) return "torrent";
@@ -150,6 +167,26 @@ export function createComposer(ctx: ComposerContext): Composer {
   const previewCount = required<HTMLElement>("preview-count");
   const previewList = required<HTMLOListElement>("preview-list");
   const kindChooser = required<HTMLFieldSetElement>("download-kind");
+  const fileSourceOptions = required<HTMLElement>("file-source-options");
+  const fileSource = required<HTMLSelectElement>("file-source");
+  const linkFields = required<HTMLElement>("link-fields");
+  const linkHint = required<HTMLElement>("url-hint");
+  const defaultLinkHint = linkHint.innerHTML;
+  const metalinkOptions = required<HTMLElement>("metalink-options");
+  const metalinkPath = required<HTMLInputElement>("metalink-path");
+  const compatibilityOptions = required<HTMLElement>("compatibility-options");
+  const compatAuth = required<HTMLSelectElement>("compat-auth");
+  const compatSignIn = required<HTMLElement>("compat-signin");
+  const compatUser = required<HTMLInputElement>("compat-user");
+  const compatPasswordGroup = required<HTMLElement>("compat-password-group");
+  const compatPassword = required<HTMLInputElement>("compat-password");
+  const compatKeyGroup = required<HTMLElement>("compat-key-group");
+  const compatKey = required<HTMLInputElement>("compat-key");
+  const compatPassphrase = required<HTMLInputElement>("compat-passphrase");
+  const compatCaGroup = required<HTMLElement>("compat-ca-group");
+  const compatCa = required<HTMLInputElement>("compat-ca");
+  const compatHostsGroup = required<HTMLElement>("compat-hosts-group");
+  const compatHosts = required<HTMLInputElement>("compat-hosts");
   const mediaOptions = required<HTMLElement>("media-options");
   const torrentOptions = required<HTMLElement>("torrent-options");
   const torrentDiscovery = required<HTMLInputElement>("torrent-discovery");
@@ -178,6 +215,8 @@ export function createComposer(ctx: ComposerContext): Composer {
   let analyzedUrl = "";
   let repository: RepositoryView | null = null;
   let repositoryUrl = "";
+  let submitting = false;
+  let credentialAddress: string | undefined;
 
   function parseUrls(): string[] {
     return urlInput.value
@@ -189,6 +228,94 @@ export function createComposer(ctx: ComposerContext): Composer {
   function downloadKind(): "file" | "media" | "torrent" {
     const value = form.querySelector<HTMLInputElement>('input[name="download-kind"]:checked')?.value;
     return value === "media" || value === "torrent" ? value : "file";
+  }
+
+  function sourceMode(): string {
+    return downloadKind() === "file" && !editingJobId ? fileSource.value : "links";
+  }
+
+  function clearSignIn(): void {
+    compatUser.value = "";
+    compatPassword.value = "";
+    compatPassphrase.value = "";
+    compatKey.value = "";
+    compatCa.value = "";
+    compatHosts.value = "";
+  }
+
+  function renderSourceFields(): void {
+    const mode = sourceMode();
+    const isFile = downloadKind() === "file" && !editingJobId;
+    fileSourceOptions.hidden = !isFile;
+    metalinkOptions.hidden = mode !== "metalink";
+    linkFields.hidden = mode === "metalink";
+    urlInput.required = mode !== "metalink" && !editingChecksum;
+    if (mode === "mirrors") {
+      linkHint.textContent = "Enter at least two HTTP or HTTPS links that point to the same file.";
+    } else if (linkHint.innerHTML !== defaultLinkHint) {
+      linkHint.innerHTML = defaultLinkHint;
+    }
+    const urls = parseUrls();
+    const scheme = isFile && mode === "links" && urls.length === 1 && !hasUserInfo(urls[0])
+      ? compatibilityScheme(urls[0])
+      : undefined;
+    const sftp = scheme === "sftp";
+    const nextAddress = scheme ? urls[0] : undefined;
+    if (nextAddress !== credentialAddress) {
+      clearSignIn();
+      compatAuth.value = sftp ? "password" : "";
+      credentialAddress = nextAddress;
+    }
+    compatibilityOptions.hidden = !scheme;
+    compatAuth.options[0].disabled = sftp;
+    compatAuth.options[2].disabled = !sftp;
+    compatSignIn.hidden = !compatAuth.value;
+    compatPasswordGroup.hidden = compatAuth.value !== "password";
+    compatKeyGroup.hidden = compatAuth.value !== "ssh_key";
+    compatCaGroup.hidden = scheme !== "ftps";
+    compatHostsGroup.hidden = !sftp;
+  }
+
+  async function submitFileSource(draft: JobDraft): Promise<void> {
+    const { destination, notBeforeMs, checksum } = draft;
+    const options = { destination, notBeforeMs, checksum };
+    if (sourceMode() === "metalink") {
+      await invoke("start_file_download", { options, source: { type: "metalink", path: metalinkPath.value } });
+      return;
+    }
+    if (sourceMode() === "mirrors") {
+      const urls = parseUrls();
+      if (urls.length < 2 || !urls.every((url) => /^https?:\/\//i.test(url))) {
+        throw new Error("Enter at least two HTTP or HTTPS mirror addresses for the same file.");
+      }
+      await invoke("start_file_download", { options, source: { type: "mirrors", urls } });
+      return;
+    }
+    const scheme = compatibilityScheme(draft.url);
+    if (!scheme || parseUrls().length !== 1 || downloadKind() !== "file") {
+      throw new Error("Add FTP, FTPS or SFTP links one at a time under File or batch.");
+    }
+    const username = compatUser.value;
+    if (compatAuth.value && !username.trim()) throw new Error("Enter the server user name.");
+    if (scheme === "sftp" && !compatHosts.value) throw new Error("Choose a trusted known_hosts file for this SFTP server.");
+    if (compatAuth.value === "ssh_key" && !compatKey.value) throw new Error("Choose an SSH private key.");
+    const authentication = compatAuth.value === "password"
+      ? { type: "password", username, password: compatPassword.value }
+      : compatAuth.value === "ssh_key"
+        ? { type: "ssh_key", username, private_key: compatKey.value, passphrase: compatPassphrase.value || null }
+        : null;
+    compatPassword.value = "";
+    compatPassphrase.value = "";
+    await invoke("start_file_download", {
+      options,
+      source: {
+        type: "compatibility",
+        url: draft.url,
+        authentication,
+        tls_ca: scheme === "ftps" ? compatCa.value || null : null,
+        known_hosts: scheme === "sftp" ? compatHosts.value : null,
+      },
+    });
   }
 
   function selectedMediaVariant(): MediaVariant | null {
@@ -264,7 +391,7 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function suggestDestination(): void {
-    if (!destinationIsSuggested || downloadKind() !== "file") return;
+    if (!destinationIsSuggested || downloadKind() !== "file" || sourceMode() === "metalink") return;
     const first = parseUrls()[0];
     if (!first) {
       destinationInput.value = "";
@@ -276,9 +403,9 @@ export function createComposer(ctx: ComposerContext): Composer {
     } catch {
       return;
     }
-    if (!parsed.protocol) return;
+    if (!parsed.protocol || hasUserInfo(first)) return;
     // A repository goes in a folder named after it inside this one.
-    if (isRepositoryLink(first)) {
+    if (sourceMode() === "links" && isRepositoryLink(first)) {
       destinationInput.value = ruleFolder ?? ctx.defaultDestinationDir() ?? "";
       return;
     }
@@ -286,13 +413,14 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function buildDrafts(): JobDraft[] {
-    const urls = parseUrls();
+    const mode = sourceMode();
+    const urls = mode === "metalink" ? [metalinkPath.value].filter(Boolean) : parseUrls();
     const baseDestination = destinationInput.value.trim();
     // An empty destination is only valid for a torrent: the engine chooses.
     if (!urls.length || (!baseDestination && downloadKind() !== "torrent")) return [];
     const notBeforeMs = scheduleInput.value ? new Date(scheduleInput.value).getTime() : null;
     const used = new Set<string>();
-    return urls.map((url, index) => {
+    return (mode === "mirrors" ? urls.slice(0, 1) : urls).map((url, index) => {
       let destination = index === 0 ? baseDestination : siblingDestination(baseDestination, suggestedFilename(url));
       destination = uniqueDestination(destination, used);
       used.add(destination.toLocaleLowerCase());
@@ -302,6 +430,7 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function renderPreview(): void {
+    renderSourceFields();
     const drafts = buildDrafts();
     // Single links already display their filename and URL directly in the form;
     // reserve Batch preview for 2+ links so the common single-link path stays crisp.
@@ -314,13 +443,13 @@ export function createComposer(ctx: ComposerContext): Composer {
         const name = document.createElement("strong");
         name.textContent = draft.destination ? filename(draft.destination) : "Default download folder";
         const source = document.createElement("span");
-        source.textContent = redactedSource(draft.url);
+        source.textContent = hasUserInfo(draft.url) ? "Address contains sign-in details" : redactedSource(draft.url);
         item.append(name, source);
         previewList.append(item);
       }
     }
     const waitingMedia = inspectingMedia && downloadKind() === "media";
-    startButton.disabled = waitingMedia;
+    startButton.disabled = waitingMedia || submitting || !ctx.canChangeQueue();
     startButton.textContent = waitingMedia
       ? "Inspecting…"
       : editingJobId
@@ -452,6 +581,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     const urls = parseUrls();
     if (editingJobId || urls.length !== 1) return;
     const url = urls[0];
+    if (sourceMode() !== "links" || compatibilityScheme(url) || hasUserInfo(url)) return;
     if (url === analyzedUrl) return;
     analyzedUrl = url;
     if (isRepositoryLink(url)) {
@@ -533,7 +663,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     const first = parseUrls()[0] ?? "";
     if (first === advisedUrl) return;
     advisedUrl = first;
-    if (!first || editingJobId) {
+    if (!first || editingJobId || sourceMode() !== "links" || hasUserInfo(first) || compatibilityScheme(first)) {
       showRuleAdvice(null);
       return;
     }
@@ -580,6 +710,7 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function setComposerAvailability(available: boolean, label?: string): void {
+    submitting = !available;
     // Disabling the control that was activated would drop focus to the document
     // body, so the focused element is remembered and restored around the work.
     if (!available && form.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
@@ -601,7 +732,9 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function openComposer(prefill?: string): void {
+    if (!ctx.canChangeQueue()) return;
     if (prefill !== undefined) {
+      fileSource.value = "links";
       if (!editingJobId) {
         kindChosenByPerson = false;
         destinationIsSuggested = true;
@@ -609,12 +742,14 @@ export function createComposer(ctx: ComposerContext): Composer {
       }
       urlInput.dispatchEvent(new Event("input"));
     }
-    if (!addDialog.open) dialogs.openDialog(addDialog, urlInput);
-    else urlInput.focus();
-    urlInput.select();
+    const focus = sourceMode() === "metalink" ? required<HTMLButtonElement>("metalink-pick") : urlInput;
+    if (!addDialog.open) dialogs.openDialog(addDialog, focus);
+    else focus.focus();
+    if (focus === urlInput) urlInput.select();
   }
 
   function beginEdit(job: JobSnapshot): void {
+    if (!ctx.canChangeQueue()) return;
     editingJobId = job.jobId;
     editingChecksum = false;
     urlInput.required = true;
@@ -637,6 +772,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     // Kept, so refreshing a link never silently drops its check.
     checksumInput.value = job.expectedSha256 ?? "";
     startButton.textContent = "Save and retry";
+    renderSourceFields();
     clearFormError();
     showNotice("Paste a refreshed address. Private query values are never restored from history.");
     openComposer();
@@ -660,6 +796,9 @@ export function createComposer(ctx: ComposerContext): Composer {
     addDialog.close();
   });
   addDialog.addEventListener("close", () => {
+    clearSignIn();
+    credentialAddress = undefined;
+    renderSourceFields();
     // A half-made correction is not kept: reopening starts a new download.
     if (editingJobId) clearComposer();
     // The draft and its error stay in the dialog for next time, but an alert
@@ -678,7 +817,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     if (target?.closest("input, textarea, select, [contenteditable]")) return;
     if (ctx.hasBlockingModalOpen()) return;
     const text = event.clipboardData?.getData("text")?.trim() ?? "";
-    const links = text.split(/\s+/).filter((part) => /^(?:https?:\/\/|magnet:\?|hf:\/\/)/i.test(part));
+    const links = text.split(/\s+/).filter((part) => /^(?:(?:https?|ftp|ftps|sftp|hf):\/\/|magnet:\?)/i.test(part));
     if (!links.length) return;
     event.preventDefault();
     openComposer(links.join("\n"));
@@ -700,7 +839,7 @@ export function createComposer(ctx: ComposerContext): Composer {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith("#"))
-      .filter((line) => /^(?:https?:\/\/|magnet:\?|hf:\/\/)/i.test(line));
+      .filter((line) => /^(?:(?:https?|ftp|ftps|sftp|hf):\/\/|magnet:\?)/i.test(line));
   }
 
   window.addEventListener("dragenter", (event) => {
@@ -807,11 +946,60 @@ export function createComposer(ctx: ComposerContext): Composer {
     }
   });
 
+  fileSource.addEventListener("change", () => {
+    clearFormError();
+    clearNotice();
+    advisedUrl = "";
+    analyzedUrl = "";
+    ruleFolder = null;
+    showRuleAdvice(null);
+    repositoryUrl = "";
+    showRepository(null);
+    if (sourceMode() === "metalink" && destinationIsSuggested) destinationInput.value = "";
+    else if (sourceMode() !== "metalink") suggestDestination();
+    renderPreview();
+    if (sourceMode() === "links") {
+      void analyzeLink();
+      void adviseRules();
+    }
+  });
+
+  compatAuth.addEventListener("change", () => {
+    compatPassword.value = "";
+    compatPassphrase.value = "";
+    renderSourceFields();
+  });
+  required<HTMLButtonElement>("compat-ca-clear").addEventListener("click", () => { compatCa.value = ""; });
+
+  for (const [button, field, title, extensions] of [
+    ["metalink-pick", metalinkPath, "Choose a .meta4 file", ["meta4"]],
+    ["compat-key-pick", compatKey, "Choose an SSH private key", undefined],
+    ["compat-ca-pick", compatCa, "Choose a PEM CA bundle", ["pem", "crt", "cer"]],
+    ["compat-hosts-pick", compatHosts, "Choose a trusted known_hosts file", undefined],
+  ] as const) {
+    required<HTMLButtonElement>(button).addEventListener("click", async () => {
+      try {
+        const path = await open({
+          title,
+          multiple: false,
+          filters: extensions ? [{ name: title, extensions: [...extensions] }] : undefined,
+        });
+        if (typeof path === "string" && addDialog.open && ctx.canChangeQueue()) field.value = path;
+      } catch (error) {
+        showFormError(error);
+      }
+    });
+  }
+
   inspectMediaButton.addEventListener("click", async () => {
     clearFormError();
     const urls = parseUrls();
     if (urls.length !== 1) {
       showFormError("Enter one media address to inspect.");
+      return;
+    }
+    if (hasUserInfo(urls[0])) {
+      showFormError("Remove the user name and password from the address.");
       return;
     }
     const inspection = await inspectMedia(urls[0], false);
@@ -885,7 +1073,17 @@ export function createComposer(ctx: ComposerContext): Composer {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!ctx.canChangeQueue() || submitting) return;
     clearFormError();
+    const urls = sourceMode() === "metalink" ? [] : parseUrls();
+    if (urls.some(hasUserInfo)) {
+      showFormError("Remove the user name and password from the address. For FTP, FTPS or SFTP, use the sign-in fields.");
+      return;
+    }
+    if (sourceMode() === "metalink" && !metalinkPath.value) {
+      showFormError("Choose a .meta4 file.");
+      return;
+    }
     if (!editingJobId && downloadKind() === "media") {
       const urls = parseUrls();
       const variant = selectedMediaVariant();
@@ -900,7 +1098,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     }
     const drafts = buildDrafts();
     if (!editingJobId && !drafts.length) {
-      showFormError(parseUrls().length ? "Choose where to save this download." : "Add at least one download address.");
+      showFormError(urls.length || metalinkPath.value ? "Choose where to save this download." : "Add at least one download address.");
       return;
     }
     setComposerAvailability(false, editingJobId ? "Saving…" : "Adding…");
@@ -919,6 +1117,9 @@ export function createComposer(ctx: ComposerContext): Composer {
         );
         editingJobId = null;
         editingChecksum = false;
+      } else if (sourceMode() !== "links" || urls.some(compatibilityScheme)) {
+        await submitFileSource(drafts[0]);
+        drafts.length = 1;
       } else if (repository && drafts.length === 1 && repositoryUrl === drafts[0].url) {
         const folder = destinationInput.value.trim();
         if (!folder) throw new Error("Choose the folder the repository goes in.");
@@ -978,12 +1179,21 @@ export function createComposer(ctx: ComposerContext): Composer {
   return {
     dialog: addDialog,
     addOpenButton,
-    hasDraft: () => addDialog.open && urlInput.value.trim() !== "",
+    hasDraft: () => addDialog.open && (urlInput.value.trim() !== "" || sourceMode() !== "links"),
     open: openComposer,
     beginEdit,
     beginChecksumEdit,
     showNotice,
     renderPreview,
+    setWritable(writable) {
+      addOpenButton.disabled = !writable;
+      emptyAddButton.disabled = !writable;
+      if (!writable && addDialog.open) {
+        clearSignIn();
+        addDialog.close();
+      }
+      renderPreview();
+    },
     reanalyzeIfReady,
   };
 }

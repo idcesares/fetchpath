@@ -439,26 +439,41 @@ function Get-RendererRoot($Process, [int] $TimeoutSeconds = 40) {
     throw 'The desktop renderer did not expose its accessible controls.'
 }
 
-function Open-Popup($Root, [string] $AutomationId) {
+function Open-Popup($Root, [string] $AutomationId, $Process = $null) {
     # A button with aria-haspopup is exposed by Chromium through
     # ExpandCollapse rather than Invoke; both perform its default action.
-    $element = Find-ById $Root $AutomationId
-    if (-not $element) { throw "Control not found: $AutomationId" }
-    $invoke = $null
-    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
-        $invoke.Invoke()
-    } else {
-        $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    # A first launch can refuse the action until the window is ready, so
+    # retry with the window in front, as Invoke-Control does.
+    $lastError = $null
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $element = Find-ById $Root $AutomationId
+        if (-not $element) { Start-Sleep -Milliseconds 300; continue }
+        try {
+            if ($Process) { [FetchpathUia]::SetForegroundWindow($Process.MainWindowHandle) | Out-Null }
+            $element.SetFocus()
+            $invoke = $null
+            if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
+                $invoke.Invoke()
+            } else {
+                $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            }
+            Start-Sleep -Milliseconds 600
+            return
+        } catch {
+            $lastError = $_.Exception.Message
+            Start-Sleep -Milliseconds 300
+        }
     }
-    Start-Sleep -Milliseconds 600
+    $state = if ($element) { "enabled=$($element.Current.IsEnabled) offscreen=$($element.Current.IsOffscreen)" } else { 'not found' }
+    throw "Popup could not be opened: $AutomationId ($state): $lastError"
 }
 
-function Set-Field($Root, [string] $AutomationId, [string] $Value) {
+function Set-Field($Root, [string] $AutomationId, [string] $Value, $Process = $null) {
     $element = Find-ById $Root $AutomationId
     # FP-035: the composer lives in the Add download dialog, which is out of
     # the accessibility tree until it opens. Open it the way a person would.
     if (-not $element -and (Find-ById $Root 'add-open')) {
-        Open-Popup $Root 'add-open'
+        Open-Popup $Root 'add-open' $Process
         $element = Find-ById $Root $AutomationId
     }
     if (-not $element) { throw "Field not found: $AutomationId" }

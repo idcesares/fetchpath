@@ -80,6 +80,8 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "ShareStatus",
     "ConfigureSharing",
     "ConfigureRelay",
+    "RegisterCompatibilityCredential",
+    "ForgetCompatibilityCredential",
     "SetSharingEnabled",
     "StartShareTest",
     "CreateShare",

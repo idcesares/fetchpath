@@ -1,12 +1,12 @@
 # Fetchpath project state
 
-Updated 26 November 2026. Phase: **Engine 2.0 redesign (Milestone M20, `FP-145`–`FP-156`)** building on **0.4.1 published** (see [the release record](docs/development/RELEASE-CANDIDATE.md)). The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)). M20 redesigns the download data plane, scheduler, I/O pipeline, and transport boundary toward SOTA throughput, crash recovery, and protocol capabilities ([Engine 2.0 redesign spec](docs/architecture/specs/2026-11-26-engine-redesign.md)).
+Updated 28 November 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`) and M21 (Engine 2.0 clients and the 0.5.0 local candidate, `FP-157`–`FP-160`, `FP-162`) are complete**. 0.5.0 is built and installed locally but not published: live Hub Xet (`FP-161`, M22) and the Sandbox, audit and CI gates are open. The latest published release is **0.4.1** ([release record](docs/development/RELEASE-CANDIDATE.md)). The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)).
 
 ## Confirmed purpose
 
 Build a general-purpose Windows download manager with exceptional usability for ordinary users and optional advanced controls for power users. Compatibility ambition is comparable to IDM and related tools. Video/audio downloading and quality selection are confirmed requirements for the first public release. Keep the production core portable.
 
-The user builds with agents in Codex and Claude Code, using proportional model effort and bounded reviews. Project launch defaults live in `.codex/config.toml`; explicit user selections take precedence. The backlog's `modelTier` names a role, mapped to models and review scope in [building with agents](docs/development/WORKFLOW.md). These choices are not evidence of globally optimal cost or quality.
+The user builds with agents in Codex and Claude Code, using proportional model effort and bounded reviews. Project launch defaults live in `.codex/config.toml`; explicit user selections take precedence. Tasks name no model: the lead picks models and reasoning efforts per task at run time, never a frontier model (Astra, Fable), as [building with agents](docs/development/WORKFLOW.md) describes. These choices are not evidence of globally optimal cost or quality.
 
 ## Source of truth
 
@@ -29,7 +29,7 @@ The 0.3.0 release adds the optional local web UI at `fetchpath.localhost` (FP-10
 
 The 0.4.0 release adds in-app agent connection, the headless installer, and a disk reserve with no limit. 0.3.0 can still open a 0.4.0 queue.
 
-The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the tested revision, artifact and verdict. Guest sign-out/sign-in recovery passed. A physical reboot was not part of that check. Sudden power loss will not be run (FP-077): A04 is an accepted limit, not a demonstrated proof. Claude Code registration and discovery are checked; its current model-driven download flow is explicitly owner-deferred. Remote access was deferred beyond 0.2.0 and is still unbuilt in 0.4.0. `fetchpath hub` keeps the local engine running on this computer and does not listen for other computers. Research recommends no chunking, deltas, multipath or FEC implementation now; a Hugging Face Xet client remains a candidate. Other platforms and mobile are scoped in [PLATFORMS](docs/product/PLATFORMS.md).
+The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the tested revision, artifact and verdict. Guest sign-out/sign-in recovery passed. A physical reboot was not part of that check. Sudden power loss will not be run (FP-077): A04 is an accepted limit, not a demonstrated proof. Claude Code registration and discovery are checked; its current model-driven download flow is explicitly owner-deferred. Remote access was deferred beyond 0.2.0 and is still unbuilt in 0.4.0. `fetchpath hub` keeps the local engine running on this computer and does not listen for other computers. Research recommends no chunking, deltas, multipath or FEC implementation now; M20 delivered a Hugging Face Xet provider adapter. Other platforms and mobile are scoped in [PLATFORMS](docs/product/PLATFORMS.md).
 
 ## Direction
 
@@ -39,7 +39,7 @@ The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the t
 
 ## Next development
 
-`node tools/tasks.mjs next` lists in-progress work, then ready tasks by priority (P0–P3). **Milestone M20 (Engine 2.0 redesign, `FP-145`–`FP-156`)** is the active engineering track; Phase 1 starts with P0 tasks **`FP-145`** (scheduler/H2/controller repair) and **`FP-146`** (single-pass hashing & callback offload), tracked in [docs/development/ENGINE-REDESIGN.md](docs/development/ENGINE-REDESIGN.md). Older non-M20 items remain as recorded: FP-128 is blocked on VPS access ([checklist A](docs/plan/linux-vps-validation.md)), FP-119/FP-091/FP-092/FP-093/FP-120/FP-134 stay blocked, and FP-131/132/133/135 remain proposed Linux packaging/relay tasks. The backlog remains authoritative.
+Run `node tools/tasks.mjs next` for ready work and `node tools/tasks.mjs show FP-XXX` for its acceptance and verification. M21 delivered CLI (`FP-157`) and desktop (`FP-158`) integration, live verification (`FP-159`), the Hub tree-listing and CAS header fix (`FP-160`) and the installed 0.5.0 local candidate (`FP-162`); its open publishing gates are in the [release record](docs/development/RELEASE-CANDIDATE.md). **M22** starts with live Xet reconstruction (`FP-161`). The [Engine 2.0 record](docs/development/ENGINE-REDESIGN.md) holds M20 evidence and remaining limits. Older tracks retain their status in the backlog.
 
 0.1.0 was published on 28 September 2026 as [v0.1.0](https://github.com/idcesares/fetchpath/releases/tag/v0.1.0), with its installer and `SHA256SUMS.txt`. On 4 October 2026, [v0.2.0](https://github.com/idcesares/fetchpath/releases/tag/v0.2.0) was published after the recorded release gate and GitHub CI passed. On 9 October 2026, [v0.3.0](https://github.com/idcesares/fetchpath/releases/tag/v0.3.0) was published the same way. On 20 October 2026, [v0.4.0](https://github.com/idcesares/fetchpath/releases/tag/v0.4.0) was published the same way. On 25 October 2026, [v0.4.1](https://github.com/idcesares/fetchpath/releases/tag/v0.4.1) followed as a dependency security patch.
 

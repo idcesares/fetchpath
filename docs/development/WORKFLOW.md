@@ -1,9 +1,8 @@
 # Task workflow
 
-Preserve the model the user explicitly selected. Otherwise Codex starts with
-GPT-6.1 Sol/low, using medium for substantive implementation and Astra/low for
-difficult judgment or consequential review. Claude Code keeps Opus for lead work.
-Both tools read `AGENTS.md`.
+The lead organizes each task and chooses its models and reasoning efforts at
+run time (see [Model choice](#model-choice)). Tasks name no model. Both tools
+read `AGENTS.md`.
 
 1. `node tools/tasks.mjs next` lists active work, then ready tasks by priority
    (P0 blocks the phase, P1 is a headline outcome, P2 next, P3 later or
@@ -16,9 +15,9 @@ Both tools read `AGENTS.md`.
    names. Record status `in_progress`, owner and file area in the backlog.
 3. Build the smallest working behavior with the tests that guard its contract.
 4. Tasks marked `review: "strong"` get an independent boundary review before
-   done. Use Astra/low for the first integrity, persistence, unsafe/FFI or
-   credential assessment. After that, named repairs normally get one independent
-   Sol/medium recheck (Sonnet in Claude Code), escalating only a concrete
+   done. The first integrity, persistence, unsafe/FFI or credential
+   assessment uses the strongest allowed reviewer. After that, named repairs
+   normally get one independent bounded recheck, escalating only a concrete
    unresolved boundary question. Other tasks get the lead's own check.
 5. Run the affected checks, update the task's record and evidence, mark it
    done, commit, and take the next task.
@@ -38,17 +37,19 @@ its compact summary. Remove or explicitly defer unproven optimizations rather
 than investigate indefinitely. Record limitations and adjust the relevant
 contract openly if a deferral changes acceptance; never silently waive a gate.
 
-## Model tiers
+## Model choice
 
-The backlog's `modelTier` names a role. Record the model that actually did the
-work. Legacy backlog tier labels identify roles; they do not force an obsolete model.
+The lead picks the model and reasoning effort for each piece of work when it
+runs, by its difficulty and risk, and records the model that actually did it
+in the commit message. Backlog tasks carry no model or tier, so the choice is
+not fixed in advance. Never use frontier models: GPT-6 and GPT-6.2 Astra and
+Claude Fable are excluded, including for reviews.
 
-| `modelTier` | Role | Codex | Claude Code |
-|---|---|---|---|
-| `astra-high` | Lead: contracts, persistence, security, integration | GPT-6 Astra/low; high when justified or selected | Opus |
-| `terra-medium` | Bounded implementation against frozen interfaces | GPT-6.1 Sol/medium | Sonnet |
-| (repair recheck) | Independent recheck after the initial boundary review | GPT-6.1 Sol/medium | Sonnet |
-| (mechanical) | Docs, fixtures, formatting | GPT-6 Luna/high | Haiku |
+| Allowed | Codex | Claude Code |
+|---|---|---|
+| Strongest (lead, boundary reviews) | GPT-6.2 Sol, higher effort | Opus |
+| Implementation, repair rechecks | GPT-6.2 Sol | Sonnet |
+| Search, mechanical edits | GPT-6 Luna | Haiku |
 
 Choose by cost per accepted change, not tokens; make no savings claim without
 measured usage. No model call belongs in the download data path.

@@ -336,6 +336,40 @@
       "description": "The command set. Names are the contract's where it has one, plus the\nengine-level queries and controls from the platform design §4. An engine that does not know a command answers\n`contract.unknown_command`. Which principal may send which command is the\nengine's decision (contract D1).",
       "oneOf": [
         {
+          "description": "Registers a DPAPI-sealed FTP, FTPS, or SFTP source for the local user.",
+          "properties": {
+            "sealed": {
+              "$ref": "#/$defs/SealedCompatibilityCredential"
+            },
+            "type": {
+              "const": "RegisterCompatibilityCredential",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sealed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Forgets a compatibility credential that has not been bound to a job.",
+          "properties": {
+            "credential_ref": {
+              "$ref": "#/$defs/CredentialRef"
+            },
+            "type": {
+              "const": "ForgetCompatibilityCredential",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "credential_ref"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "request": {
               "$ref": "#/$defs/JobRequest"
@@ -1442,7 +1476,7 @@
       ]
     },
     "CommandEnvelope": {
-      "description": "Every command a client sends. The engine deduplicates by\n`(client_id, command_id)` and acknowledges only after the mutation commits,\nso a client that lost the reply resends the same envelope unchanged.",
+      "description": "Every command a client sends. Ledgered commands deduplicate by\n`(client_id, command_id)` and acknowledge only after the mutation commits.\nA client that lost a ledgered reply resends the same envelope unchanged.\nCompatibility credential registration is outside the ledger. A retry\nyields a fresh reference. Clients should use\n`ForgetCompatibilityCredential` for references they will not use.",
       "properties": {
         "client_id": {
           "$ref": "#/$defs/ClientId"
@@ -1497,8 +1531,36 @@
       "type": "string"
     },
     "CommandResult": {
-      "description": "A successful command's result. A repeated command returns its original\nresult even if the job has moved on since (contract §5).",
+      "description": "A successful command's result. A repeated ledgered command returns its\noriginal result even if the job has moved on since (contract §5).",
       "oneOf": [
+        {
+          "properties": {
+            "credential_ref": {
+              "$ref": "#/$defs/CredentialRef"
+            },
+            "type": {
+              "const": "CompatibilityCredentialRegistered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "credential_ref"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "CompatibilityCredentialForgotten",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
         {
           "description": "One job, after the command.",
           "properties": {
@@ -2465,6 +2527,14 @@
       ],
       "type": "string"
     },
+    "HubTransfer": {
+      "enum": [
+        "xet",
+        "pinned_http",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "InstanceId": {
       "format": "uuid",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -2520,6 +2590,17 @@
     },
     "JobDetails": {
       "properties": {
+        "hub_transfer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HubTransfer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which network path supplied the completed pinned Hub file."
+        },
         "job": {
           "$ref": "#/$defs/JobSnapshot"
         },
@@ -2988,6 +3069,73 @@
           "required": [
             "type",
             "credential_ref"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Multi-source download across explicit HTTP(S) mirrors with optional\ntrusted SHA-256 piece hashes for concurrent striping and selective repair (FP-153).",
+          "properties": {
+            "expected_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mirrors": {
+              "items": {
+                "$ref": "#/$defs/MirrorInput"
+              },
+              "type": "array"
+            },
+            "piece_length": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "piece_sha256s": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "mirrors",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mirrors"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A local Metalink 4 (`.meta4`) XML file whose file entry supplies mirror\nURLs and optional trusted whole-file/piece SHA-256 hashes (FP-153).",
+          "properties": {
+            "file_index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "metalink_file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
           ],
           "type": "object"
         }
@@ -3673,6 +3821,33 @@
         "unknown"
       ],
       "type": "string"
+    },
+    "MirrorInput": {
+      "description": "One mirror source supplied in a multi-source `JobInput::Mirrors` request (FP-153).",
+      "properties": {
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "description": "Lower advisory priority is preferred; measured behavior overrides it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "url": {
+          "$ref": "#/$defs/SensitiveUrl"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
     },
     "OfferSource": {
       "description": "What an offer points at. The engine decides whether the source is\nofferable; the caller only names it.",
@@ -4551,6 +4726,10 @@
           "type": "object"
         }
       ]
+    },
+    "SealedCompatibilityCredential": {
+      "description": "Base64 of a DPAPI-sealed compatibility credential IPC envelope.",
+      "type": "string"
     },
     "Segment": {
       "description": "One byte range in flight: received into memory, not yet written.",

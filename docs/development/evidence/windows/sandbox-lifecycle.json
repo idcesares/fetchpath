@@ -2,7 +2,7 @@
     "environment":  "Windows Sandbox",
     "osBuild":  "10.0.26100.0",
     "machineArchitecture":  "AMD64",
-    "installerSha256":  "b339791775e01edc3261f13fe895f88ac56f2c14935e6ee7966df3cb8e0174a6",
+    "installerSha256":  "73a19dfe6b79c762a479afee23fdaf1d057772759bc3af741e2cbc810b0f4703",
     "preflight":  {
                       "vcruntime140Present":  false,
                       "webview2RuntimeVersion":  null,
@@ -14,20 +14,33 @@
                       "smartAppControlTurnedOff":  true
                   },
     "install":  {
+                    "arguments":  "/S",
                     "exitCode":  0,
-                    "elapsedSeconds":  272.2,
+                    "elapsedSeconds":  98.9,
                     "uninstallEntries":  [
                                              {
                                                  "displayName":  "Fetchpath",
-                                                 "displayVersion":  "0.1.0"
+                                                 "displayVersion":  "0.5.0"
                                              }
                                          ],
                     "desktopExecutable":  true,
                     "cliExecutable":  true,
                     "browserHostExecutable":  true,
+                    "browserExtensionFolder":  true,
                     "torrentHelperExecutable":  true,
                     "installDirectoryOnUserPath":  true,
                     "nativeHostKeysRegistered":  3,
+                    "startMenuShortcut":  true,
+                    "terminalShortcut":  false,
+                    "desktopShortcut":  true,
+                    "webview2BootstrapperDownloaded":  true,
+                    "storedInstallType":  "full",
+                    "storedComponents":  "browser,cli,core,desktop,mcp,torrent",
+                    "storedSchema":  1,
+                    "displayIcon":  "\"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Fetchpath\\fetchpath.exe\"",
+                    "mainBinaryName":  "fetchpath.exe",
+                    "mediaToolsDownloaded":  false,
+                    "setupLog":  "WebView2 installer exit code 0\r\n",
                     "torrentHelperSmoke":  {
                                                "commandLine":  "\"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Fetchpath\\fetchpath-torrent-helper.exe\" \u003cNUL",
                                                "exitCode":  1,
@@ -38,31 +51,62 @@
                 "help":  {
                              "commandLine":  "fetchpath --help",
                              "exitCode":  0,
-                             "output":  "Fetchpath â€” download files from the command line.\n\nUsage:\n  fetchpath [--plain]        Open the interactive terminal (in a terminal only)\n  fetchpath download LINK [DESTINATION] [--sha256 HEX] [--json] [--quiet]\n  fetchpath --version\n  fetchpath --help\n\nThe download queue, kept by the Fetchpath engine:\n  fetchpath add LINK... [--to FOLDER|FILE] [--sha256 HEX] [--quality Q] [--at TIME] [--wait]\n  fetchpath torrent MAGNET|HTTPS_TORRENT|TORRENT_FILE [--to NEW_FOLDER] [--upload] [--wait]\n  fetchpath batch FILE|- [--to FOLDER] [--at TIME] [--wait]\n  fetchpath ls [--active | --failed]          fetchpath show JOB...\n  fetchpath pause | resume | cancel | retry | rm JOB...\n  fetchpath approvals                         agents\u0027 requests that wait for you\n  fetchpath approve | deny JOB...             answer an agent\u0027s request that waits for you\n  fetchpath agents [grant NAME FOLDER... | revoke NAME [FOLDER...] | limit NAME --size S --per-hour N]\n  fetchpath watch [JOB]                       fetchpath inspect LINK\n  fetchpath folder JOB                        show its file in File Explorer\n  fetchpath history [TEXT] [--limit N]        fetchpath settings [NAME [VALUE]]\n  fetchpath engine status | stop\n  fetchpath rules [list | add ... | rm ID | test LINK]   where downloads go, by site, type or size\n  fetchpath cache [status | clear]            verified copies kept for downloads with a checksum\n  fetchpath mcp [--agent NAME]               serve Fetchpath to an AI agent host (MCP, stdio)\n\nVideo and audio need two free programs, yt-dlp and ffmpeg, that are not\npart of Fetchpath:\n  fetchpath tools                             whether they are set up\n  fetchpath tools install [--yes]             download and set them up (asks first)\n  fetchpath tools use FOLDER                  use copies you already have\n\nJOB is a download\u0027s number in `fetchpath ls`, or the start of its id.\nEvery queue command takes --json to print the engine\u0027s own records.\n\n\nPaired devices (advanced; sharing is off until you run `fetchpath lan on`):\n  fetchpath lan [status]                      this computer and its paired devices\n  fetchpath lan on | off                      share checksum-verified public files with them\n  fetchpath lan pair                          show a code; then on the other device:\n  fetchpath lan join ADDRESS CODE [NAME]      fetchpath lan unpair KEY\n  fetchpath fetch-verified --sha256 HEX --size BYTES [--peer ADDRESS=KEY]... LINK DESTINATION\n\nDESTINATION may be a file name or a folder. Without one, the file goes where\na matching rule says, or to your Downloads folder, under the name the link\nsuggests. Fetchpath never\noverwrites an existing file.\n\nOptions:\n  --sha256 HEX   Save the file only if it matches this SHA-256 checksum.\n  --json         Print one JSON result on standard output, and no progress.\n  -q, --quiet    Print only the saved path.\n\nExit codes:\n  0 saved   1 engine unavailable   2 bad input   3 file already exists\n  4 network or server   5 checksum did not match   6 could not write\n  130 cancelled or interrupted\n\nThe full guide is docs\\CLI.md in the Fetchpath install folder.\n"
+                             "output":  "Fetchpath â€” fast, reliable downloads from the command line.\n\nUsage:\n  fetchpath [--plain]                       Open the interactive terminal (in a terminal only)\n  fetchpath LINK [OPTIONS]                  Quick shorthand for `fetchpath add LINK`\n  fetchpath \u003cCOMMAND\u003e [ARGS...]             Run a command (use `fetchpath help \u003cCOMMAND\u003e`)\n  fetchpath --version | --help\n\nDownloading:\n  add LINK... | FILE.meta4 | --mirror URL...    See `fetchpath help add` for options\n  download LINK [DESTINATION] [--sha256 HEX] [--json] [--quiet]\n  torrent MAGNET|HTTPS_TORRENT|FILE [--to NEW_FOLDER] [--upload] [--wait]\n  batch FILE|- [--to FOLDER] [--at TIME] [--wait]\n  inspect LINK                              Inspect media formats before downloading\n\nQueue \u0026 Control:\n  status [--json]                           One-glance engine and queue summary\n  ls [--active|--paused|--failed|--finished|--approvals]\n  show JOB...                               Full details for one or more downloads\n  watch [JOB]                               Follow live queue events or one download\n  pause | resume | retry JOB...|all         Control downloads (use `all` for bulk)\n  cancel JOB...                             Cancel active downloads\n  rm JOB...|all                             Remove finished jobs from the list (keeps files)\n  clean [--failed]                          Remove finished/cancelled jobs from the list\n  folder JOB                                Reveal a download in File Explorer\n  history [TEXT] [--limit N]                Search finished downloads\n\nSetup, Rules \u0026 Engine:\n  setup | doctor [--json]                   Check all requirements (media, JS runtime, agents)\n  setup --all [--grant FOLDER] [--yes]      Install media tools and connect detected AI agents\n  tools [install [--yes] | use FOLDER]      Manage yt-dlp and ffmpeg helpers\n  settings [NAME [VALUE]]                   View or change engine settings\n  policy JOB [--priority LEVEL] [--limit-rate RATE]   Update a download\u0027s policy\n  rules [list | add ... | rm ID | test LINK]  Route downloads by site, type, or size\n  cache [status | clear]                    Manage checksum-verified cache\n  hub [on | off]                            Keep engine running in the background\n  engine status | stop                      Inspect or stop the local engine\n  completions powershell|bash|zsh|fish      Generate shell tab completions\n\nAI Agents \u0026 Approvals:\n  mcp [--agent NAME] [--tools SET]          Serve Fetchpath over MCP (stdio)\n  agent-setup status | add HOST|--detected | snippet [FORMAT] | remove | check\n  agents [grant NAME FOLDER... | revoke ... | limit ... | auto NAME on|off]\n  approvals                                 List agent requests waiting for approval\n  approve | deny JOB...|all                 Answer pending agent requests\n  inbox [accept OFFER [--to FOLDER] | decline OFFER]\n\nWeb UI, Sharing \u0026 LAN:\n  web on | off | open | sign-out            Local loopback web UI (off by default)\n  share [setup URL | test | on | off | create FILE | revoke HANDLE|all]\n  lan [status | on | off | pair | join ADDRESS CODE [NAME] | unpair KEY]\n  fetch-verified --sha256 HEX --size BYTES [--peer ADDRESS=KEY]... LINK DESTINATION\n\nNotes:\n  JOB is a download\u0027s number from `fetchpath ls`, or the start of its id.\n  Most queue commands accept `--json` for machine-readable output.\n  Fetchpath never overwrites an existing file.\n\nExit codes:\n  0 saved   1 engine unavailable   2 bad input   3 file already exists\n  4 network or server   5 checksum mismatch   6 could not write   130 cancelled\n\nRun `fetchpath help \u003cCOMMAND\u003e` or `fetchpath \u003cCOMMAND\u003e --help` for details.\nThe full guide is docs\\CLI.md in the Fetchpath install folder.\n"
                          },
                 "version":  {
                                 "commandLine":  "fetchpath --version",
                                 "exitCode":  0,
-                                "output":  "fetchpath 0.1.0\n"
+                                "output":  "fetchpath 0.5.0\n"
                             },
                 "download":  {
-                                 "commandLine":  "fetchpath download http://127.0.0.1:49772/cli.bin \"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\cli-download.bin\" --json",
+                                 "commandLine":  "fetchpath download http://127.0.0.1:49748/cli.bin \"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\cli-download.bin\" --json",
                                  "exitCode":  0,
-                                 "output":  "{\"bytes\":262144,\"checksum_matched\":false,\"destination\":\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\Temp\\\\fp043\\\\cli-download.bin\",\"job_id\":\"b49efbe5-5704-455d-9098-99ea23da13e0\",\"observed_sha256\":\"81d0141af58569f91edf2d036b67a6b82c062d1829fd93aec50ed96b4773d225\",\"result\":\"downloaded_observed\",\"staging_cleanup_pending\":null}\n"
+                                 "output":  "{\"bytes\":262144,\"checksum_matched\":false,\"destination\":\"C:\\\\Users\\\\WDAGUtilityAccount\\\\AppData\\\\Local\\\\Temp\\\\fp043\\\\cli-download.bin\",\"job_id\":\"637fdfa4-f782-41bb-813b-c4741f8de4b9\",\"observed_sha256\":\"81d0141af58569f91edf2d036b67a6b82c062d1829fd93aec50ed96b4773d225\",\"result\":\"downloaded_observed\",\"staging_cleanup_pending\":null}\n"
                              },
                 "downloadedBytes":  262144,
                 "queuedDownload":  {
-                                       "commandLine":  "fetchpath add http://127.0.0.1:49772/queued.bin --to \"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\" --wait",
+                                       "commandLine":  "fetchpath add http://127.0.0.1:49748/queued.bin --to \"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\" --wait",
                                        "exitCode":  0,
-                                       "output":  "Added 08ad95bd  C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\\queued.bin\nC:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\\queued.bin\n"
+                                       "output":  "Added ecce1e6f  C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\\queued.bin\nC:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\fp043\\queued\\queued.bin\n"
                                    },
                 "queuedBytes":  262144,
                 "engineStatus":  {
                                      "commandLine":  "fetchpath engine status",
                                      "exitCode":  0,
-                                     "output":  "The Fetchpath engine 0.1.0 is running, started 2026-10-02 09:16.\n0 active downloads.\n"
+                                     "output":  "The Fetchpath engine 0.1.0 is running, started 2026-11-28 15:23.\nThis Fetchpath is named 31088879-09E8-4.\n0 active downloads.\nInstalled: Fetchpath 0.5.0 (Full): Core, Desktop app, Terminal, AI agents (MCP), Browser integration, Torrent helper. To change the components, download Fetchpath setup again and choose Change components.\n"
                                  }
             },
+    "update":  {
+                   "arguments":  "/S /UPDATE /COMPONENTS=cli",
+                   "exitCode":  0,
+                   "before":  {
+                                  "type":  "full",
+                                  "list":  "browser,cli,core,desktop,mcp,torrent",
+                                  "desktop":  true,
+                                  "engine":  true,
+                                  "browser":  true,
+                                  "torrent":  true,
+                                  "nativeHostKeys":  3,
+                                  "onPath":  true,
+                                  "shortcuts":  2
+                              },
+                   "after":  {
+                                 "type":  "full",
+                                 "list":  "browser,cli,core,desktop,mcp,torrent",
+                                 "desktop":  true,
+                                 "engine":  true,
+                                 "browser":  true,
+                                 "torrent":  true,
+                                 "nativeHostKeys":  3,
+                                 "onPath":  true,
+                                 "shortcuts":  2
+                             },
+                   "engineStartsAfterUpdate":  {
+                                                   "commandLine":  "fetchpath ls",
+                                                   "exitCode":  0,
+                                                   "output":  "   #  ID        STATE           PROGRESS                NAME\n   1  ecce1e6f  completed       100% of 256.0 KiB       queued.bin\n   2  637fdfa4  completed       100% of 256.0 KiB       cli-download.bin\n"
+                                               }
+               },
     "app":  {
                 "launched":  true,
                 "status":  "Complete",
@@ -71,7 +115,7 @@
                 "matchesCliDownload":  true,
                 "fixture":  {
                                 "state":  "Running",
-                                "port":  49772,
+                                "port":  49748,
                                 "unexpectedOutput":  [
 
                                                      ],
@@ -82,7 +126,7 @@
             },
     "uninstall":  {
                       "exitCode":  0,
-                      "elapsedSeconds":  7.2,
+                      "elapsedSeconds":  9.1,
                       "installDirectoryRemains":  false,
                       "uninstallEntriesRemain":  0,
                       "installDirectoryOnUserPath":  false,
@@ -95,6 +139,9 @@
                       "outsideSentinelKept":  true,
                       "installPathKeyRemaining":  true,
                       "downloadedFilesKept":  true,
+                      "shortcutsRemaining":  0,
+                      "storedSelectionRemains":  false,
+                      "roamingDataKept":  true,
                       "engineRunningBefore":  true,
                       "fetchpathProcessesBefore":  [
                                                        {
@@ -106,11 +153,17 @@
 
                                                   ]
                   },
+    "components":  {
+                       "requested":  "",
+                       "expectedType":  "full",
+                       "expectedList":  "browser,cli,core,desktop,mcp,torrent",
+                       "baseline":  false
+                   },
     "failures":  [
 
                  ],
     "passed":  true,
     "hostOsBuild":  "10.0.26300.0",
-    "recordedAt":  "2026-10-02T12:18:49.2518355Z",
-    "wallClockSeconds":  455
+    "recordedAt":  "2026-11-28T18:26:18.5196205Z",
+    "wallClockSeconds":  298
 }

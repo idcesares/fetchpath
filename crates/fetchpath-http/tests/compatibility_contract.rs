@@ -115,3 +115,54 @@ fn an_unreachable_sftp_host_is_a_transport_failure_not_a_host_key_failure() {
 
     assert!(matches!(error, TransferError::Transport(_)));
 }
+
+#[test]
+fn a_single_request_sends_the_custom_headers() {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            let read = socket.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+        }
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .unwrap();
+        String::from_utf8_lossy(&request).to_ascii_lowercase()
+    });
+    let context = fetchpath_http::RequestContext {
+        custom_headers: vec![("Authorization".into(), "Bearer fixture-token".into())],
+        ..Default::default()
+    };
+    let mut body = Vec::new();
+    fetchpath_http::fetch_single_request::<(), _, _, _>(
+        &format!("http://{addr}/reconstruction"),
+        &context,
+        16 * 1024,
+        None,
+        Duration::from_secs(10),
+        |_| {},
+        |chunk| {
+            body.extend_from_slice(chunk);
+            Ok(())
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(body, b"ok");
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .contains("authorization: bearer fixture-token")
+    );
+}

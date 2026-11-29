@@ -26,7 +26,8 @@ pub use share::RelayPlan;
 
 use crate::policy::{self, RateWindow};
 use crate::{
-    JobDraft, MediaDraft, Origin, Session, TorrentDraft, TorrentPolicy, error_code, now_ms, wire,
+    JobDraft, MediaDraft, MultiSourceDraft, Origin, PersistedMirror, Session, TorrentDraft,
+    TorrentPolicy, error_code, now_ms, wire,
 };
 use fetchpath_protocol::client::{EngineClient, EventStream, StreamItem, Subscription};
 use fetchpath_protocol::command::{
@@ -150,6 +151,26 @@ fn fingerprint(envelope: &CommandEnvelope, principal: &Principal) -> String {
     }
     .expect("a command always serializes");
     format!("{:x}", Sha256::digest(canonical))
+}
+
+fn check_command_age(envelope: &CommandEnvelope) -> Result<(), ProtocolError> {
+    let age = now_ms() as i64 - envelope.issued_at.unix_ms();
+    if age > MAX_COMMAND_AGE_MS {
+        return Err(error(
+            "contract.command_expired",
+            ErrorScope::Command,
+            "This command is too old to be carried out. Send it again.",
+        )
+        .with_action(Action::RefreshClient));
+    }
+    if -age > MAX_FUTURE_SKEW_MS {
+        return Err(error(
+            "contract.clock_skew",
+            ErrorScope::Command,
+            "This command is dated in the future. Check the computer's clock.",
+        ));
+    }
+    Ok(())
 }
 
 fn target(command: &Command) -> Option<&JobId> {
@@ -384,6 +405,34 @@ impl Engine {
             .commands
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Credential mutations are serialized with enqueue but neither the
+        // request (including ciphertext) nor its reply enters the ledger.
+        match &envelope.payload {
+            Command::RegisterCompatibilityCredential { sealed } => {
+                check_command_age(envelope)?;
+                let (url, context) =
+                    crate::compat_store::open_ipc(sealed.expose()).map_err(|message| {
+                        error("compat.invalid_credential", ErrorScope::Command, message)
+                    })?;
+                let credential_ref = self
+                    .session
+                    .register_compatibility_credential(&url, context)
+                    .map_err(|message| {
+                        error("compat.invalid_credential", ErrorScope::Command, message)
+                    })?;
+                return Ok(CommandResult::CompatibilityCredentialRegistered { credential_ref });
+            }
+            Command::ForgetCompatibilityCredential { credential_ref } => {
+                check_command_age(envelope)?;
+                self.session
+                    .forget_compatibility_credential(credential_ref.as_str())
+                    .map_err(|message| {
+                        error("compat.forget_refused", ErrorScope::Command, message)
+                    })?;
+                return Ok(CommandResult::CompatibilityCredentialForgotten);
+            }
+            _ => {}
+        }
         let fingerprint = fingerprint(envelope, principal);
         let command_key = format!(
             "{}:{}:{fingerprint}",
@@ -415,22 +464,7 @@ impl Engine {
                 }
                 return Ok(result);
             }
-            let age = now_ms() as i64 - envelope.issued_at.unix_ms();
-            if age > MAX_COMMAND_AGE_MS {
-                return Err(error(
-                    "contract.command_expired",
-                    ErrorScope::Command,
-                    "This command is too old to be carried out. Send it again.",
-                )
-                .with_action(Action::RefreshClient));
-            }
-            if -age > MAX_FUTURE_SKEW_MS {
-                return Err(error(
-                    "contract.clock_skew",
-                    ErrorScope::Command,
-                    "This command is dated in the future. Check the computer's clock.",
-                ));
-            }
+            check_command_age(envelope)?;
             if let Some(job_id) = target(&envelope.payload) {
                 let record = state
                     .records
@@ -547,7 +581,6 @@ impl Engine {
             generation: 0,
             result: result.clone(),
         });
-        durable.prune_ledger(now_ms());
         durable.dirty = false;
         self.session
             .write_locked(&state, &mut durable)
@@ -580,17 +613,19 @@ impl Engine {
         expected_sha256: &Option<String>,
         media: bool,
     ) -> Result<DestinationIntent, ProtocolError> {
-        let JobInput::Url { url } = source else {
-            return Ok(destination.clone());
+        let url = match source {
+            JobInput::Url { url } => url.expose(),
+            JobInput::Mirrors { mirrors, .. } => {
+                let Some(first) = mirrors.first() else {
+                    return Ok(destination.clone());
+                };
+                first.url.expose()
+            }
+            _ => return Ok(destination.clone()),
         };
         let path = self
             .session
-            .apply_rules(
-                url.expose(),
-                &destination.path,
-                expected_sha256.as_deref(),
-                media,
-            )
+            .apply_rules(url, &destination.path, expected_sha256.as_deref(), media)
             .map_err(ruled)?;
         Ok(DestinationIntent {
             path,
@@ -715,27 +750,75 @@ impl Engine {
                     let destination =
                         &self.ruled_destination(source, destination, expected_sha256, false)?;
                     let origin = self.origin(principal, source, destination)?;
-                    let JobInput::Url { url } = source else {
-                        return Err(unsupported("Creating a job from a stored request"));
-                    };
                     if destination.conflict != ConflictPolicy::Ask {
                         return Err(unsupported("Replacing an existing file"));
                     }
-                    let created = session
-                        .enqueue_for(
-                            vec![JobDraft {
-                                url: url.expose().to_owned(),
-                                destination: destination.path.clone(),
-                                not_before_ms: not_before.map(millis).transpose()?,
-                                checksum: expected_sha256.clone(),
-                            }],
-                            &origin,
-                        )
-                        .map_err(input)?;
-                    let job = created
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| input("The download was not queued.".into()))?;
+                    let due = not_before.map(millis).transpose()?;
+                    let job = match source {
+                        JobInput::Url { url } => {
+                            let created = session
+                                .enqueue_for(
+                                    vec![JobDraft {
+                                        url: url.expose().to_owned(),
+                                        destination: destination.path.clone(),
+                                        not_before_ms: due,
+                                        checksum: expected_sha256.clone(),
+                                    }],
+                                    &origin,
+                                )
+                                .map_err(input)?;
+                            created
+                                .into_iter()
+                                .next()
+                                .ok_or_else(|| input("The download was not queued.".into()))?
+                        }
+                        JobInput::Mirrors {
+                            mirrors,
+                            expected_bytes,
+                            piece_length,
+                            piece_sha256s,
+                        } => session
+                            .enqueue_multi_source_for(
+                                MultiSourceDraft {
+                                    mirrors: mirrors
+                                        .iter()
+                                        .map(|mirror| PersistedMirror {
+                                            url: mirror.url.expose().to_owned(),
+                                            priority: mirror.priority.unwrap_or(100),
+                                            location: mirror.location.clone(),
+                                        })
+                                        .collect(),
+                                    destination: destination.path.clone(),
+                                    not_before_ms: due,
+                                    checksum: expected_sha256.clone(),
+                                    expected_bytes: *expected_bytes,
+                                    piece_length: *piece_length,
+                                    piece_sha256s: piece_sha256s.clone(),
+                                },
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        JobInput::MetalinkFile { path, file_index } => session
+                            .enqueue_metalink_file_for(
+                                std::path::Path::new(path),
+                                &destination.path,
+                                *file_index,
+                                due,
+                                expected_sha256.clone(),
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        JobInput::CredentialRef { credential_ref } => session
+                            .enqueue_credential_ref_for(
+                                credential_ref.as_str(),
+                                &destination.path,
+                                due,
+                                expected_sha256.clone(),
+                                &origin,
+                            )
+                            .map_err(input)?,
+                        _ => return Err(unsupported("Creating a job from this input")),
+                    };
                     self.created(principal);
                     Ok(Outcome::Job(job.job_id))
                 }
@@ -1144,7 +1227,14 @@ impl Engine {
 
     /// The refusal every change gets while the queue is a newer build's.
     fn read_only_error(&self) -> Option<ProtocolError> {
-        self.session.read_only().map(newer_queue)
+        match self.session.read_only.as_ref()? {
+            super::ReadOnlyQueue::Newer(reason) => Some(newer_queue(reason)),
+            reason @ super::ReadOnlyQueue::Corrupt => Some(error(
+                "storage.queue_corrupt",
+                ErrorScope::Engine,
+                reason.message(),
+            )),
+        }
     }
 
     fn cancel(&self, job_id: &str) -> Result<Outcome, ProtocolError> {
@@ -1213,15 +1303,15 @@ impl Engine {
                     .details(job_id.as_str())
                     .map_err(|_| unknown_job())?;
                 let state = self.session.inner.lock().expect("desktop jobs poisoned");
-                let job = state
+                let record = state
                     .records
                     .iter()
                     .find(|record| record.id == job_id.as_str())
-                    .map(wire::snapshot)
                     .ok_or_else(unknown_job)?;
                 Ok(CommandResult::Details {
                     details: JobDetails {
-                        job,
+                        job: wire::snapshot(record),
+                        hub_transfer: record.view.hub_transfer,
                         segments: details
                             .segments
                             .into_iter()

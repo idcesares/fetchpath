@@ -35,6 +35,10 @@ struct Options {
 
 /// Returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    if let Err(message) = crate::compatibility::reject_secret_args(args) {
+        eprintln!("fetchpath: {message}");
+        return EXIT_USAGE;
+    }
     let options = match parse(args) {
         Ok(options) => options,
         Err(message) => {
@@ -151,7 +155,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 sha256 = Some(flag["--sha256=".len()..].to_owned())
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option {flag}"));
+                return Err(format!(
+                    "unknown option {}",
+                    crate::compatibility::option_label(flag)
+                ));
             }
             value => positional.push(value.to_owned()),
         }
@@ -348,6 +355,7 @@ fn report_failure(error: &str, as_json: bool) -> i32 {
             EXIT_CONFLICT,
             "Fetchpath never overwrites a file. Choose another name or folder.",
         ),
+        "storage" if code == client::QUEUE_CORRUPT => (EXIT_STORAGE, client::QUEUE_RECOVERY),
         "storage" => (
             EXIT_STORAGE,
             "Check the folder exists and you can write to it.",
@@ -375,6 +383,9 @@ fn report_failure(error: &str, as_json: bool) -> i32 {
             "{}",
             json!({ "result": "failed", "error_code": code, "detail": detail })
         );
+        if code == client::QUEUE_CORRUPT {
+            eprintln!("{advice}");
+        }
     } else if detail.is_empty() {
         eprintln!("fetchpath: {code}\n{advice}");
     } else {

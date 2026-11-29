@@ -21,6 +21,10 @@ pub struct Home {
 
 impl Home {
     pub fn new() -> Self {
+        Self::with_queue(None)
+    }
+
+    pub fn with_queue(database: Option<&[u8]>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("profile").join("Downloads")).unwrap();
         std::fs::create_dir_all(dir.path().join("out")).unwrap();
@@ -28,6 +32,9 @@ impl Home {
         // reach the real Downloads folder.
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
+        if let Some(bytes) = database {
+            std::fs::write(data.join("queue-v1.sqlite3"), bytes).unwrap();
+        }
         std::fs::write(
             data.join("settings-v1.json"),
             serde_json::json!({

@@ -3,6 +3,7 @@ mod agents;
 mod cache;
 mod cli_help;
 mod client;
+mod compatibility;
 mod download;
 mod engine;
 mod inbox;
@@ -64,6 +65,7 @@ fn main() {
         Some("inspect") => queue::inspect(&args[1..]),
         Some("history") => queue::history(&args[1..]),
         Some("settings") => queue::settings(&args[1..]),
+        Some("policy") => queue::policy(&args[1..]),
         Some("engine") => engine::run(&args[1..]),
         Some("hub") => queue::hub(&args[1..]),
         Some("web") => web::run(&args[1..]),
@@ -83,6 +85,7 @@ fn main() {
         Some("fetch-verified") => fetch_verified(&args[1..]),
         Some(other) if cli_help::looks_like_direct_link(other) => queue::add(&args),
         Some(other) => {
+            let other = compatibility::option_label(other);
             if let Some(suggestion) = cli_help::suggest(other, cli_help::COMMANDS.iter().copied()) {
                 eprintln!(
                     "fetchpath: unknown command {other}. Did you mean `{suggestion}`?\nRun `fetchpath --help` for usage."

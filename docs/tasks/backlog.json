@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-11-27",
   "tasks": [
     {
       "id": "FP-001",
@@ -9,7 +9,6 @@
       "dependsOn": [],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "README.md",
         "AGENTS.md",
@@ -34,7 +33,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "prototypes/desktop",
         "docs/product/UX.md"
@@ -58,7 +56,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "tools/bench",
         "tests/bench"
@@ -85,7 +82,6 @@
       ],
       "status": "done",
       "owner": "benchmark_harness",
-      "modelTier": "terra-medium",
       "files": [
         "tools/spikes/http-backend",
         "docs/development"
@@ -110,7 +106,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "docs/architecture"
       ],
@@ -136,7 +131,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "work/browser-spike",
         "tools/spikes/browser",
@@ -162,7 +156,6 @@
       ],
       "status": "done",
       "owner": "ux_foundation",
-      "modelTier": "terra-medium",
       "files": [
         "tools/spikes/media",
         "docs/development"
@@ -186,7 +179,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "work/ui-spike",
         "docs/architecture",
@@ -214,7 +206,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "crates",
         "apps/cli"
@@ -243,7 +234,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "apps/desktop",
         "Cargo.toml",
@@ -274,7 +264,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-storage",
         "crates/fetchpath-core/src/checkpoint.rs",
@@ -311,7 +300,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "apps/desktop/index.html",
         "apps/desktop/src/main.ts",
@@ -352,7 +340,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "extensions/browser",
         "apps/desktop/src-tauri",
@@ -387,7 +374,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/media",
         "apps/desktop",
@@ -423,7 +409,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-core",
         "crates/fetchpath-http",
@@ -455,7 +440,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-http",
         "tests/compatibility",
@@ -484,7 +468,6 @@
       ],
       "status": "done",
       "owner": "windows_packaging",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "tests/compatibility/windows",
@@ -530,7 +513,6 @@
       ],
       "status": "done",
       "owner": "release_candidate",
-      "modelTier": "astra-high",
       "files": [
         "tests",
         "docs/development"
@@ -569,7 +551,6 @@
       ],
       "status": "done",
       "owner": "metalink_repair",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-metalink",
         "crates/fetchpath-core",
@@ -599,7 +580,6 @@
       ],
       "status": "done",
       "owner": "cache_lan",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-cache",
         "adapters/lan",
@@ -637,7 +617,6 @@
       ],
       "status": "done",
       "owner": "codex (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/torrent",
         "crates/fetchpath-session",
@@ -676,7 +655,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "adapters/providers",
         "crates/fetchpath-session",
@@ -709,7 +687,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "work/cdc",
         "tools/bench",
@@ -740,7 +717,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "work/transport-research",
         "tools/bench",
@@ -769,7 +745,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "docs/product"
       ],
@@ -796,7 +771,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-core/src",
         "apps/desktop/src-tauri/src",
@@ -824,7 +798,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src"
@@ -852,7 +825,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src"
@@ -879,7 +851,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/src",
         "apps/desktop/src",
@@ -906,7 +877,6 @@
       ],
       "status": "done",
       "owner": "release_polish",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri",
         "tools/licenses",
@@ -933,7 +903,6 @@
       ],
       "status": "done",
       "owner": "desktop_verify",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "apps/desktop/src-tauri/src/media_setup.rs",
@@ -969,7 +938,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "terra-medium",
       "files": [
         "crates/fetchpath-session",
         "crates/fetchpath-protocol",
@@ -1006,7 +974,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop",
         "docs/product/UX.md",
@@ -1040,7 +1007,6 @@
       ],
       "status": "done",
       "owner": "claude-opus (lead)",
-      "modelTier": "astra-high",
       "files": [
         "adapters/lan",
         "docs/development",
@@ -1076,7 +1042,6 @@
       ],
       "status": "done",
       "owner": "release_ui",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/index.html",
         "apps/desktop/src",
@@ -1105,7 +1070,6 @@
       ],
       "status": "done",
       "owner": "release_browser",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
         "apps/desktop/src-tauri/tauri.conf.json",
@@ -1138,7 +1102,6 @@
       ],
       "status": "done",
       "owner": "release_cli",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli",
         "apps/desktop/src-tauri/tauri.conf.json",
@@ -1166,7 +1129,6 @@
       ],
       "status": "done",
       "owner": "release_docs",
-      "modelTier": "astra-high",
       "files": [
         "README.md",
         "CONTRIBUTING.md",
@@ -1200,7 +1162,6 @@
       ],
       "status": "done",
       "owner": "release_media",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src-tauri/media-tools.json",
         "docs/development/MEDIA-INTEGRATION.md"
@@ -1226,7 +1187,6 @@
       ],
       "status": "done",
       "owner": "media_fixes",
-      "modelTier": "astra-high",
       "files": [
         "adapters/media",
         "apps/desktop/src-tauri/src/media_setup.rs",
@@ -1252,7 +1212,6 @@
       ],
       "status": "done",
       "owner": "link_analysis",
-      "modelTier": "astra-high",
       "files": [
         "apps/desktop/src",
         "apps/desktop/index.html",
@@ -1279,7 +1238,6 @@
       ],
       "status": "done",
       "owner": "browser_ux",
-      "modelTier": "astra-high",
       "files": [
         "extensions/browser",
         "apps/desktop/src-tauri/src",
@@ -1307,7 +1265,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "tests/compatibility/windows",
         "docs/development",
@@ -1334,7 +1291,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli/build.rs",
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -1363,7 +1319,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "crates/fetchpath-http/src/lib.rs",
         "crates/fetchpath-core/src",
@@ -1391,7 +1346,6 @@
       ],
       "status": "done",
       "owner": "lead",
-      "modelTier": "astra-high",
       "files": [
         "docs/architecture/REPOSITORY.md",
         "docs/architecture/specs",
@@ -1425,7 +1379,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "docs/architecture/specs/2026-09-24-engine-platform-design.md",
@@ -1458,7 +1411,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src-tauri/src/characterization.rs",
@@ -1492,7 +1444,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -1526,7 +1477,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol",
@@ -1559,7 +1509,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session"
@@ -1589,7 +1538,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/pipe",
@@ -1618,7 +1566,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli/src/engine",
@@ -1651,7 +1598,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/policy",
@@ -1685,7 +1631,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop"
@@ -1717,7 +1662,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src-tauri/src/browser_bridge.rs",
@@ -1750,7 +1694,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -1784,7 +1727,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src",
@@ -1815,7 +1757,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "apps/cli/src/tui",
@@ -1867,7 +1808,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/dashboard"
@@ -1896,7 +1836,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/flows"
@@ -1925,7 +1864,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/config",
@@ -1954,7 +1892,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/tui/history.rs",
@@ -1988,7 +1925,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/rules.rs",
@@ -2021,7 +1957,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli/src/mcp",
@@ -2053,7 +1988,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -2083,7 +2017,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/tests",
@@ -2116,7 +2049,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/user",
@@ -2164,7 +2096,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "docs/development",
@@ -2202,7 +2133,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2232,7 +2162,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "standard",
       "files": [
         "work",
@@ -2272,7 +2201,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/tests/engine.rs",
@@ -2299,7 +2227,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/link.rs",
@@ -2332,7 +2259,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -2361,7 +2287,6 @@
       "status": "done",
       "owner": "claude-opus (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -2396,7 +2321,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -2430,7 +2354,6 @@
       "status": "done",
       "owner": "cursor",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "tests/compatibility/windows",
@@ -2459,7 +2382,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -2492,7 +2414,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P0",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/torrent/build.rs",
@@ -2522,7 +2443,6 @@
       "status": "done",
       "owner": "codex (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "adapters/torrent",
@@ -2556,7 +2476,6 @@
       "status": "done",
       "owner": "codex packaging agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri/installer-hooks.nsh",
@@ -2590,7 +2509,6 @@
       "status": "done",
       "owner": "codex desktop agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/index.html",
@@ -2624,7 +2542,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs/2026-09-29-stream-first-http-scheduler-design.md",
@@ -2652,7 +2569,6 @@
       "status": "done",
       "owner": "claude sonnet bench agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "tools/bench",
@@ -2683,7 +2599,6 @@
       "status": "done",
       "owner": "codex lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2740,7 +2655,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2777,7 +2691,6 @@
       "status": "done",
       "owner": "lead",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http",
@@ -2813,7 +2726,6 @@
       "status": "done",
       "owner": "Codex (Sol/medium implementation; Astra/low independent review)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2849,7 +2761,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2886,7 +2797,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -2925,7 +2835,6 @@
       "status": "blocked",
       "owner": "Isaac",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -2961,7 +2870,6 @@
       "status": "blocked",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps",
@@ -2993,7 +2901,6 @@
       "status": "blocked",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -3023,7 +2930,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/product/UX.md",
@@ -3058,7 +2964,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -3092,7 +2997,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli",
@@ -3121,7 +3025,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "README.md",
@@ -3152,7 +3055,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -3183,7 +3085,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri",
@@ -3222,7 +3123,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src-tauri",
@@ -3260,7 +3160,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol",
@@ -3297,7 +3196,6 @@
       "status": "done",
       "owner": "codex (lead; CLI registration and installer integration)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3337,7 +3235,6 @@
       "status": "done",
       "owner": "codex (lead; release integration, validation and publication)",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "Cargo.lock",
@@ -3389,7 +3286,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3427,7 +3323,6 @@
       "status": "done",
       "owner": "claude (lead; release integration, validation and publication)",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "Cargo.lock",
@@ -3464,7 +3359,6 @@
       "status": "done",
       "owner": "codex (lead; baseline and local acceptance)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "docs/tasks/backlog.json",
@@ -3500,7 +3394,6 @@
       "status": "done",
       "owner": "codex (lead; isolated local UX acceptance)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/src",
@@ -3535,7 +3428,6 @@
       "status": "done",
       "owner": "codex (lead; startup launcher, registration and packaging)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3567,7 +3459,6 @@
       "status": "done",
       "owner": "claude (lead)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "extensions/browser",
@@ -3601,7 +3492,6 @@
       "status": "done",
       "owner": "claude (lead; three bounded agents)",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-session",
@@ -3634,7 +3524,6 @@
       "status": "done",
       "owner": "claude (lead; four bounded agents)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "extensions/browser",
@@ -3667,7 +3556,6 @@
       "status": "done",
       "owner": "claude (lead; four read-only checks)",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3696,7 +3584,6 @@
       "status": "done",
       "owner": "claude (lead); owner publishes",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "docs/development/RELEASE-CANDIDATE.md",
@@ -3722,7 +3609,6 @@
       "status": "done",
       "owner": "claude (lead); owner published",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "files": [
         "docs/development/RELEASE-CANDIDATE.md",
         "CHANGELOG.md"
@@ -3744,7 +3630,6 @@
       "dependsOn": [],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src",
@@ -3785,7 +3670,6 @@
       "dependsOn": [],
       "status": "done",
       "priority": "P2",
-      "modelTier": "astra-high",
       "files": [
         "docs/development/SHARE-RELAY.md",
         "docs/development/README.md",
@@ -3811,7 +3695,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3854,7 +3737,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "astra-high",
       "files": [
         "apps/cli",
         "apps/desktop",
@@ -3887,7 +3769,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "files": [
         "docs/development/SHARE-RELAY.md",
         "docs/user/RELAY.md"
@@ -3911,7 +3792,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/cli",
@@ -3939,7 +3819,6 @@
       ],
       "status": "blocked",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates",
@@ -3966,7 +3845,6 @@
       ],
       "status": "done",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session",
@@ -3995,7 +3873,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4022,7 +3899,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4050,7 +3926,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4077,7 +3952,6 @@
       ],
       "status": "done",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/engine/inbox.rs",
@@ -4106,7 +3980,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol/src/model.rs",
@@ -4141,7 +4014,6 @@
       ],
       "status": "done",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/src/share",
@@ -4178,7 +4050,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         ".github/workflows/checks.yml",
@@ -4206,7 +4077,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-relay/fetchpath-relay.service",
@@ -4236,7 +4106,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         ".github/workflows",
@@ -4259,7 +4128,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "adapters/lan/src/protect.rs",
@@ -4286,7 +4154,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/pipe",
@@ -4315,7 +4182,6 @@
       "status": "blocked",
       "owner": "Isaac",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "apps/cli/src/share",
@@ -4343,7 +4209,6 @@
       "status": "proposed",
       "owner": "agent",
       "priority": "P3",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop",
@@ -4367,7 +4232,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-protocol/src/pipe/server.rs",
@@ -4394,7 +4258,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/desktop/index.html",
@@ -4425,7 +4288,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "apps/desktop/src/main.ts",
@@ -4458,7 +4320,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/src/lib.rs",
@@ -4493,7 +4354,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "adapters/media/src/lib.rs",
@@ -4520,7 +4380,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-core/src/page_image.rs",
@@ -4549,7 +4408,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "extensions/browser/policy.js",
@@ -4585,7 +4443,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "extensions/browser/background.js",
@@ -4616,7 +4473,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "apps/cli/Cargo.toml",
@@ -4672,7 +4528,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/scheduler.rs",
@@ -4706,7 +4561,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P0",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/transfer.rs",
@@ -4738,7 +4592,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-storage/src/lib.rs",
@@ -4770,7 +4623,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/transfer.rs",
@@ -4803,7 +4655,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "crates/fetchpath-http/src/lib.rs",
@@ -4834,7 +4685,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/command.rs",
@@ -4868,7 +4718,6 @@
       "status": "done",
       "owner": "agent",
       "priority": "P1",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/pool.rs",
@@ -4898,10 +4747,9 @@
         "FP-147",
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/Cargo.toml",
@@ -4920,7 +4768,10 @@
       ],
       "acceptance": "Internal HttpBackend trait decouples scheduler/validator/redirect logic from libcurl; pure-Rust Tokio backend (hyper + h2 + quinn/h3 + rustls with Windows platform verifier) supports HTTP/1.1, HTTP/2, and opportunistic HTTP/3 with Happy Eyeballs fallback and prompt blocked-UDP fallback; reports actual negotiated protocol honestly and passes controlled H1/H2/H3, blocked-UDP, and paired comparative gates before becoming default.",
       "verification": "Controlled H1/H2/H3 + blocked-UDP protocol matrix (A06), TLS verification and redirect secret-stripping tests (A07), and paired benchmark against libcurl/curl/aria2.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/evidence/http-adaptive/fp152-protocol-matrix.json"
+      ]
     },
     {
       "id": "FP-153",
@@ -4930,10 +4781,9 @@
         "FP-147",
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-core/src/verified.rs",
@@ -4951,7 +4801,9 @@
       ],
       "acceptance": "Replaces single-mirror sequential MAX_CONCURRENT_MIRROR_ATTEMPTS=1 with concurrent multi-mirror striping on the unified extent planner; bad pieces are localized and selectively repaired from healthy mirrors when trusted PieceMap is present, and conservative whole-file restart applies for final-hash-only; exposed through fetchpath-session and fetchpath-protocol.",
       "verification": "Corrupt/slow/offline multi-mirror striping tests, selective piece repair tests, and session integration tests.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-154",
@@ -4960,10 +4812,9 @@
       "dependsOn": [
         "FP-147"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "strong",
       "files": [
         "crates/fetchpath-http/src/compatibility.rs",
@@ -4979,7 +4830,9 @@
       ],
       "acceptance": "FTP, FTPS, and SFTP downloads execute through fetchpath-core and fetchpath-session with resumable checkpoints, explicit credential references (never persisted in plaintext or logs), strict FTPS TLS verification, and fail-closed SFTP known_hosts verification.",
       "verification": "Local FTP/FTPS/SFTP fixture tests through fetchpath-session covering auth, resume, host-key rejection, and cancellation.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-155",
@@ -4988,15 +4841,19 @@
       "dependsOn": [
         "FP-151"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "terra-medium",
       "review": "standard",
       "files": [
         "adapters/providers/Cargo.toml",
         "adapters/providers/src/lib.rs",
+        "adapters/providers/src/xet.rs",
+        "adapters/providers/tests/xet.rs",
         "crates/fetchpath-cache/src/lib.rs",
+        "crates/fetchpath-cache/src/id.rs",
+        "crates/fetchpath-cache/tests/cache_behaviour.rs",
+        "Cargo.toml",
         "crates/fetchpath-session/src/lib.rs",
         "docs/development/ENGINE-REDESIGN.md"
       ],
@@ -5007,7 +4864,9 @@
       ],
       "acceptance": "Evaluates and integrates Hugging Face Xet chunk reconstruction metadata with verified local chunk reuse via fetchpath-cache for related model/dataset revisions, falling back cleanly to pinned HTTP when Xet metadata is unavailable, with paired comparison against hf_xet.",
       "verification": "Provider chunk-verification tests and paired version-update transfer benchmark recorded in docs/development/ENGINE-REDESIGN.md.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     },
     {
       "id": "FP-156",
@@ -5016,10 +4875,9 @@
       "dependsOn": [
         "FP-150"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
-      "modelTier": "astra-high",
       "review": "strong",
       "files": [
         "crates/fetchpath-session/Cargo.toml",
@@ -5035,7 +4893,218 @@
       ],
       "acceptance": "Migrates queue, command ledger, and durable event persistence from O(N) full-file pretty JSON rewrites to an indexed transactional store (SQLite WAL or append-log with automatic migration from 0.1-0.4 JSON queues and read-only newer-schema guard preserved); moves blocking provenance hashing and directory creation off the Session queue mutex; 5,000-job queue commits stay under 5 ms p95.",
       "verification": "Migration tests from 0.1.0 and 0.4.x queue fixtures, crash/rollback/idempotency tests, newer-schema read-only tests, and 5,000-job commit latency benchmark.",
-      "evidence": []
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
+    },
+    {
+      "id": "FP-157",
+      "title": "Expose Engine 2.0 capabilities in the CLI",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-150",
+        "FP-153",
+        "FP-154",
+        "FP-155",
+        "FP-156"
+      ],
+      "status": "done",
+      "owner": "claude-lead+codex",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "apps/cli",
+        "docs/user/CLI.md",
+        "crates/fetchpath-protocol",
+        "crates/fetchpath-session",
+        "SECURITY.md",
+        "docs/architecture/JOB-CONTRACT.md",
+        "crates/fetchpath-core",
+        "crates/fetchpath-browser-inbox",
+        "adapters/providers",
+        "docs/development/ENGINE-REDESIGN.md"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A05",
+        "A07",
+        "A11",
+        "A13"
+      ],
+      "acceptance": "The CLI enqueues repeated --mirror URLs and local Metalink .meta4 files through the shared engine. Global and per-job rate limits, job priority and per-host caps use the applicable Protocol v1 EngineSettings and PolicyPatch fields with existing principal checks. FTP, FTPS and SFTP use explicit CredentialRef with secure input and verified TLS or SSH host identity where applicable. Reject URL userinfo and secret-valued arguments before submission, and keep passwords and keys out of argv, logs, output and plaintext persistence. Use the Xet materializer for eligible pinned Hub files and retain pinned HTTP fallback. Report storage.queue_corrupt with a failing exit status for mutations and tell the user to preserve the database and WAL together for recovery.",
+      "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/user/CLI.md. Run CLI behavioral checks for mirror and Metalink enqueue, live policy changes, compatibility auth and rejection, credential redaction and persistence, Xet selection and fallback, and read-only recovery. Obtain independent strong boundary review.",
+      "evidence": [
+        "apps/cli/tests/queue.rs",
+        "crates/fetchpath-session/tests/compatibility.rs",
+        "crates/fetchpath-protocol/tests/protocol.rs",
+        "docs/user/CLI.md"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-158",
+      "title": "Expose Engine 2.0 capabilities in the desktop",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-150",
+        "FP-153",
+        "FP-154",
+        "FP-156"
+      ],
+      "status": "done",
+      "owner": "claude-lead+codex",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "apps/desktop",
+        "docs/user/GUIDE.md"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A05",
+        "A07",
+        "A11",
+        "A13"
+      ],
+      "acceptance": "The desktop enqueues mirror lists and local Metalink .meta4 files over Protocol v1 and displays live global and per-job rate limits, priority and per-host controls backed by engine state. FTP, FTPS and SFTP credential entry uses DPAPI-backed CredentialRef with zero plaintext persistence. Keep secrets out of logs, queue state and Protocol v1 payloads, and preserve verified TLS or SSH host identity where applicable. On storage.queue_corrupt, show a read-only recovery state, disable queue mutations and explain how to preserve the database and WAL together or restore a known-good backup.",
+      "verification": "Start with docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, docs/development/ENGINE-PROTOCOL.md and SECURITY.md. Exercise submission, settings readback and live edits, compatibility auth, credential lifecycle and redaction, and corrupt-queue UX with Protocol v1 fixtures and a Windows desktop smoke test. Obtain independent strong credential and IPC boundary review.",
+      "evidence": [
+        "apps/desktop/src-tauri/tests/engine.rs",
+        "apps/desktop/tools/ui-smoke.ps1",
+        "docs/user/GUIDE.md"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-159",
+      "title": "Verify Engine 2.0 live and assess 0.5.0 release readiness",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-152",
+        "FP-154",
+        "FP-155",
+        "FP-156",
+        "FP-157",
+        "FP-158",
+        "FP-160"
+      ],
+      "status": "done",
+      "owner": "claude-lead+sonnet",
+      "priority": "P0",
+      "review": "standard",
+      "files": [
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/RELEASE-CANDIDATE.md",
+        "tools/bench"
+      ],
+      "acceptanceIds": [
+        "A04",
+        "A06",
+        "A07",
+        "A09",
+        "A11",
+        "A12"
+      ],
+      "acceptance": "Repeat the 64 MiB unshaped and no-ETag loopback engine-versus-transfer pairs after SQLite WAL and record verified usable-file time, incremental overhead and comparison to the FP-148 baseline. Run live Hub CAS paired Fetchpath and hf_xet transfers for the same pinned revisions with comparable cold and warm cache states, recording timings, fetched and reused bytes where observable, and output hashes. Smoke-test live HTTP/3 negotiation, blocked-UDP fallback and FTP/FTPS/SFTP transfers with verified outputs and expected trust failures. Record the 0.5.0 release-candidate revision, supported Windows package and upgrade checks, queue migration and recovery results, unresolved gates and release-readiness verdict. For unavailable prerequisites, record the exact blocker and the checks still pending.",
+      "verification": "Use tools/bench/README.md, docs/development/ENGINE-REDESIGN.md, docs/architecture/JOB-CONTRACT.md, SECURITY.md and docs/development/RELEASE-CANDIDATE.md. Record revisions, commands, endpoint and binary prerequisites, fixture settings and raw paired results where claims rely on them. Distinguish live results, controlled evidence and environment-limited checks.",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md",
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/evidence/http-adaptive/fp159-loopback.json",
+        "docs/development/evidence/http-adaptive/fp159-hub-paired.json"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-160",
+      "title": "Read Hub Xet hashes from the tree listing and send CAS auth headers",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-157"
+      ],
+      "status": "done",
+      "owner": "claude-lead+sonnet",
+      "priority": "P0",
+      "review": "strong",
+      "files": [
+        "adapters/providers",
+        "crates/fetchpath-http",
+        "crates/fetchpath-core/src/verified.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/user/CLI.md"
+      ],
+      "acceptanceIds": [
+        "A07"
+      ],
+      "acceptance": "The live Hub revision listing (?blobs=true) omits xetHash, so pinned Hub jobs never reached the Xet path. Obtain each file's Xet hash from the first page of the pinned-commit tree listing, bounded in size, and keep pinned HTTP fallback when the hash is missing, malformed or the extra request fails. The commit, sizes and SHA-256 identity still come from the revision listing; a Xet hash never replaces SHA-256 verification. fetch_single_request sends RequestContext.custom_headers so the CAS reconstruction request carries its Bearer token. Live Xet reconstruction itself is out of scope (the live CAS format differs from the FP-155 parser) and is deferred to FP-161 by owner decision; docs state that live Hub jobs report pinned_http.",
+      "verification": "Unit tests for tree xetHash fill, malformed/absent hashes, tree failure fallback and revision-hash precedence; an HTTP test that fails without the header fix. Live pinned Hub job completes with the Hub-published SHA-256 after reaching the CAS reconstruction (no 401). Obtain independent strong review.",
+      "evidence": [
+        "adapters/providers/src/lib.rs",
+        "crates/fetchpath-http/tests/compatibility_contract.rs",
+        "docs/architecture/JOB-CONTRACT.md"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-162",
+      "title": "Build and install the 0.5.0 local candidate",
+      "milestone": "M21",
+      "dependsOn": [
+        "FP-159"
+      ],
+      "status": "done",
+      "owner": "claude-lead",
+      "priority": "P0",
+      "review": "standard",
+      "files": [
+        "apps/cli/Cargo.toml",
+        "apps/desktop/package.json",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "Cargo.lock",
+        "CHANGELOG.md",
+        "apps/desktop/src-tauri/THIRD-PARTY-NOTICES.md",
+        "crates/fetchpath-core/src/transfer.rs",
+        "docs/development/RELEASE-CANDIDATE.md"
+      ],
+      "acceptanceIds": [
+        "A04",
+        "A12"
+      ],
+      "acceptance": "Bump the CLI and desktop to 0.5.0, pass the full local gate (fmt, strict workspace clippy, workspace tests, repository Node tests, notices check), build the NSIS installer with the CLI sidecar and record its SHA-256 as a local build hash, then install it over the owner's 0.4.1 on this PC after backing up the per-user data: the CLI and desktop report 0.5.0, the existing queue migrates to SQLite and the engine serves it. No push, tag or publish.",
+      "verification": "Record the gate results, installer hash, data backup location, post-install version, migration and launch checks in RELEASE-CANDIDATE.md. Checks not run stay listed as open gates.",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md",
+        "CHANGELOG.md"
+      ],
+      "blockedReason": null
+    },
+    {
+      "id": "FP-161",
+      "title": "Reconstruct pinned Hub files from live Xet CAS xorbs",
+      "milestone": "M22",
+      "dependsOn": [
+        "FP-160"
+      ],
+      "status": "todo",
+      "owner": "agent",
+      "priority": "P2",
+      "review": "strong",
+      "files": [
+        "adapters/providers",
+        "crates/fetchpath-cache",
+        "crates/fetchpath-session/src/xet.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/ENGINE-REDESIGN.md"
+      ],
+      "acceptanceIds": [
+        "A07"
+      ],
+      "acceptance": "Parse the live Hub CAS reconstruction response (terms with xorb hash, unpacked length and chunk range; fetch_info URL ranges) and decode the binary xorb format, including its compression schemes, verifying chunks by the Xet keyed-BLAKE3 chunk and xorb Merkle hashes before caching or use, and the whole file by its Hub-published SHA-256 before publication; a CAS-supplied SHA-256 must never override the listing's (today `raw.expected_sha256.or(fallback)` in adapters/providers/src/xet.rs prefers it). Remove or replace the FP-155 fixture-only JSON chunk-digest schema. Any new dependency (LZ4, BLAKE3) needs owner approval first. Keep pinned HTTP fallback and create-only publication.",
+      "verification": "Fixtures built from real xorb bytes, tamper rejection without cache poisoning, and a live pinned Hub job reporting hub_transfer=xet paired against hf_xet for cold and warm caches with fetched and reused bytes. Obtain independent strong review.",
+      "evidence": [],
+      "blockedReason": null
     }
   ]
 }

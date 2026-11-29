@@ -1657,6 +1657,10 @@ fn a_checksum_download_is_reused_from_the_cache_for_the_person_but_never_for_an_
     let granted = dir.path().join("granted");
     std::fs::create_dir_all(&granted).unwrap();
     let session = fixture_session(dir.path().join("queue-v1.json"), 3, None).unwrap();
+    // The dead link must fail once, not wait out the automatic retries.
+    let mut settings = session.settings();
+    settings.auto_retry = false;
+    session.update_settings(settings).unwrap();
     session.use_cache(dir.path().join("cache"));
     let engine = Engine::new(Arc::new(session));
     let (user, agent) = clients(&engine);
@@ -1903,18 +1907,9 @@ fn a_browser_capture_cannot_start_a_torrent() {
 
 /// Moves every saved request's start back by `days` (FP-101 tests only).
 fn age_requests(queue: &Path, days: u64) {
-    let text = std::fs::read_to_string(queue).unwrap();
-    let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let db = rusqlite::Connection::open(queue.with_file_name("queue-v1.sqlite3")).unwrap();
     let back = days * 24 * 60 * 60 * 1000;
-    for record in saved["records"].as_array_mut().unwrap() {
-        if let Some(approval) = record.get_mut("approval").and_then(|a| a.as_object_mut()) {
-            let at = approval["requestedAtMs"]
-                .as_u64()
-                .expect("a start is saved");
-            approval.insert("requestedAtMs".into(), (at - back).into());
-        }
-    }
-    std::fs::write(queue, serde_json::to_vec(&saved).unwrap()).unwrap();
+    db.execute("UPDATE jobs SET body=CAST(json_set(CAST(body AS TEXT),'$.approval.requestedAtMs',json_extract(CAST(body AS TEXT),'$.approval.requestedAtMs')-?1) AS BLOB) WHERE json_type(CAST(body AS TEXT),'$.approval')='object'", [back as i64]).unwrap();
 }
 
 #[test]

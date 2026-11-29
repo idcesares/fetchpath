@@ -88,13 +88,20 @@ pub(crate) fn outside_grants() -> ProtocolError {
 }
 
 /// What a signed-in device may not send: links with credentials, stored
-/// captures or local torrent files (contract D6, decision O6).
+/// captures, local torrent files, or local metalink files (contract D6, decision O6).
 pub(crate) fn check_device_input(input: &JobInput) -> Result<(), ProtocolError> {
     match input {
         JobInput::Url { url } if !has_userinfo(url.expose()) => Ok(()),
+        JobInput::Mirrors { mirrors, .. }
+            if !mirrors.is_empty()
+                && mirrors.len() <= fetchpath_core::MAX_MIRRORS
+                && mirrors.iter().all(|m| !has_userinfo(m.url.expose())) =>
+        {
+            Ok(())
+        }
         _ => Err(policy_error(
             "policy.credentials_not_allowed",
-            "A browser session cannot send a link with a user name or password, a stored capture or a torrent file. Add this download in Fetchpath on this PC.",
+            "A browser session cannot send a link with a user name or password, a stored capture, a torrent file, or a local metalink file. Add this download in Fetchpath on this PC.",
         )),
     }
 }
@@ -123,6 +130,15 @@ pub(crate) fn outside_folder_choices() -> ProtocolError {
 /// May `principal` send `command` at all? Ownership of the job it names is
 /// checked separately, and answers as if the job did not exist.
 pub(crate) fn authorize(principal: &Principal, command: &Command) -> Result<(), ProtocolError> {
+    if !principal.is_user()
+        && matches!(
+            command,
+            Command::RegisterCompatibilityCredential { .. }
+                | Command::ForgetCompatibilityCredential { .. }
+        )
+    {
+        return Err(credentials_not_allowed());
+    }
     let allowed = match principal {
         Principal::User => true,
         Principal::Browser => matches!(
@@ -214,8 +230,18 @@ pub(crate) fn check_agent_input(input: &JobInput) -> Result<(), ProtocolError> {
             "policy.not_permitted",
             "An agent cannot read a local torrent file. Ask the person to add it.",
         )),
+        JobInput::MetalinkFile { .. } => Err(policy_error(
+            "policy.not_permitted",
+            "An agent cannot read a local metalink file. Ask the person to add it.",
+        )),
         JobInput::Url { url } if has_userinfo(url.expose()) => Err(credentials_not_allowed()),
         JobInput::Url { .. } => Ok(()),
+        JobInput::Mirrors { mirrors, .. } => {
+            if mirrors.iter().any(|m| has_userinfo(m.url.expose())) {
+                return Err(credentials_not_allowed());
+            }
+            Ok(())
+        }
     }
 }
 

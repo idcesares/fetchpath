@@ -653,3 +653,29 @@ fn concurrent_writers_through_separate_handles_lose_nothing() {
     assert_eq!(fresh.entries().len(), 40);
     assert_eq!(fresh.total_bytes(), 40 * 7);
 }
+
+#[test]
+fn deferred_index_inserts_are_durable_after_one_flush() {
+    let dir = TempDir::new("deferred-flush");
+    let store = dir.path().join("store");
+    {
+        let mut cache = ContentCache::open(&store, CacheConfig::new(1024, 1024)).expect("open");
+        cache.begin_deferred_index();
+        for tag in 1..=3u8 {
+            cache
+                .insert_bytes(
+                    &id(tag),
+                    &[tag; 8],
+                    CachedVerification::PieceHashes,
+                    Provenance::Credentialed,
+                )
+                .expect("insert");
+        }
+        cache.flush_index().expect("flush");
+    }
+    let reopened = ContentCache::open(&store, CacheConfig::new(1024, 1024)).expect("reopen");
+    for tag in 1..=3u8 {
+        let entry = reopened.lookup(&id(tag)).expect("present");
+        assert_eq!(entry.provenance, Provenance::Credentialed);
+    }
+}

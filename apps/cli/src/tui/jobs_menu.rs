@@ -216,7 +216,7 @@ impl JobsMenu {
             }],
             // The view opens a prompt for the name instead.
             Deed::Rename => Vec::new(),
-            Deed::Show => queue::job_lines(job)
+            Deed::Show => queue::listed_job_lines(engine, job)
                 .into_iter()
                 .map(|line| Out::new(Tone::Normal, line))
                 .collect(),
@@ -231,7 +231,7 @@ impl JobsMenu {
                         "{} {}: {}",
                         client::short_id(job),
                         client::name(job),
-                        error.message
+                        client::error_message(&error)
                     ),
                 )],
             },

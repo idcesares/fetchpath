@@ -11,16 +11,17 @@
 //! only stop when its callback returns. A clipped short write is a deliberate
 //! stop, not a transport error.
 
+use crate::backend::{
+    ActiveSession, BackendError, BackendLaneHandler, BackendRequest, DetachedLane, HttpBackendKind,
+    HttpBackendSession,
+};
 use crate::controller::{Change, Controller};
 use crate::frontier::Frontier;
 use crate::{
     BatchObservation, BudgetPermit, Chunk, DownloadSlot, GlobalBudget, LiveSegment, Protocol,
     ProtocolCapabilities, ProtocolDecision, RequestContext, ResponseHeaders, ResumePoint,
-    Scheduler, SegmentMonitor, TransferError, TransferLimits, TransferReport, curl_error,
-    decide_protocol, http_only, http_version_for, request_headers,
+    Scheduler, SegmentMonitor, TransferError, TransferLimits, TransferReport, decide_protocol,
 };
-use curl::easy::{Easy2, Handler, WriteError};
-use curl::multi::{Easy2Handle, Multi};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -121,20 +122,6 @@ fn retry_deadline(now: Instant, wait: Duration) -> Result<Instant, TransferError
 
 type SinkFn<'a> = dyn FnMut(Chunk<'_>) -> io::Result<()> + 'a;
 type CancelFn<'a> = dyn Fn() -> bool + Sync + 'a;
-
-/// One connection cache for the download. HTTP/2 streams may share a socket;
-/// HTTP/1 lanes still use separate sockets while their requests overlap.
-pub(crate) fn new_multi() -> Result<Multi, TransferError> {
-    let mut multi = Multi::new();
-    multi
-        .pipelining(false, true)
-        .map_err(|error| TransferError::Transport(error.to_string()))?;
-    Ok(multi)
-}
-
-fn multi_error(error: curl::MultiError) -> TransferError {
-    TransferError::Transport(error.to_string())
-}
 
 // ---------------------------------------------------------------------------
 // Response classification
@@ -744,8 +731,8 @@ struct LaneHandler<'a> {
     max_age: Option<u64>,
 }
 
-impl Handler for LaneHandler<'_> {
-    fn header(&mut self, data: &[u8]) -> bool {
+impl BackendLaneHandler for LaneHandler<'_> {
+    fn on_header(&mut self, data: &[u8]) -> bool {
         if !self.frozen {
             self.headers.ingest(data);
             if let Ok(line) = std::str::from_utf8(data) {
@@ -772,15 +759,15 @@ impl Handler for LaneHandler<'_> {
         true
     }
 
-    fn progress(&mut self, _: f64, _: f64, _: f64, _: f64) -> bool {
+    fn on_progress(&mut self) -> bool {
         !(self.shared.cancelled)()
     }
 
-    fn write(&mut self, data: &[u8]) -> Result<usize, WriteError> {
+    fn on_write(&mut self, data: &[u8]) -> usize {
         // Redirect bodies are never file bytes. Finish this response so its
         // connection remains reusable before issuing the next hop.
         if redirect_status(self.headers.status) {
-            return Ok(data.len());
+            return data.len();
         }
         let started = Instant::now();
         let written = self.write_clipped(data);
@@ -788,7 +775,7 @@ impl Handler for LaneHandler<'_> {
         shared
             .sink_nanos
             .set(shared.sink_nanos.get() + started.elapsed().as_nanos() as u64);
-        Ok(written)
+        written
     }
 }
 
@@ -1047,9 +1034,8 @@ impl LaneHandler<'_> {
 // ---------------------------------------------------------------------------
 // The event loop
 
-struct Lane<'a> {
+struct Lane {
     id: usize,
-    handle: Easy2Handle<LaneHandler<'a>>,
     claim: Rc<Claim>,
 }
 
@@ -1076,10 +1062,11 @@ enum PoolPolicy {
 }
 
 struct Engine<'a> {
-    // Handles go before the multi handle so they detach first.
-    lanes: Vec<Lane<'a>>,
+    // Active lanes precede `session`; `ActiveSession::drop` detaches and checks
+    // in untainted pooled transport state cleanly.
+    lanes: Vec<Lane>,
     permits: Vec<BudgetPermit<'a>>,
-    multi: Option<Multi>,
+    session: ActiveSession<LaneHandler<'a>>,
     slot: DownloadSlot<'a>,
     shared: Rc<Shared<'a>>,
     url: &'a str,
@@ -1113,6 +1100,7 @@ struct Engine<'a> {
     peak_width: usize,
     started: Instant,
     protocol: Protocol,
+    fallback_reasons: Vec<&'static str>,
     splits: u32,
     replacements: u32,
     retried: u32,
@@ -1122,38 +1110,7 @@ struct Engine<'a> {
     connections: u32,
     pool_policy: PoolPolicy,
     pool_width: usize,
-    /// Partition this `Engine` checked its `Multi` handle out from (FP-151).
-    /// `Some` only when the initial URL and `RequestContext` satisfied
-    /// [`crate::pool::is_pool_eligible`].
-    pool: Option<Arc<crate::ConnectionPartition>>,
-    /// Set if any hop acquires a `Set-Cookie` or becomes ineligible (e.g.,
-    /// redirect with userinfo); tainted `Multi` handles are dropped rather
-    /// than returned to the partition.
-    pool_tainted: bool,
-}
-
-impl Drop for Engine<'_> {
-    fn drop(&mut self) {
-        let Some(multi) = self.multi.take() else {
-            return;
-        };
-        let mut all_detached = true;
-        for lane in self.lanes.drain(..) {
-            match multi.remove2(lane.handle) {
-                Ok(easy) => drop(easy),
-                Err(_) => all_detached = false,
-            }
-        }
-        // Only return a completely drained, untainted `Multi` (zero attached
-        // easy handles) when not unwinding.
-        if all_detached
-            && !self.pool_tainted
-            && !std::thread::panicking()
-            && let Some(pool) = self.pool.take()
-        {
-            pool.checkin(multi);
-        }
-    }
+    has_pool: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1168,7 +1125,8 @@ pub(crate) fn run<'a>(
     sink: &'a mut SinkFn<'a>,
 ) -> Result<TransferReport, TransferError> {
     context.validate()?;
-    let decision = decide_protocol(ProtocolCapabilities::detect());
+    let backend_kind = HttpBackendKind::resolve(context.backend);
+    let decision = decide_protocol(ProtocolCapabilities::detect_for(backend_kind));
     let slot = budget.register_download();
     let first_permit = slot.reserve(limits.receive_buffer_bytes, &|| cancelled())?;
     let offset = resume.map_or(0, |resume| resume.offset);
@@ -1204,14 +1162,12 @@ pub(crate) fn run<'a>(
             .ok()
             .is_some_and(|parsed| crate::pool::is_pool_eligible(context, &parsed))
     });
-    let multi = match pool.as_ref() {
-        Some(partition) => partition.checkout()?,
-        None => new_multi()?,
-    };
+    let has_pool = pool.is_some();
+    let session = ActiveSession::open(backend_kind, pool)?;
     let mut engine = Engine {
         lanes: Vec::new(),
         permits: vec![first_permit],
-        multi: Some(multi),
+        session,
         slot,
         shared,
         url,
@@ -1242,6 +1198,7 @@ pub(crate) fn run<'a>(
         peak_width: 1,
         started: Instant::now(),
         protocol: Protocol::Unknown,
+        fallback_reasons: Vec::new(),
         splits: 0,
         replacements: 0,
         retried: 0,
@@ -1251,27 +1208,22 @@ pub(crate) fn run<'a>(
         connections: 0,
         pool_policy: PoolPolicy::Eligible,
         pool_width: 0,
-        pool,
-        pool_tainted: false,
+        has_pool,
     };
     engine.drive()
 }
 
 impl<'a> Engine<'a> {
-    fn multi(&self) -> &Multi {
-        self.multi
-            .as_ref()
-            .expect("multi handle lives until Engine::drop")
-    }
-
-    fn multi_mut(&mut self) -> &mut Multi {
-        self.multi
-            .as_mut()
-            .expect("multi handle lives until Engine::drop")
-    }
-
     fn cancelled(&self) -> bool {
         (self.shared.cancelled)()
+    }
+
+    fn record_fallback_reason(&mut self, reason: Option<&'static str>) {
+        if let Some(reason) = reason
+            && !self.fallback_reasons.contains(&reason)
+        {
+            self.fallback_reasons.push(reason);
+        }
     }
 
     /// Prints scheduler events to stderr when `FETCHPATH_HTTP_TRACE` is set.
@@ -1295,11 +1247,10 @@ impl<'a> Engine<'a> {
                 return Err(TransferError::Cancelled);
             }
             let written_before = self.shared.written.get();
-            self.multi().perform().map_err(multi_error)?;
-            let done = self.collect();
+            let done = self.session.perform()?;
             let any_done = !done.is_empty();
-            for (id, result) in done {
-                self.conclude(id, result)?;
+            for item in done {
+                self.conclude(item.id, item.result)?;
             }
             if let Some(error) = self.shared.sink_error.borrow_mut().take() {
                 return Err(TransferError::Sink(error));
@@ -1312,7 +1263,7 @@ impl<'a> Engine<'a> {
                     last_tick = now;
                 }
             }
-            // Pace outside `multi.perform()` and `sink_nanos` (including the
+            // Pace outside `session.perform()` and `sink_nanos` (including the
             // final turn's bytes) so all lanes drain non-blockingly, deliberate
             // pacing sleep never triggers false stall replacements or window
             // resets, and trailing bursts cannot bypass the ceiling (FP-150).
@@ -1344,26 +1295,9 @@ impl<'a> Engine<'a> {
             if !paced.is_zero() {
                 continue;
             }
-            let waited = Instant::now();
-            self.multi().wait(&mut [], POLL).map_err(multi_error)?;
-            // With no socket to watch, `wait` can return at once.
-            if let Some(rest) = POLL.checked_sub(waited.elapsed())
-                && self.lanes.is_empty()
-            {
-                std::thread::sleep(rest);
-            }
+            self.session.wait(POLL)?;
         }
         self.report()
-    }
-
-    fn collect(&mut self) -> Vec<(usize, Result<(), curl::Error>)> {
-        let mut done = Vec::new();
-        self.multi().messages(|message| {
-            if let (Some(result), Ok(token)) = (message.result(), message.token()) {
-                done.push((token, result));
-            }
-        });
-        done
     }
 
     // -- starting requests --------------------------------------------------
@@ -1429,13 +1363,13 @@ impl<'a> Engine<'a> {
         };
         let id = self.next_lane;
         self.next_lane += 1;
-        let handle = self.make_request(Rc::clone(&claim), role, request, id)?;
+        self.make_request(Rc::clone(&claim), role, request, id)?;
         self.shared
             .state
             .borrow_mut()
             .claims
             .push(Rc::clone(&claim));
-        self.lanes.push(Lane { id, handle, claim });
+        self.lanes.push(Lane { id, claim });
         Ok(())
     }
 
@@ -1445,7 +1379,7 @@ impl<'a> Engine<'a> {
         role: Role,
         request: Request,
         id: usize,
-    ) -> Result<Easy2Handle<LaneHandler<'a>>, TransferError> {
+    ) -> Result<(), TransferError> {
         let handler = LaneHandler {
             shared: Rc::clone(&self.shared),
             claim: Rc::clone(&claim),
@@ -1459,71 +1393,43 @@ impl<'a> Engine<'a> {
             location: None,
             max_age: None,
         };
-        let mut easy = Easy2::new(handler);
-        if self.pool.is_some()
+        if self.has_pool
             && (!crate::pool::is_pool_eligible(self.context, &request.target.url)
                 || !request.target.cookie_lines.is_empty())
         {
-            self.pool_tainted = true;
+            self.session.taint_pool();
         }
-        easy.url(request.target.url.as_str()).map_err(curl_error)?;
-        http_only(easy.raw())?;
-        easy.follow_location(false).map_err(curl_error)?;
-        easy.fail_on_error(true).map_err(curl_error)?;
-        easy.ssl_verify_peer(true).map_err(curl_error)?;
-        easy.ssl_verify_host(true).map_err(curl_error)?;
-        easy.buffer_size(self.limits.receive_buffer_bytes)
-            .map_err(curl_error)?;
-        easy.progress(true).map_err(curl_error)?;
-        easy.http_version(http_version_for(
-            request.target.url.as_str(),
-            self.context,
-            &self.decision,
-        ))
-        .map_err(curl_error)?;
-        easy.pipewait(matches!(
-            self.pool_policy,
-            PoolPolicy::Eligible | PoolPolicy::Pending { .. } | PoolPolicy::Shared
-        ))
-        .map_err(curl_error)?;
-        if let Some(user_agent) = &self.context.user_agent {
-            easy.useragent(user_agent).map_err(curl_error)?;
-        }
-        if let Some(proxy) = &self.context.proxy {
-            easy.proxy(proxy).map_err(curl_error)?;
-        }
-        let scoped_headers: &[(String, String)] = if request.target.credentials {
-            easy.cookie_file("").map_err(curl_error)?;
-            for cookie in &request.target.cookie_lines {
-                easy.cookie_list(cookie).map_err(curl_error)?;
-            }
-            if let Some(referer) = &self.context.referer {
-                easy.referer(referer).map_err(curl_error)?;
-            }
-            &self.context.custom_headers
-        } else {
-            &[]
-        };
         let allow_compression = request.range.is_none();
-        if let Some(range) = &request.range {
-            easy.range(range).map_err(curl_error)?;
+        let (cookie_lines, referer, custom_headers) = if request.target.credentials {
+            (
+                request.target.cookie_lines.clone(),
+                self.context.referer.clone(),
+                self.context.custom_headers.clone(),
+            )
         } else {
-            // Sequential non-ranged transfers permit transparent HTTP
-            // compression (gzip/deflate/br/zstd supported by libcurl, FP-149).
-            easy.accept_encoding("").map_err(curl_error)?;
-        }
-        easy.http_headers(request_headers(
-            request.if_range.as_deref(),
+            (Vec::new(), None, Vec::new())
+        };
+        let backend_req = BackendRequest {
+            url: request.target.url.clone(),
+            range: request.range.clone(),
+            if_range: request.if_range.clone(),
             allow_compression,
-            scoped_headers,
-        )?)
-        .map_err(curl_error)?;
-        if request.fresh || self.pool_tainted {
-            easy.fresh_connect(true).map_err(curl_error)?;
-        }
-        if self.pool_tainted {
-            easy.forbid_reuse(true).map_err(curl_error)?;
-        }
+            user_agent: self.context.user_agent.clone(),
+            referer,
+            cookie_lines,
+            custom_headers,
+            proxy: self.context.proxy.clone(),
+            tls_ca_pem: self.context.tls_ca_pem.clone(),
+            http2_prior_knowledge: self.context.http2_prior_knowledge,
+            receive_buffer_bytes: self.limits.receive_buffer_bytes,
+            fresh_connect: request.fresh,
+            forbid_reuse: false,
+            pipewait: matches!(
+                self.pool_policy,
+                PoolPolicy::Eligible | PoolPolicy::Pending { .. } | PoolPolicy::Shared
+            ),
+            decision: self.decision.clone(),
+        };
         self.trace(|| {
             format!(
                 "lane {id} starts {} fresh={}",
@@ -1531,10 +1437,9 @@ impl<'a> Engine<'a> {
                 request.fresh
             )
         });
-        let mut handle = self.multi().add2(easy).map_err(multi_error)?;
-        handle.set_token(id).map_err(curl_error)?;
+        self.session.add_lane(id, backend_req, handler)?;
         self.requests += 1;
-        Ok(handle)
+        Ok(())
     }
 
     // -- finishing requests -------------------------------------------------
@@ -1544,10 +1449,11 @@ impl<'a> Engine<'a> {
     fn detach(
         &mut self,
         index: usize,
-    ) -> Result<(Rc<Claim>, Easy2<LaneHandler<'a>>), TransferError> {
-        let Lane { handle, claim, .. } = self.lanes.remove(index);
-        let easy = self.multi().remove2(handle).map_err(multi_error)?;
-        self.connections += easy.num_connects().unwrap_or(0) as u32;
+    ) -> Result<(Rc<Claim>, DetachedLane<LaneHandler<'a>>), TransferError> {
+        let Lane { id, claim } = self.lanes.remove(index);
+        let detached = self.session.remove_lane(id)?;
+        self.connections += detached.connections_opened;
+        self.record_fallback_reason(detached.fallback_reason);
         if let Some(first) = claim.first_byte.get() {
             let elapsed = claim.last_byte.get().duration_since(first).as_secs_f64();
             if claim.received() >= 256 * 1024 && elapsed >= 0.001 {
@@ -1561,68 +1467,72 @@ impl<'a> Engine<'a> {
             .borrow_mut()
             .claims
             .retain(|other| !Rc::ptr_eq(other, &claim));
-        if matches!(easy.get_ref().role, Role::First { .. }) {
-            let protocol = easy.get_ref().headers.protocol;
+        if matches!(detached.handler.role, Role::First { .. }) {
+            let protocol = detached.handler.headers.protocol;
             if protocol != Protocol::Unknown {
                 self.protocol = protocol;
             }
         }
-        Ok((claim, easy))
+        Ok((claim, detached))
     }
 
     fn conclude(
         &mut self,
         id: usize,
-        result: Result<(), curl::Error>,
+        result: Result<(), BackendError>,
     ) -> Result<(), TransferError> {
         let Some(index) = self.lanes.iter().position(|lane| lane.id == id) else {
             return Ok(());
         };
-        let handler = self.lanes[index].handle.get_ref();
-        if redirect_status(handler.headers.status) {
+        let is_redirect = self
+            .session
+            .get_lane(id)
+            .is_some_and(|h| redirect_status(h.headers.status));
+        if is_redirect {
             if self.cancelled() {
                 return Err(TransferError::Cancelled);
             }
-            let mut request = handler.request.clone();
+            let (mut request, location, max_age, role) = {
+                let handler = self
+                    .session
+                    .get_lane(id)
+                    .expect("lane exists in backend session");
+                let request = handler.request.clone();
+                let location = handler.location.clone();
+                let max_age = handler.max_age;
+                let role = handler.role;
+                (request, location, max_age, role)
+            };
             if request.hops >= 10 {
                 return Err(TransferError::Rejected("too many HTTP redirects".into()));
             }
-            let location = handler
-                .location
+            let location = location
                 .as_deref()
                 .ok_or_else(|| TransferError::Rejected("redirect without Location".into()))?;
             request.target = redirect_target(&request.target, location)?;
             request.target.expires = earliest_expiry(
                 request.target.expires,
-                handler
-                    .max_age
-                    .and_then(|age| SystemTime::now().checked_add(Duration::from_secs(age))),
+                max_age.and_then(|age| SystemTime::now().checked_add(Duration::from_secs(age))),
             );
             request.hops += 1;
             // A redirected pin is refreshed only after this response passes
             // the existing strong-validator and total-size checks.
             request.resolving = true;
-            let role = handler.role;
-            let Lane { handle, claim, .. } = self.lanes.remove(index);
-            let mut easy = self.multi().remove2(handle).map_err(multi_error)?;
-            self.connections += easy.num_connects().unwrap_or(0) as u32;
+            let Lane { claim, .. } = self.lanes.remove(index);
+            let detached = self.session.remove_lane(id)?;
+            self.connections += detached.connections_opened;
+            self.record_fallback_reason(detached.fallback_reason);
             if request.target.credentials {
-                request.target.cookie_lines = easy
-                    .cookies()
-                    .map_err(curl_error)?
-                    .iter()
-                    .filter_map(|line| std::str::from_utf8(line).ok().map(str::to_owned))
-                    .collect();
+                request.target.cookie_lines = detached.response_cookies;
                 if !request.target.cookie_lines.is_empty() {
-                    self.pool_tainted = true;
+                    self.session.taint_pool();
                 }
             }
-            drop(easy);
-            let handle = self.make_request(Rc::clone(&claim), role, request, id)?;
-            self.lanes.push(Lane { id, handle, claim });
+            self.make_request(Rc::clone(&claim), role, request, id)?;
+            self.lanes.push(Lane { id, claim });
             return Ok(());
         }
-        let (claim, mut easy) = self.detach(index)?;
+        let (claim, mut detached) = self.detach(index)?;
         self.trace(|| {
             format!(
                 "lane {id} ends at {} of {}..{} result={:?}",
@@ -1638,28 +1548,21 @@ impl<'a> Engine<'a> {
         if let Some(error) = self.shared.sink_error.borrow_mut().take() {
             return Err(TransferError::Sink(error));
         }
-        let status = easy
-            .get_ref()
-            .headers
-            .status
-            .or_else(|| easy.response_code().ok().filter(|code| *code > 0));
-        let (verdict, frozen, role, retry_after, headers) = {
-            let handler = easy.get_mut();
-            (
-                handler.verdict.take(),
-                handler.frozen,
-                handler.role,
-                handler.headers.retry_after,
-                handler.headers.clone(),
-            )
-        };
+        let status = detached.handler.headers.status.or(detached.status_code);
+        let (verdict, frozen, role, retry_after, headers) = (
+            detached.handler.verdict.take(),
+            detached.handler.frozen,
+            detached.handler.role,
+            detached.handler.headers.retry_after,
+            detached.handler.headers.clone(),
+        );
         if matches!(status, Some(403 | 404 | 410))
-            && easy.get_ref().request.target.url != initial_target(self.url)?.url
+            && detached.handler.request.target.url != initial_target(self.url)?.url
         {
             let mut pin = self.shared.pin.borrow_mut();
             if pin
                 .as_ref()
-                .is_some_and(|target| target.url == easy.get_ref().request.target.url)
+                .is_some_and(|target| target.url == detached.handler.request.target.url)
             {
                 *pin = None;
             }
@@ -1782,7 +1685,7 @@ impl<'a> Engine<'a> {
         role: Role,
         frozen: bool,
         claim: &Rc<Claim>,
-        error: &curl::Error,
+        error: &BackendError,
         status: Option<u32>,
         retry_after: Option<Duration>,
     ) -> Result<(), TransferError> {
@@ -1839,12 +1742,10 @@ impl<'a> Engine<'a> {
                     }
                     _ => {}
                 }
-                if error.is_couldnt_connect()
-                    || error.is_couldnt_resolve_host()
-                    || error.is_couldnt_resolve_proxy()
-                    || error.is_ssl_connect_error()
-                    || error.is_peer_failed_verification()
-                {
+                if error.is_fatal_open() {
+                    if matches!(error, BackendError::Tls(_)) {
+                        return Err(TransferError::Certificate(what));
+                    }
                     // Nothing answered. Retrying would only repeat the wait.
                     return Err(TransferError::Rejected(what));
                 }
@@ -2162,8 +2063,9 @@ impl<'a> Engine<'a> {
                 // validated streams may continue until the new identity is checked.
                 if pin.is_none()
                     && self.lanes.iter().any(|lane| {
-                        let handler = lane.handle.get_ref();
-                        handler.request.resolving && handler.etag.is_none()
+                        self.session.get_lane(lane.id).is_some_and(|handler| {
+                            handler.request.resolving && handler.etag.is_none()
+                        })
                     })
                 {
                     break;
@@ -2408,10 +2310,12 @@ impl<'a> Engine<'a> {
             }
             return;
         }
-        let all_h2 = self
-            .lanes
-            .iter()
-            .all(|lane| lane.handle.get_ref().headers.protocol == Protocol::Http2);
+        let all_h2 = !self.lanes.is_empty()
+            && self.lanes.iter().all(|lane| {
+                self.session
+                    .get_lane(lane.id)
+                    .is_some_and(|h| h.headers.protocol == Protocol::Http2)
+            });
         // On HTTP/2, run the bounded independent-socket trial right after the
         // initial width=2 baseline before trying wider multiplexed streams on
         // one socket. If separate sockets win, `resume_probing` then scales
@@ -2485,9 +2389,7 @@ impl<'a> Engine<'a> {
                 if self.lanes.len() != width || self.permits.len() < width {
                     return Ok(());
                 }
-                self.multi_mut()
-                    .pipelining(false, false)
-                    .map_err(multi_error)?;
+                self.session.set_multiplexing(false)?;
                 self.pool_width = width;
                 self.pool_policy = PoolPolicy::Trial {
                     baseline,
@@ -2510,7 +2412,7 @@ impl<'a> Engine<'a> {
                 while !self.lanes.is_empty() {
                     self.return_pool_lane(self.lanes.len() - 1, false)?;
                 }
-                self.multi = Some(new_multi()?);
+                self.session.reset_pool()?;
                 self.pool_policy = PoolPolicy::Shared;
                 self.window = None;
                 self.trace(|| {
@@ -2554,7 +2456,14 @@ impl<'a> Engine<'a> {
             )));
         }
         let mut fallback_reasons = self.decision.fallback_reasons.clone();
-        if self.decision.preferred != self.protocol {
+        for reason in &self.fallback_reasons {
+            if !fallback_reasons.contains(reason) {
+                fallback_reasons.push(*reason);
+            }
+        }
+        if self.decision.preferred != self.protocol
+            && !fallback_reasons.contains(&"negotiated_lower_protocol")
+        {
             fallback_reasons.push("negotiated_lower_protocol");
         }
         Ok(TransferReport {
@@ -2588,6 +2497,8 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::curl_backend::new_multi;
+    use curl::easy::{Easy2, Handler, WriteError};
 
     const MIB: u64 = 1024 * 1024;
 
@@ -3376,13 +3287,13 @@ mod tests {
         let cancelled = || false;
         let mut lane = lane(&mut sink, &cancelled, ranged_state(100), 0, 100, 100);
         lane.frozen = false;
-        lane.header(b"HTTP/1.1 302 Found\r\n");
-        lane.header(b"Location: /checked\r\n");
-        lane.header(b"Cache-Control: max-age=60\r\n");
-        lane.header(b"\r\n");
-        assert_eq!(lane.write(b"redirect body").unwrap(), 13);
-        lane.header(b"Location: /trailer\r\n");
-        lane.header(b"Cache-Control: max-age=0\r\n");
+        lane.on_header(b"HTTP/1.1 302 Found\r\n");
+        lane.on_header(b"Location: /checked\r\n");
+        lane.on_header(b"Cache-Control: max-age=60\r\n");
+        lane.on_header(b"\r\n");
+        assert_eq!(lane.on_write(b"redirect body"), 13);
+        lane.on_header(b"Location: /trailer\r\n");
+        lane.on_header(b"Cache-Control: max-age=0\r\n");
         assert_eq!(lane.location.as_deref(), Some("/checked"));
         assert_eq!(lane.max_age, Some(60));
     }

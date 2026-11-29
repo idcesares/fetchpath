@@ -188,7 +188,12 @@ pub fn parse_add(args: &[&str]) -> Result<(RuleSpec, Option<u32>), String> {
                         .map_err(|_| format!("{text} is not a position"))?,
                 );
             }
-            other => return Err(format!("unknown option {other}")),
+            other => {
+                return Err(format!(
+                    "unknown option {}",
+                    crate::compatibility::option_label(other)
+                ));
+            }
         }
     }
     Ok((spec, position))

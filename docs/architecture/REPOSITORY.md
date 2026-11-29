@@ -56,7 +56,7 @@ Split crates only at useful compile/test/ownership boundaries; avoid a crate per
 | `docs/user` | End-user guide, CLI reference, browser privacy disclosure, and self-hosted relay guide | Release owner |
 | `docs/tasks` | `backlog.json` (authoritative task state, dependencies, acceptance, evidence) and handoff template | Lead while agents run |
 | `docs/assets` | Static images used by the README (`banner.svg`) | Lead |
-| `docs/development` | Workflow, per-area verification records (active Engine 2.0 record: [ENGINE-REDESIGN.md](../development/ENGINE-REDESIGN.md)), raw evidence in `docs/development/evidence`, and [ARCHIVE.md](../development/ARCHIVE.md); indexed by [its README](../development/README.md) | Lead/integrator |
+| `docs/development` | Workflow, per-area verification records (Engine 2.0 verification record: [ENGINE-REDESIGN.md](../development/ENGINE-REDESIGN.md)), raw evidence in `docs/development/evidence`, and [ARCHIVE.md](../development/ARCHIVE.md); indexed by [its README](../development/README.md) | Lead/integrator |
 | `docs/plan` | Proposed operational checklists the owner asked to keep in git (e.g. VPS validation); not evidence that a check was run | Lead |
 
 ## Tooling and tests

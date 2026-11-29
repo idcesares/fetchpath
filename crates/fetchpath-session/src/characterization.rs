@@ -62,7 +62,7 @@ fn the_0_1_0_queue_file_is_exactly_what_the_queue_writes() {
 fn a_non_ascii_destination_survives_a_save_and_load() {
     let dir = tempfile::tempdir().unwrap();
     let saved = fixture_record(dir.path(), &id(1));
-    let restored = QueueRecord::restore(saved, NOW, None, None, Path::new("queue-v1.json"));
+    let restored = QueueRecord::restore(saved, NOW, None, None, None, Path::new("queue-v1.json"));
     let path = dir.path().join("queue.json");
     let state = QueueState {
         records: vec![restored],
@@ -271,8 +271,14 @@ fn every_saved_state_comes_back_after_a_restart_as_it_did_in_0_1_0() {
     for (saved, expected) in queue.records.into_iter().zip(&table) {
         assert_eq!(saved.id, id(expected.record), "fixture order");
         let saved_view = saved.view.clone();
-        let restored =
-            QueueRecord::restore(saved, NOW, Some(&store), None, Path::new("queue-v1.json"));
+        let restored = QueueRecord::restore(
+            saved,
+            NOW,
+            Some(&store),
+            None,
+            None,
+            Path::new("queue-v1.json"),
+        );
         let row = format!("record {}", expected.record);
         assert_eq!(restored.view.state, expected.state, "{row}: state");
         assert_eq!(
@@ -326,6 +332,7 @@ fn a_private_link_is_never_restored_as_a_live_source() {
             NOW,
             None,
             None,
+            None,
             &dir.path().join("queue-v1.json"),
         );
         assert_eq!(restored.live_url, None, "record {record}");
@@ -334,6 +341,7 @@ fn a_private_link_is_never_restored_as_a_live_source() {
     let public = QueueRecord::restore(
         fixture_record(dir.path(), &id(7)),
         NOW,
+        None,
         None,
         None,
         &dir.path().join("queue-v1.json"),
@@ -660,8 +668,7 @@ fn unrecognized_and_internal_errors_offer_a_retry_but_are_never_retried_automati
             uncoded,
             failed_record(dir.path(), "transport.bin", "retry", 0),
         ],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     jobs.schedule_automatic_retries(&mut state, &Settings::default());
     assert_eq!(state.records[0].view.state, "failed");
@@ -803,8 +810,7 @@ fn only_plain_transport_failures_are_retried_automatically_and_on_a_backoff() {
             failed_record(dir.path(), "tools.bin", "configure_media_tools", 0),
             failed_record(dir.path(), "present.bin", "retry", 0),
         ],
-        link_reviews: Vec::new(),
-        space_stopped: Default::default(),
+        ..QueueState::default()
     };
     // A file already at the destination is never retried over.
     fs::write(dir.path().join("present.bin"), b"x").unwrap();
@@ -844,6 +850,50 @@ fn only_plain_transport_failures_are_retried_automatically_and_on_a_backoff() {
         assert_eq!(record.view.state, "failed", "{}", record.display_url);
         assert_eq!(record.retry_at_ms, None, "{}", record.display_url);
     }
+}
+
+#[test]
+fn a_finished_attempt_never_keeps_a_stale_retry_time() {
+    // A due retry promoted before the scheduler saw it used to keep its
+    // retry time, so the failed attempt read as retrying and `--wait` hung.
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = Session::in_memory(3);
+    let settings = Settings::default();
+    let past = now_ms() - 60_000;
+    let mut again = failed_record(dir.path(), "again.bin", "retry", 1);
+    again.retry_at_ms = Some(past);
+    let mut last = failed_record(dir.path(), "last.bin", "retry", 3);
+    last.retry_at_ms = Some(past);
+    let mut running = failed_record(dir.path(), "running.bin", "retry", 1);
+    running.view.state = "running".into();
+    running.retry_at_ms = Some(past);
+    let mut waiting = failed_record(dir.path(), "waiting.bin", "retry", 1);
+    waiting.view.state = "scheduled".into();
+    waiting.retry_at_ms = Some(now_ms() + 60_000);
+    let mut state = QueueState {
+        records: vec![again, last, running, waiting],
+        ..QueueState::default()
+    };
+
+    // Independent of the automatic retry setting.
+    super::drop_stale_retry_times(&mut state.records, now_ms());
+    assert!(state.records[..3].iter().all(|r| r.retry_at_ms.is_none()));
+    assert!(state.records[3].retry_at_ms.is_some(), "still waiting");
+    jobs.schedule_automatic_retries(&mut state, &settings);
+
+    let again = &state.records[0];
+    assert_eq!(again.view.state, "scheduled", "attempts remain");
+    assert_eq!(again.attempt, 2);
+    assert!(again.retry_at_ms.is_some_and(|due| due > past));
+    assert_eq!(state.records[1].view.state, "failed");
+    assert_eq!(
+        state.records[1].retry_at_ms, None,
+        "the last attempt failed"
+    );
+    assert_eq!(
+        state.records[2].retry_at_ms, None,
+        "running is not retrying"
+    );
 }
 
 #[test]

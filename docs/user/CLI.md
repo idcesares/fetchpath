@@ -8,11 +8,14 @@ fetchpath [--plain]                      # the interactive terminal
 fetchpath LINK [OPTIONS]                 # shorthand for `fetchpath add LINK`
 fetchpath download LINK [DESTINATION] [--sha256 HEX] [--json] [--quiet]
 fetchpath add LINK... [--to FOLDER|FILE] [--sha256 HEX] [--quality Q] [--at TIME] [--upload] [--wait]
+fetchpath add [PRIMARY_URL] --mirror URL [--mirror URL ...] [OPTIONS]
+fetchpath add FILE.meta4 [--file-index INDEX] [OPTIONS]
 fetchpath torrent MAGNET|HTTPS_LINK|TORRENT_FILE [--to NEW_FOLDER] [--upload] [--wait] [--json]
 fetchpath batch FILE|- [--to FOLDER] [--at TIME] [--wait]
 fetchpath status [--json]                # one-glance engine and queue summary
 fetchpath ls [--all|--active|--paused|--failed|--finished|--approvals] | show | watch | history | folder
 fetchpath pause | resume | retry | rm JOB...|all | cancel JOB... | clean [--failed]
+fetchpath policy JOB [--priority high|normal|low] [--limit-rate RATE] [--at WHEN | --now] [--json]
 fetchpath inspect LINK | settings [NAME [VALUE]] | rules ... | engine status | engine stop [--for-update]
 fetchpath approvals | approve JOB...|all | deny JOB...|all | agents [mode NAME|--all ask|scoped|auto|full | ...]
 fetchpath inbox [list] | accept OFFER [--to FOLDER] | decline OFFER
@@ -69,6 +72,45 @@ fetchpath download https://example.com/tools/archive.zip D:\Installers\tools.zip
   first failure the last.
 
 Links must start with `http://` or `https://`.
+
+### Mirrors and Metalink files
+
+```powershell
+fetchpath add --mirror https://a.example/image.iso --mirror https://b.example/image.iso --wait
+fetchpath add releases.meta4 --file-index 1 --to D:\Downloads\
+```
+
+Mirror URLs point to the same file and go into one download. You can also
+give the primary URL before the first `--mirror`. Add `--sha256` when the
+publisher provides a checksum. A local `.meta4` or `.metalink` file can supply
+the mirrors and integrity information. Its entries start at index 0, which
+is the default. With no explicit destination filename, Fetchpath uses the
+selected entry's filename.
+
+### FTP, FTPS, and SFTP
+
+```powershell
+fetchpath add ftps://files.example/archive.zip --username myuser --ca-bundle D:\Trust\server-ca.pem
+fetchpath add sftp://files.example/archive.zip --username myuser --known-hosts D:\Trust\known_hosts --private-key D:\Keys\id_ed25519 --passphrase-prompt
+```
+
+Use `add` with one compatibility link at a time. FTP and FTPS without a
+username use anonymous access. With `--username` and no private key,
+Fetchpath prompts for the password with console echo off. Press Ctrl+C to
+cancel the hidden prompt. For scripts,
+`--password-stdin` reads one line of UTF-8 from redirected standard input.
+Supply it directly from a secret source, keeping the value out of command
+arguments and shell history. Fetchpath refuses URL userinfo and password or
+passphrase arguments.
+Plain FTP sends passwords unencrypted. Fetchpath warns on standard error when
+you supply a password for an `ftp://` link.
+
+**Security note.** Fetchpath clears its credential buffers after use. Standard input and Windows console buffers may retain copies.
+
+SFTP requires a username and a trusted `--known-hosts` file. Use a password
+or give the path to a private key with `--private-key`. Add
+`--passphrase-prompt` for an encrypted key. FTPS verifies the server
+certificate and accepts an optional PEM CA bundle path via `--ca-bundle`.
 
 ### Torrents and magnets
 
@@ -130,6 +172,14 @@ Public repositories only: a gated or private one is refused, because
 Fetchpath has no Hugging Face sign-in yet. The same links work in the
 terminal's `/add` and in the desktop's Add download.
 
+For pinned public Hub files, Fetchpath tries verified Xet reconstruction
+when available and can fall back to the same pinned HTTP URL. After a
+transfer, `fetchpath show JOB` reports **Xet** or **Pinned HTTP** when the
+engine has recorded which route was used. With `--json`, this is the optional
+top-level `hub_transfer` field (`xet` or `pinned_http`). This release does not
+yet read the Hugging Face Hub's own Xet format, so live Hub downloads report
+**Pinned HTTP**.
+
 ## For scripts
 
 `--json` prints one JSON object on standard output and no progress:
@@ -153,7 +203,7 @@ cancellation prints `{"result":"cancelled",…}`.
 | 3 | A file already exists at the destination |
 | 4 | Network or server problem |
 | 5 | The file didn't match `--sha256`; nothing was saved |
-| 6 | Couldn't write to the destination |
+| 6 | A storage operation failed or the queue is read-only due to damage |
 | 130 | Cancelled, or Ctrl+C while waiting |
 
 The queue commands below use the same codes.
@@ -205,6 +255,26 @@ fetchpath deny 5             # refuse it; it ends cancelled
 A download is named by its number in `fetchpath ls` (up to four digits) or by
 the start of its id, which must match only one.
 
+```powershell
+fetchpath add https://example.com/big.iso --priority low --limit-rate 512KB/s
+fetchpath policy 1 --priority high --limit-rate off
+```
+
+Set a download's priority to `high`, `normal`, or `low` and its rate limit in
+bytes per second. `policy` can change either on a queued or running download.
+`off` or `0` clears the per-job limit while the engine-wide limit still
+applies. Use `policy JOB --at WHEN` to schedule a queued download using the same
+time formats as `add --at`. Use `policy JOB --now` to clear its scheduled start.
+If an add reports that its policy could not be confirmed, check the job with
+`show` and reapply the intended settings with `policy JOB`. For a scheduled
+download, include `--at` with the intended start time. For an immediate start,
+include `--now`.
+
+If Fetchpath reports `storage.queue_corrupt`, reads such as `ls` and `status`
+remain available while changes fail. Preserve `queue-v1.sqlite3` and
+`queue-v1.sqlite3-wal` together for recovery, or restore both from a
+known-good backup before restarting.
+
 ### Rules
 
 Rules choose where a new download goes and how, by the site it comes from,
@@ -246,6 +316,12 @@ limit: a download waits only when the drive has no room) or a size such
 as `10GB`; a download that would cross it waits as `needs disk space` and
 starts by itself when there is room. The engine keeps values in range and prints the
 value it applied. The desktop app shows the same settings.
+
+`max-bytes-per-second` caps the combined rate for engine-paced transfers.
+Give a byte count per second, a rate such as `2MB/s`, or `off` to clear the
+cap. `max-active-per-host` caps concurrent active downloads to one host.
+Use `0` or `off` to clear the hard cap. Read or set these with
+`fetchpath settings NAME [VALUE]`.
 
 ### The engine
 

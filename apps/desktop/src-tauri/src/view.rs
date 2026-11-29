@@ -4,14 +4,65 @@
 
 use fetchpath_protocol::command::{JobInput, JobRequest};
 use fetchpath_protocol::model::{
-    self, Density, EngineSettings, MediaInspection, MediaVariantKind, Theme,
+    self, Density, EngineSettings, JobPriority, MediaInspection, MediaVariantKind, Theme,
 };
 use fetchpath_protocol::principal::AgentAccess;
 use fetchpath_protocol::send::{HASH_NOTICE, OfferState, OfferView, SENDER_NOTICE};
-pub use fetchpath_protocol::view::{
-    JobDetails, JobDraft, JobView, QueueStats, at, destination, job, jobs, link,
-};
+use fetchpath_protocol::{JobSnapshot, Timestamp, view as shared};
 use serde::{Deserialize, Serialize};
+pub use shared::{JobDraft, QueueStats, at, destination, link};
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    #[serde(flatten)]
+    base: shared::JobView,
+    priority: Option<JobPriority>,
+    max_bytes_per_second: Option<u64>,
+}
+
+pub fn job(snapshot: &JobSnapshot, now: Timestamp) -> JobView {
+    JobView {
+        base: shared::job(snapshot, now),
+        priority: snapshot.priority,
+        max_bytes_per_second: snapshot.max_bytes_per_second,
+    }
+}
+
+pub fn jobs(snapshots: &[JobSnapshot]) -> Vec<JobView> {
+    let now = Timestamp::now();
+    snapshots
+        .iter()
+        .map(|snapshot| job(snapshot, now))
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDetails {
+    job: JobView,
+    segments: Vec<shared::Segment>,
+    hub_transfer: Option<model::HubTransfer>,
+}
+
+impl From<&model::JobDetails> for JobDetails {
+    fn from(details: &model::JobDetails) -> Self {
+        let shared::JobDetails {
+            job: base,
+            segments,
+            hub_transfer,
+        } = shared::JobDetails::from(details);
+        Self {
+            job: JobView {
+                base,
+                priority: details.job.priority,
+                max_bytes_per_second: details.job.max_bytes_per_second,
+            },
+            segments,
+            hub_transfer,
+        }
+    }
+}
 
 /// One rule, in the words every client uses.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -437,6 +488,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn details_expose_policy_and_the_hub_transfer_from_the_engine() {
+        let details: model::JobDetails = serde_json::from_value(serde_json::json!({
+            "job": {
+                "job_id": "3f1c2a9b-0000-4000-8000-000000000001",
+                "kind": "file", "state": "queued", "job_revision": 1, "last_seq": 1,
+                "source_display": "https://example.test/file.zip", "destination": r"C:\Downloads\file.zip",
+                "priority": "high", "max_bytes_per_second": 32768,
+                "progress": { "bytes_received": 0 }, "created_at": "2026-11-27T10:00:00Z"
+            },
+            "segments": [],
+            "hub_transfer": "pinned_http"
+        })).unwrap();
+        let view = serde_json::to_value(JobDetails::from(&details)).unwrap();
+        assert_eq!(view["job"]["priority"], "high");
+        assert_eq!(view["job"]["maxBytesPerSecond"], 32_768);
+        assert_eq!(view["hubTransfer"], "pinned_http");
+    }
+
+    #[test]
     fn torrent_draft_preserves_local_file_as_a_torrent_input() {
         let draft = TorrentDraft {
             url: r"C:\Downloads\debian.torrent".into(),
@@ -486,12 +556,16 @@ mod tests {
             hub_mode: Some(false),
             web_ui: Some(false),
             disk_reserve_bytes: Some(0),
-            max_bytes_per_second: Some(0),
-            max_active_per_host: Some(0),
+            max_bytes_per_second: Some(32_768),
+            max_active_per_host: Some(2),
         };
-        let shown = Settings::from_engine(&engine);
-        assert_eq!(serde_json::to_value(&shown).unwrap()["theme"], "dark");
-        let back = shown.to_engine();
+        let shown = serde_json::to_value(Settings::from_engine(&engine)).unwrap();
+        assert_eq!(shown["theme"], "dark");
+        assert_eq!(shown["maxBytesPerSecond"], 32_768);
+        assert_eq!(shown["maxActivePerHost"], 2);
+        let back = serde_json::from_value::<Settings>(shown.clone())
+            .unwrap()
+            .to_engine();
         assert_eq!(back.start_engine_at_sign_in, None);
         assert_eq!(
             EngineSettings {
@@ -500,5 +574,16 @@ mod tests {
             },
             engine
         );
+        let mut edited = shown;
+        edited["maxBytesPerSecond"] = 0.into();
+        edited["maxActivePerHost"] = 4.into();
+        let command = fetchpath_protocol::command::Command::UpdateSettings {
+            settings: serde_json::from_value::<Settings>(edited)
+                .unwrap()
+                .to_engine(),
+        };
+        let wire = serde_json::to_value(command).unwrap();
+        assert_eq!(wire["settings"]["max_bytes_per_second"], 0);
+        assert_eq!(wire["settings"]["max_active_per_host"], 4);
     }
 }

@@ -21,8 +21,10 @@ pub(crate) fn storage_code(detail: &str) -> &'static str {
 }
 
 pub use fetchpath_http::{
-    BandwidthPacer, ConnectionPartition, ConnectionPool, CredentialScope, LinkFacts,
-    MIN_BANDWIDTH_BYTES_PER_SECOND, PoolKey, SegmentProgress, TokenBucket,
+    Authentication, BandwidthPacer, CompatibilityCapabilities, CompatibilityContext,
+    CompatibilityProtocol, ConnectionPartition, ConnectionPool, CredentialScope, CredentialSecret,
+    LinkFacts, MIN_BANDWIDTH_BYTES_PER_SECOND, PoolKey, SegmentProgress, TokenBucket,
+    fetch_single_request, validate_compatibility_request,
 };
 
 /// Looks at an HTTP(S) link's headers without downloading it. Errors carry
@@ -44,7 +46,7 @@ pub use fetchpath_metalink::{
 pub use fetchpath_storage::{FaultInjector, FaultPoint, NoFaults};
 pub use transfer::download_with_faults;
 pub use verified::{
-    DEFAULT_MIRROR_ATTEMPT_TIMEOUT, DeliverySource, LOWEST_PRIORITY,
+    DEFAULT_MIN_STRIPE_BYTES, DEFAULT_MIRROR_ATTEMPT_TIMEOUT, DeliverySource, LOWEST_PRIORITY,
     MAX_CONCURRENT_MIRROR_ATTEMPTS, MAX_MIRRORS, MAX_REPAIR_MIRRORS_PER_PIECE, MAX_REPAIR_ROUNDS,
     MAX_WHOLE_FILE_ATTEMPTS, MirrorOutcome, MirrorReport, MirrorSource, PeerOutcome, PeerReport,
     PeerSource, VerificationLevel, VerifiedDownload, VerifiedDownloadError,
@@ -57,7 +59,7 @@ pub use verified::{
 pub use fetchpath_cache;
 
 use fetchpath_http::SegmentMonitor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -117,7 +119,8 @@ impl CancellationToken {
     fn mark_published(&self) {
         self.0.published.store(true, Ordering::Release);
     }
-    fn set_received(&self, value: u64) {
+    /// Updates byte progress for the active transfer.
+    pub fn set_received(&self, value: u64) {
         self.0.received.store(value, Ordering::Release);
     }
     /// Bytes received so far, for a progress display.
@@ -126,7 +129,7 @@ impl CancellationToken {
     }
     /// Records the total the source actually stated. `None` and a stated zero
     /// both leave the total unknown rather than inventing one.
-    fn set_total(&self, value: Option<u64>) {
+    pub fn set_total(&self, value: Option<u64>) {
         if let Some(total) = value.filter(|total| *total > 0) {
             self.0.total.store(total, Ordering::Release);
         }
@@ -160,6 +163,10 @@ pub struct RequestContext {
     user_agent: Option<String>,
     custom_headers: Vec<(String, String)>,
     proxy: Option<String>,
+    compatibility: Option<CompatibilityContext>,
+    /// Opaque caller-assigned credential reference (e.g. UUID) used to scope
+    /// checkpoint filenames without hashing low-entropy passwords onto disk.
+    credential_id: Option<String>,
 }
 
 impl RequestContext {
@@ -178,6 +185,8 @@ impl RequestContext {
             user_agent: None,
             custom_headers: Vec::new(),
             proxy: None,
+            compatibility: None,
+            credential_id: None,
         })
     }
 
@@ -211,10 +220,32 @@ impl RequestContext {
         Ok(self)
     }
 
+    /// Attaches explicit compatibility transport credentials / trust settings
+    /// (FTP, FTPS, or SFTP, FP-154).
+    pub fn with_compatibility(mut self, compatibility: CompatibilityContext) -> Self {
+        self.compatibility = Some(compatibility);
+        self
+    }
+
+    /// Attaches an opaque non-secret credential identifier (such as a random
+    /// `CredentialRef` UUID) so checkpoint filenames separate accounts without
+    /// hashing passwords or passphrases onto disk.
+    pub fn with_credential_id(mut self, credential_id: impl Into<String>) -> Self {
+        self.credential_id = Some(credential_id.into());
+        self
+    }
+
+    pub fn compatibility(&self) -> Option<&CompatibilityContext> {
+        self.compatibility.as_ref()
+    }
+
     /// True when no credential-bearing context is attached. Used to decide
     /// cache provenance; it must stay consistent with `fingerprint`.
     pub fn is_credential_free(&self) -> bool {
-        self.cookie_lines.is_empty() && self.referer.is_none() && self.custom_headers.is_empty()
+        self.cookie_lines.is_empty()
+            && self.referer.is_none()
+            && self.custom_headers.is_empty()
+            && self.compatibility.is_none()
     }
 
     /// True when an explicit proxy override is attached.
@@ -242,6 +273,48 @@ impl RequestContext {
             digest.update(name.as_bytes());
             digest.update(value.len().to_le_bytes());
             digest.update(value.as_bytes());
+        }
+        if let Some(compat) = &self.compatibility {
+            // Never mix passwords or passphrases into the checkpoint key
+            // fingerprint (it derives visible staging filenames on disk).
+            // Separate contexts using the opaque credential_id and non-secret
+            // account/trust metadata instead.
+            digest.update(b"compat:v2");
+            if let Some(id) = &self.credential_id {
+                digest.update(b"ref");
+                digest.update(id.len().to_le_bytes());
+                digest.update(id.as_bytes());
+            }
+            match &compat.authentication {
+                None => digest.update(b"none"),
+                Some(Authentication::Password { username, .. }) => {
+                    digest.update(b"pass");
+                    digest.update(username.len().to_le_bytes());
+                    digest.update(username.as_bytes());
+                }
+                Some(Authentication::SshKey {
+                    username,
+                    private_key,
+                    ..
+                }) => {
+                    digest.update(b"sshkey");
+                    digest.update(username.len().to_le_bytes());
+                    digest.update(username.as_bytes());
+                    let path = private_key.to_string_lossy();
+                    digest.update(path.len().to_le_bytes());
+                    digest.update(path.as_bytes());
+                }
+            }
+            if let Some(ca) = &compat.tls_ca_pem {
+                digest.update(b"ca");
+                digest.update(Sha256::digest(ca));
+            }
+            if let Some(kh) = &compat.ssh_known_hosts {
+                let path = kh.to_string_lossy();
+                digest.update(b"kh");
+                digest.update(path.len().to_le_bytes());
+                digest.update(path.as_bytes());
+            }
         }
         format!("{:x}", digest.finalize())
     }
@@ -315,7 +388,7 @@ pub enum DownloadError {
         detail: String,
         staging: Option<PathBuf>,
     },
-    /// The bytes do not match the checksum the person supplied. When
+    /// The bytes do not match the expected checksum. When
     /// `published` is `None` nothing was saved and the bytes were discarded.
     /// When it is a path, an earlier run had already published that file
     /// before crashing; it is reported, never deleted.
@@ -323,6 +396,13 @@ pub enum DownloadError {
         expected: String,
         observed: String,
         published: Option<PathBuf>,
+        staging: Option<PathBuf>,
+    },
+    /// An explicit trust or integrity refusal (never retried automatically).
+    SecurityRejected {
+        code: &'static str,
+        detail: String,
+        staging: Option<PathBuf>,
     },
 }
 impl std::fmt::Display for DownloadError {
@@ -330,7 +410,7 @@ impl std::fmt::Display for DownloadError {
         match self {
             Self::InvalidUrl => write!(
                 f,
-                "input.invalid_url: only http:// and https:// URLs are supported"
+                "input.invalid_url: only http://, https://, ftp://, ftps://, and sftp:// URLs are supported"
             ),
             Self::InvalidDestination(path) => write!(
                 f,
@@ -373,19 +453,35 @@ impl std::fmt::Display for DownloadError {
                 expected,
                 observed,
                 published: None,
-            } => write!(
-                f,
-                "integrity.checksum_mismatch: expected sha256 {expected}, received {observed}; nothing was saved"
-            ),
+                staging,
+            } => {
+                write!(
+                    f,
+                    "integrity.checksum_mismatch: expected sha256 {expected}, received {observed}; nothing was saved"
+                )?;
+                write_retained(f, staging)
+            }
             Self::ChecksumMismatch {
                 expected,
                 observed,
                 published: Some(path),
-            } => write!(
-                f,
-                "integrity.checksum_mismatch: expected sha256 {expected}, but {} holds {observed}",
-                path.display()
-            ),
+                staging,
+            } => {
+                write!(
+                    f,
+                    "integrity.checksum_mismatch: expected sha256 {expected}, but {} holds {observed}",
+                    path.display()
+                )?;
+                write_retained(f, staging)
+            }
+            Self::SecurityRejected {
+                code,
+                detail,
+                staging,
+            } => {
+                write!(f, "{code}: {detail}")?;
+                write_retained(f, staging)
+            }
         }
     }
 }
@@ -448,6 +544,8 @@ pub struct FileJobSnapshot {
     pub reused_from_cache: bool,
     /// The fingerprint of the paired device it came from, when it did.
     pub from_peer: Option<[u8; 32]>,
+    /// The alternate file materializer provided the published bytes.
+    pub used_materializer: bool,
 }
 #[derive(Clone, Debug)]
 pub struct FileJobEvent {
@@ -462,12 +560,25 @@ pub enum CancelResult {
     TooLate,
     AlreadyTerminal,
 }
+enum JobSource {
+    Single(DownloadRequest),
+    Multi(VerifiedDownloadRequest),
+}
+
+/// Materializes an independently verified source at the supplied staging
+/// path. Returns its byte count and observed SHA-256, or falls back with
+/// `None`. The file job owns verification against the requested checksum,
+/// checkpointing and the publication fence.
+type FileMaterializer =
+    Box<dyn FnOnce(&DownloadRequest, &Path) -> Result<Option<(u64, String)>, DownloadError> + Send>;
+
 struct JobInner {
     snapshot: FileJobSnapshot,
     events: Vec<FileJobEvent>,
-    request: Option<DownloadRequest>,
+    request: Option<JobSource>,
     cache: Option<(PathBuf, fetchpath_cache::CacheConfig)>,
     peers: Vec<Arc<dyn PeerSource + Send + Sync>>,
+    materializer: Option<FileMaterializer>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 #[derive(Clone)]
@@ -515,6 +626,53 @@ impl FileJob {
         Self::create_with_context(url, destination, cancel_cleanup, RequestContext::default())
     }
 
+    /// Creates a multi-source / Metalink verified job that stripes across
+    /// healthy mirrors concurrently on the unified extent planner (FP-153).
+    pub fn create_multi_source(mut request: VerifiedDownloadRequest) -> Self {
+        let cancellation = request.cancellation.clone();
+        if let Some(total) = request
+            .pieces
+            .as_ref()
+            .map(PieceMap::total_size)
+            .or(request.expected_bytes)
+        {
+            cancellation.set_total(Some(total));
+        }
+        request.cancel_cleanup = CancelCleanup::RetainStaging;
+        let id = uuid::Uuid::new_v4().to_string();
+        let snapshot = FileJobSnapshot {
+            job_id: id.clone(),
+            job_revision: 1,
+            state: FileJobState::Queued,
+            bytes_received: 0,
+            total_bytes: cancellation.total(),
+            destination: Some(request.destination.clone()),
+            observed_sha256: None,
+            staging_cleanup_pending: None,
+            error: None,
+            reused_from_cache: false,
+            from_peer: None,
+            used_materializer: false,
+        };
+        Self {
+            inner: Arc::new(Mutex::new(JobInner {
+                snapshot,
+                events: vec![FileJobEvent {
+                    job_id: id,
+                    seq: 1,
+                    job_revision: 1,
+                    state: FileJobState::Queued,
+                }],
+                request: Some(JobSource::Multi(request)),
+                cache: None,
+                peers: Vec::new(),
+                materializer: None,
+                worker: None,
+            })),
+            cancellation,
+        }
+    }
+
     fn create_with_context(
         url: String,
         destination: PathBuf,
@@ -535,6 +693,7 @@ impl FileJob {
             error: None,
             reused_from_cache: false,
             from_peer: None,
+            used_materializer: false,
         };
         Self {
             inner: Arc::new(Mutex::new(JobInner {
@@ -545,7 +704,7 @@ impl FileJob {
                     job_revision: 1,
                     state: FileJobState::Queued,
                 }],
-                request: Some(DownloadRequest {
+                request: Some(JobSource::Single(DownloadRequest {
                     url,
                     destination,
                     cancellation: cancellation.clone(),
@@ -555,9 +714,10 @@ impl FileJob {
                     max_connections: None,
                     pacer: None,
                     pool: None,
-                }),
+                })),
                 cache: None,
                 peers: Vec::new(),
+                materializer: None,
                 worker: None,
             })),
             cancellation,
@@ -570,11 +730,14 @@ impl FileJob {
         let normalized = normalize_sha256(checksum).ok_or("input.invalid_checksum")?;
         {
             let mut inner = self.inner.lock().unwrap();
-            let request = inner
+            match inner
                 .request
                 .as_mut()
-                .ok_or("contract.invalid_transition")?;
-            request.expected_sha256 = Some(normalized);
+                .ok_or("contract.invalid_transition")?
+            {
+                JobSource::Single(request) => request.expected_sha256 = Some(normalized),
+                JobSource::Multi(request) => request.expected_sha256 = Some(normalized),
+            }
         }
         Ok(self)
     }
@@ -595,6 +758,26 @@ impl FileJob {
         Ok(())
     }
 
+    /// Attaches a provider materializer to a queued single-source file job.
+    /// It writes verified bytes at the given staging path. `Ok(None)` permits
+    /// fallback to the original source. An error fails the attempt.
+    pub fn use_materializer(
+        &self,
+        materialize: impl FnOnce(
+            &DownloadRequest,
+            &Path,
+        ) -> Result<Option<(u64, String)>, DownloadError>
+        + Send
+        + 'static,
+    ) -> Result<(), &'static str> {
+        let mut inner = self.inner.lock().unwrap();
+        if !matches!(inner.request, Some(JobSource::Single(_))) {
+            return Err("contract.invalid_transition");
+        }
+        inner.materializer = Some(Box::new(materialize));
+        Ok(())
+    }
+
     /// Paired devices to ask, after the cache and before the link, for a
     /// checksum-verified download. Only before it starts.
     pub fn use_peers(
@@ -612,22 +795,31 @@ impl FileJob {
     /// Caps the connections this download opens. Only before it starts.
     pub fn limit_connections(&self, connections: usize) -> Result<(), &'static str> {
         let mut inner = self.inner.lock().unwrap();
-        let request = inner
+        match inner
             .request
             .as_mut()
-            .ok_or("contract.invalid_transition")?;
-        request.max_connections = Some(connections.max(1));
+            .ok_or("contract.invalid_transition")?
+        {
+            JobSource::Single(request) => request.max_connections = Some(connections.max(1)),
+            JobSource::Multi(request) => {
+                request.max_concurrent_mirrors =
+                    connections.clamp(1, MAX_CONCURRENT_MIRROR_ATTEMPTS);
+            }
+        }
         Ok(())
     }
 
     /// Attaches a hierarchical bandwidth pacer before the job starts.
     pub fn use_pacer(&self, pacer: Arc<BandwidthPacer>) -> Result<(), &'static str> {
         let mut inner = self.inner.lock().unwrap();
-        let request = inner
+        match inner
             .request
             .as_mut()
-            .ok_or("contract.invalid_transition")?;
-        request.pacer = Some(pacer);
+            .ok_or("contract.invalid_transition")?
+        {
+            JobSource::Single(request) => request.pacer = Some(pacer),
+            JobSource::Multi(request) => request.pacer = Some(pacer),
+        }
         Ok(())
     }
 
@@ -635,11 +827,14 @@ impl FileJob {
     /// DNS, and TLS session pool partition before the job starts (FP-151).
     pub fn use_pool(&self, pool: Arc<ConnectionPartition>) -> Result<(), &'static str> {
         let mut inner = self.inner.lock().unwrap();
-        let request = inner
+        match inner
             .request
             .as_mut()
-            .ok_or("contract.invalid_transition")?;
-        request.pool = Some(pool);
+            .ok_or("contract.invalid_transition")?
+        {
+            JobSource::Single(request) => request.pool = Some(pool),
+            JobSource::Multi(request) => request.pool = Some(pool),
+        }
         Ok(())
     }
 
@@ -658,48 +853,91 @@ impl FileJob {
         if inner.snapshot.state != FileJobState::Queued {
             return Err("contract.invalid_transition");
         }
-        let request = inner.request.take().unwrap();
-        let cache = inner
-            .cache
-            .take()
-            .filter(|_| request.expected_sha256.is_some());
+        let source = inner.request.take().unwrap();
+        let has_trusted_id = match &source {
+            JobSource::Single(req) => req.expected_sha256.is_some(),
+            JobSource::Multi(req) => req.content_id().is_some(),
+        };
+        let cache = inner.cache.take().filter(|_| has_trusted_id);
         let peers = std::mem::take(&mut inner.peers);
+        let materializer = inner.materializer.take();
         transition(&mut inner, FileJobState::Running);
         let shared = self.inner.clone();
         let token = self.cancellation.clone();
         inner.worker = Some(std::thread::spawn(move || {
             let mut cache = cache
                 .and_then(|(root, config)| fetchpath_cache::ContentCache::open(&root, config).ok());
-            let reused = cache
-                .as_mut()
-                .and_then(|cache| verified::reuse_for_file(&request, cache));
-            let reused_from_cache = reused.is_some();
-            // Never more than the cache would keep, or 64 GiB without one.
-            let ceiling = cache
-                .as_ref()
-                .map_or(64 << 30, |cache| cache.config().max_entry_bytes);
+            let mut reused_from_cache = false;
             let mut from_peer = None;
-            let result = match reused {
-                Some(done) => Ok(done),
-                None if request.expected_sha256.is_some() && !peers.is_empty() => {
-                    match verified::fetch_file_from_peers(&request, &peers, ceiling) {
-                        Some((done, fingerprint)) => {
-                            from_peer = Some(fingerprint);
-                            Ok(done)
+            let mut used_materializer = false;
+            let mut remember_single: Option<(DownloadRequest, PathBuf)> = None;
+
+            let result: Result<DownloadedFile, DownloadError> = match source {
+                JobSource::Single(request) => {
+                    let reused = cache
+                        .as_mut()
+                        .and_then(|cache| verified::reuse_for_file(&request, cache));
+                    reused_from_cache = reused.is_some();
+                    let ceiling = cache
+                        .as_ref()
+                        .map_or(64 << 30, |cache| cache.config().max_entry_bytes);
+                    let res = match reused {
+                        Some(done) => Ok(done),
+                        None if request.expected_sha256.is_some() && !peers.is_empty() => {
+                            match verified::fetch_file_from_peers(&request, &peers, ceiling) {
+                                Some((done, fingerprint)) => {
+                                    from_peer = Some(fingerprint);
+                                    Ok(done)
+                                }
+                                None => transfer::download_or_materialize(
+                                    &request,
+                                    materializer,
+                                    &mut used_materializer,
+                                ),
+                            }
                         }
-                        None => download(request.clone()),
+                        None => transfer::download_or_materialize(
+                            &request,
+                            materializer,
+                            &mut used_materializer,
+                        ),
+                    };
+                    if let Ok(done) = &res
+                        && !reused_from_cache
+                        && from_peer.is_none()
+                    {
+                        remember_single = Some((request, done.destination.clone()));
+                    }
+                    res
+                }
+                JobSource::Multi(request) => {
+                    let verified_res = if let Some(cache) = cache.as_mut() {
+                        let peer_refs: Vec<&dyn PeerSource> = peers
+                            .iter()
+                            .map(|p| p.as_ref() as &dyn PeerSource)
+                            .collect();
+                        download_verified_shared(request, cache, &peer_refs)
+                    } else {
+                        download_verified(request)
+                    };
+                    match verified_res {
+                        Ok(done) => {
+                            reused_from_cache = done.source == DeliverySource::LocalCache;
+                            if let DeliverySource::Peer { fingerprint } = done.source {
+                                from_peer = Some(fingerprint);
+                            }
+                            Ok(DownloadedFile {
+                                destination: done.destination,
+                                bytes: done.bytes,
+                                observed_sha256: done.observed_sha256,
+                                staging_cleanup_pending: done.staging_cleanup_pending,
+                            })
+                        }
+                        Err(err) => Err(map_verified_error(err)),
                     }
                 }
-                None => download(request.clone()),
             };
-            // Copied into the cache after the job reports completion, so a
-            // large file does not sit at 100% while it is copied.
-            let remember = match &result {
-                Ok(done) if !reused_from_cache && from_peer.is_none() => {
-                    Some(done.destination.clone())
-                }
-                _ => None,
-            };
+
             let mut state = shared.lock().unwrap();
             if !matches!(
                 state.snapshot.state,
@@ -711,12 +949,13 @@ impl FileJob {
             state.snapshot.total_bytes = token.total().or(state.snapshot.total_bytes);
             match result {
                 Ok(done) => {
-                    if reused_from_cache || from_peer.is_some() {
-                        state.snapshot.bytes_received = done.bytes;
+                    state.snapshot.bytes_received = done.bytes;
+                    if reused_from_cache || from_peer.is_some() || used_materializer {
                         state.snapshot.total_bytes = Some(done.bytes);
-                        state.snapshot.reused_from_cache = reused_from_cache;
-                        state.snapshot.from_peer = from_peer;
                     }
+                    state.snapshot.reused_from_cache = reused_from_cache;
+                    state.snapshot.from_peer = from_peer;
+                    state.snapshot.used_materializer = used_materializer;
                     state.snapshot.destination = Some(done.destination);
                     state.snapshot.observed_sha256 = Some(done.observed_sha256);
                     state.snapshot.staging_cleanup_pending = done.staging_cleanup_pending;
@@ -727,22 +966,14 @@ impl FileJob {
                     transition(&mut state, FileJobState::Cancelled);
                 }
                 Err(error) => {
-                    state.snapshot.staging_cleanup_pending = match &error {
-                        DownloadError::DestinationExists { staging, .. }
-                        | DownloadError::Transport { staging, .. }
-                        | DownloadError::Storage { staging, .. } => staging.clone(),
-                        DownloadError::Cancelled { staging } => staging.clone(),
-                        DownloadError::InvalidUrl
-                        | DownloadError::InvalidDestination(_)
-                        | DownloadError::ChecksumMismatch { .. } => None,
-                    };
+                    state.snapshot.staging_cleanup_pending = retained_staging(&error);
                     state.snapshot.error = Some(error.to_string());
                     transition(&mut state, FileJobState::Failed);
                 }
             };
             drop(state);
             on_complete();
-            if let (Some(published), Some(cache)) = (remember, cache.as_mut()) {
+            if let (Some((request, published)), Some(cache)) = (remember_single, cache.as_mut()) {
                 verified::remember_file(&request, &published, cache);
             }
         }));
@@ -829,6 +1060,53 @@ impl FileJob {
     }
 }
 
+fn retained_staging(error: &DownloadError) -> Option<PathBuf> {
+    match error {
+        DownloadError::DestinationExists { staging, .. }
+        | DownloadError::Transport { staging, .. }
+        | DownloadError::Storage { staging, .. }
+        | DownloadError::ChecksumMismatch { staging, .. }
+        | DownloadError::SecurityRejected { staging, .. }
+        | DownloadError::Cancelled { staging } => staging.clone(),
+        DownloadError::InvalidUrl | DownloadError::InvalidDestination(_) => None,
+    }
+}
+
+fn map_verified_error(error: VerifiedDownloadError) -> DownloadError {
+    match error {
+        VerifiedDownloadError::NoUsableMirror => DownloadError::InvalidUrl,
+        VerifiedDownloadError::InvalidDestination(path) => DownloadError::InvalidDestination(path),
+        VerifiedDownloadError::DestinationExists {
+            destination,
+            staging,
+        } => DownloadError::DestinationExists {
+            destination,
+            staging,
+        },
+        VerifiedDownloadError::Cancelled { staging } => DownloadError::Cancelled { staging },
+        VerifiedDownloadError::MirrorsExhausted {
+            detail, staging, ..
+        } => DownloadError::Transport { detail, staging },
+        VerifiedDownloadError::VerificationFailed {
+            detail, staging, ..
+        } => DownloadError::ChecksumMismatch {
+            expected: "trusted metalink/mirror digest".into(),
+            observed: detail,
+            published: None,
+            staging,
+        },
+        VerifiedDownloadError::Storage {
+            path,
+            detail,
+            staging,
+        } => DownloadError::Storage {
+            path,
+            detail,
+            staging,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,6 +1128,39 @@ mod tests {
             RequestContext::new(Vec::new(), Some("https://example.test/".to_owned()))
                 .expect("valid");
         assert!(!with_referer.is_credential_free());
+
+        // Compatibility passwords/passphrases must never influence the checkpoint
+        // fingerprint (which derives visible staging filenames on disk).
+        let ctx_a = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("password-one"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-1");
+        let ctx_b = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("totally-different-password"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-1");
+        let ctx_c = RequestContext::default()
+            .with_compatibility(CompatibilityContext {
+                authentication: Some(Authentication::Password {
+                    username: "alice".into(),
+                    password: CredentialSecret::new("password-one"),
+                }),
+                ..CompatibilityContext::default()
+            })
+            .with_credential_id("ref-2");
+        assert!(!ctx_a.is_credential_free());
+        assert_eq!(ctx_a.fingerprint(), ctx_b.fingerprint());
+        assert_ne!(ctx_a.fingerprint(), ctx_c.fingerprint());
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -1349,6 +1660,33 @@ Connection: close
                 staging: Some(path)
             } if path == not_a_file
         ));
+        let mapped = map_verified_error(VerifiedDownloadError::VerificationFailed {
+            detail: "digest mismatch".into(),
+            mirrors: Vec::new(),
+            staging: Some(not_a_file.clone()),
+        });
+        assert!(matches!(
+            &mapped,
+            DownloadError::ChecksumMismatch {
+                staging: Some(path),
+                published: None,
+                ..
+            } if path == &not_a_file
+        ));
+        assert_eq!(retained_staging(&mapped), Some(not_a_file.clone()));
+        assert!(
+            mapped
+                .to_string()
+                .contains(&not_a_file.display().to_string())
+        );
+        let mirror = MirrorSource::new(
+            "https://alice:hunter2@mirror.example.test/file.bin?sig=secret-tok#frag-secret",
+        );
+        let debug = format!("{mirror:?}");
+        assert!(!debug.contains("alice"));
+        assert!(!debug.contains("hunter2"));
+        assert!(!debug.contains("secret-tok"));
+        assert!(!debug.contains("frag-secret"));
         fs::remove_dir_all(dir).unwrap();
     }
 

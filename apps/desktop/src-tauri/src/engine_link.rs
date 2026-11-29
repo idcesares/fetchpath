@@ -8,7 +8,7 @@
 //! a dead one leaves it behind. Then, or after three failed starts in a row,
 //! the window waits for the person to start it.
 //!
-//! When the connection is lost, a command is resent to the next engine with
+//! When the connection is lost, a ledgered command is resent to the next engine with
 //! the same command id; the engine's ledger makes that safe: a change it
 //! already committed is not made twice.
 
@@ -23,6 +23,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+const QUEUE_CORRUPT: &str = "storage.queue_corrupt";
 
 /// Where the engine program is: `fetchpath.exe`, which the installer puts
 /// beside the desktop app. Whether it is there is checked at each launch, so
@@ -47,6 +49,8 @@ pub struct EngineLink {
     starting: Mutex<()>,
     /// Whether this window may start the engine by itself.
     may_start: AtomicBool,
+    read_only: Mutex<Option<String>>,
+    on_read_only_changed: Box<dyn Fn() + Send + Sync>,
 }
 
 /// The connection is gone or the engine is going, so another engine may
@@ -64,7 +68,11 @@ fn lost(error: &ProtocolError) -> bool {
 }
 
 impl EngineLink {
-    pub fn new(home: EngineHome, exe: Option<PathBuf>) -> Self {
+    pub fn new(
+        home: EngineHome,
+        exe: Option<PathBuf>,
+        on_read_only_changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
             home,
             exe,
@@ -73,6 +81,47 @@ impl EngineLink {
             instance: Mutex::new(None),
             starting: Mutex::new(()),
             may_start: AtomicBool::new(true),
+            read_only: Mutex::new(None),
+            on_read_only_changed: Box::new(on_read_only_changed),
+        }
+    }
+
+    pub fn read_only(&self) -> Option<String> {
+        self.read_only
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn observe_error(&self, error: &ProtocolError) {
+        if error.code.as_str() == QUEUE_CORRUPT {
+            self.set_read_only(Some(error));
+        }
+    }
+
+    fn set_read_only(&self, reason: Option<&ProtocolError>) {
+        let next = reason.map(|error| {
+            if error.code.as_str() == QUEUE_CORRUPT {
+                "The download queue is damaged and read-only. Stop the engine before copying queue-v1.sqlite3 and queue-v1.sqlite3-wal (if present) together. To recover, restore a known-good backup before restarting.".into()
+            } else {
+                error.message.clone()
+            }
+        });
+        let mut current = self.read_only.lock().unwrap_or_else(|e| e.into_inner());
+        if *current != next {
+            *current = next;
+            drop(current);
+            (self.on_read_only_changed)();
+        }
+    }
+
+    fn observe(&self, result: &Result<CommandResult, ProtocolError>) {
+        match result {
+            Ok(CommandResult::EngineStatus { status }) => {
+                self.set_read_only(status.queue_read_only.as_ref());
+            }
+            Err(error) => self.observe_error(error),
+            _ => {}
         }
     }
 
@@ -169,12 +218,61 @@ impl EngineLink {
     /// Sends one command; if the engine went away, finds the next one and
     /// sends the same envelope again.
     pub fn send(&self, command: Command) -> Result<CommandResult, ProtocolError> {
+        let registration = matches!(command, Command::RegisterCompatibilityCredential { .. });
         let envelope = CommandEnvelope::new(self.client_id.clone(), command);
+        if registration {
+            let result = self.register_credential(&envelope).map_err(|mut error| {
+                if error.scope == ErrorScope::Connection {
+                    error
+                        .message
+                        .push_str(" Enter your sign-in details again and try again.");
+                }
+                error
+            });
+            self.observe(&result);
+            return result;
+        }
         let client = self.client()?;
-        match client.execute(&envelope) {
+        let result = match client.execute(&envelope) {
             Err(error) if lost(&error) => {
                 self.reset(&client);
                 self.client()?.execute(&envelope)
+            }
+            other => other,
+        };
+        self.observe(&result);
+        result
+    }
+
+    fn register_credential(
+        &self,
+        envelope: &CommandEnvelope,
+    ) -> Result<CommandResult, ProtocolError> {
+        // The shared pipe client can replay connection_lost internally.
+        // Registration bypasses the ledger, so use a fresh pipe for each
+        // attempt and replay only when opening or authenticating it failed.
+        const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
+        let client = self.client()?;
+        let result = client.execute_dedicated(envelope, REPLY_TIMEOUT);
+        match result {
+            Err(error)
+                if error.scope == ErrorScope::Connection
+                    && matches!(
+                        error.code.as_str(),
+                        "contract.engine_unavailable" | "auth.handshake_failed"
+                    ) =>
+            {
+                self.reset(&client);
+                let fresh = self.client()?;
+                let result = fresh.execute_dedicated(envelope, REPLY_TIMEOUT);
+                if result.as_ref().is_err_and(lost) {
+                    self.reset(&fresh);
+                }
+                result
+            }
+            Err(error) if lost(&error) => {
+                self.reset(&client);
+                Err(error)
             }
             other => other,
         }
@@ -189,19 +287,21 @@ impl EngineLink {
     ) -> Result<CommandResult, ProtocolError> {
         let envelope = CommandEnvelope::new(self.client_id.clone(), command);
         let client = self.client()?;
-        match client.execute_dedicated(&envelope, timeout) {
+        let result = match client.execute_dedicated(&envelope, timeout) {
             Err(error) if lost(&error) => {
                 self.reset(&client);
                 self.client()?.execute_dedicated(&envelope, timeout)
             }
             other => other,
-        }
+        };
+        result.inspect_err(|error| self.observe_error(error))
     }
 
     fn subscribe(&self, command: Command) -> Result<Subscription, ProtocolError> {
         let envelope = CommandEnvelope::new(self.client_id.clone(), command);
         let client = self.client()?;
         client.subscribe(&envelope).inspect_err(|error| {
+            self.observe_error(error);
             if lost(error) {
                 self.reset(&client);
             }
@@ -210,6 +310,49 @@ impl EngineLink {
 
     fn forget(&self) {
         *self.held() = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn corruption_from_status_or_command_stays_read_only_until_healthy_status() {
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&notifications);
+        let link = EngineLink::new(EngineHome::at(PathBuf::new()), None, move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        let error = ProtocolError::new(
+            ErrorCode::try_from(QUEUE_CORRUPT.to_owned()).unwrap(),
+            ErrorScope::Engine,
+            "The SQLite download list is damaged.",
+        );
+        let status = |reason| {
+            Ok(CommandResult::EngineStatus {
+                status: serde_json::from_value(json!({
+                    "engine_version": "0.5.0", "schema_version": 1,
+                    "started_at": "2026-11-27T10:00:00Z",
+                    "connected_clients": 1, "active_jobs": 0, "queue_cursor": 0,
+                    "queue_read_only": reason
+                }))
+                .unwrap(),
+            })
+        };
+        link.observe(&status(Some(error.clone())));
+        let message = link.read_only().unwrap();
+        assert!(message.contains("queue-v1.sqlite3-wal"));
+        assert!(message.contains("known-good backup"));
+        link.observe(&Ok(CommandResult::Jobs { jobs: vec![] }));
+        assert_eq!(link.read_only().as_deref(), Some(message.as_str()));
+        link.observe(&status(None));
+        assert!(link.read_only().is_none());
+        link.observe(&Err(error));
+        assert_eq!(link.read_only(), Some(message));
+        assert_eq!(notifications.load(Ordering::Relaxed), 3);
     }
 }
 
@@ -224,9 +367,6 @@ pub enum Signal {
     /// start it by itself: it waits for the person, or for another client
     /// to start it. Otherwise it keeps trying.
     Disconnected { message: String, stopped: bool },
-    /// Connected, but the queue was saved by a newer Fetchpath: it is shown
-    /// and nothing can change (FP-070). Holds the engine's explanation.
-    ReadOnly(String),
     /// Why the offers inbox started empty (its file was damaged), or none.
     /// Told on every connection and whenever it changes.
     InboxNotice(Option<String>),
@@ -269,13 +409,11 @@ pub fn watch(link: Arc<EngineLink>, notify: impl Fn(Signal) + Send + 'static) ->
             }
         };
         while !stopped.load(Ordering::SeqCst) {
-            let mut read_only = None;
             let mut inbox_notice = None;
             let opened = link
                 .send(Command::EngineStatus)
                 .and_then(|result| match result {
                     CommandResult::EngineStatus { status } => {
-                        read_only = status.queue_read_only.map(|reason| reason.message);
                         inbox_notice = status.inbox_notice;
                         Ok(status.queue_cursor)
                     }
@@ -309,9 +447,6 @@ pub fn watch(link: Arc<EngineLink>, notify: impl Fn(Signal) + Send + 'static) ->
             // window starts the next one.
             link.allow_start();
             tell(true, false, String::new());
-            if let Some(reason) = read_only {
-                notify(Signal::ReadOnly(reason));
-            }
             // A restarted engine may have a different notice, or none.
             if inbox_told.as_ref() != Some(&inbox_notice) {
                 inbox_told = Some(inbox_notice.clone());
@@ -331,6 +466,7 @@ pub fn watch(link: Arc<EngineLink>, notify: impl Fn(Signal) + Send + 'static) ->
                     Ok(Some(_)) => pending = true,
                     Ok(None) => {}
                     Err(error) => {
+                        link.observe_error(&error);
                         link.forget();
                         // A stopping engine removes its endpoint as it decides
                         // to stop, a moment before its connections close.

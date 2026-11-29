@@ -4,7 +4,8 @@ Fetchpath is a download manager for Windows 11. It keeps a queue of your
 downloads, pauses and resumes them, survives restarts, and checks that what
 arrived is exactly what you asked for. It can also save video and audio.
 
-This guide covers version 0.4.1. Check the
+The installation steps cover 0.4.1. This guide also includes features planned
+for 0.5.0. Check the
 [release page](https://github.com/idcesares/fetchpath/releases/latest) for
 published versions. You don't need to read it all: the first
 two sections are enough to start. After that, use it as a reference.
@@ -14,6 +15,7 @@ two sections are enough to start. After that, use it as a reference.
 - [The download list](#the-download-list)
 - [Pause, resume and restarts](#pause-resume-and-restarts)
 - [Several links at once](#several-links-at-once)
+- [FTP, FTPS and SFTP](#ftp-ftps-and-sftp)
 - [Starting later](#starting-later)
 - [Checking a download against a checksum](#checking-a-download-against-a-checksum)
 - [Models and datasets from Hugging Face](#models-and-datasets-from-hugging-face)
@@ -243,6 +245,25 @@ every file and where it'll be saved. The first file uses the name you choose;
 the others go in the same folder under their own names, and no two are given
 the same name.
 
+For several HTTP or HTTPS links to the **same file**, choose **Mirrors** from
+**File source**, paste one link per line and choose where to save the file.
+For a local Metalink, choose **Metalink file (.meta4)**, pick the file and
+choose where to save the download.
+Fetchpath uses the mirrors and checksums in the first file entry.
+
+## FTP, FTPS and SFTP
+
+In **Add download**, use **File or batch** and enter one server address.
+Enter your user name and password in the sign-in fields. FTP and FTPS can
+also use anonymous sign-in. FTP sends credentials without encryption.
+FTPS checks the server certificate. If your server uses a private certificate
+authority, choose its PEM CA bundle.
+
+For SFTP, choose a password or an SSH private key and enter the key's
+passphrase if it has one. Provide a trusted `known_hosts` file with the
+server's host key. Fetchpath checks the host against that file. Windows
+protects the saved sign-in details so the engine can use them when resuming.
+
 ## Starting later
 
 Open **Advanced options** in **Add download** and set a **Start time**. The
@@ -444,6 +465,8 @@ on GitHub.
 | Setting | What it does |
 | --- | --- |
 | Downloads at the same time | 1 to 8. More at once isn't always faster. |
+| Total download rate limit | In **Downloads**, set a shared limit in bytes per second. Use 0 for no limit. |
+| Active downloads per host | In **Downloads**, cap how many downloads can run from the same host at once. Use 0 to apply only the overall active download limit. |
 | Keep free on every drive | **No limit** keeps nothing aside; a download then waits only if the drive truly has no room. Automatic reserves the larger of 5 GiB and 5 % of the drive. A download that would cross it waits, shown as **Waiting for disk space** under **Needs attention** with what to do (free space, or change this limit), and starts by itself when there is room; a running file download stops at its saved progress and continues later. Video, audio and torrents are checked at start only. A drive whose free space cannot be measured has no reserve enforcement. |
 | Name and Always on | The name this Fetchpath shows everywhere, and **Always on**: keep it running in the background with no window open, start it when you sign in, and keep the computer awake while downloads run. It is not a Windows service: after a restart it runs only once you sign in. |
 | Default save folder | Where new downloads and links from your browser go. |
@@ -499,6 +522,12 @@ signed in to it cannot approve requests; there is no remote hub or
 remote-control listener in 0.4.1.
 
 ## Download speed
+
+Open a download's **Details** to see its **Priority** and **Rate limit**.
+High-priority downloads get scheduled ahead of lower-priority ones when a
+slot opens. Enter a rate in bytes per second, or 0 to use the overall limit
+alone. Changes apply as you make them. For Hugging Face downloads, **Properties**
+shows whether the engine used Xet or pinned HTTP when that information is available.
 
 Speed depends on the website and your connection. More connections cannot
 remove a limit shared by the whole download. Fetchpath makes no blanket
@@ -571,6 +600,7 @@ listed in `%TEMP%\fetchpath-uninstall.log`, and you delete the folders yourself.
 | --- | --- |
 | **SmartScreen warning** when installing | See [Install](#install). |
 | **"saved by a newer version of Fetchpath"** | You opened an older Fetchpath after a newer one. Your list is shown but not changed, and nothing downloads. Install the newer version again to carry on. |
+| **The download queue is damaged and read-only** | Stop the engine. In its data folder, keep `queue-v1.sqlite3` and `queue-v1.sqlite3-wal` (if present) together when making a recovery copy. To recover, restore a known-good backup before starting the engine again. |
 | **"already exists"** | Fetchpath never overwrites. Choose **Choose new path**, or rename or move the old file. |
 | **"Edit link" / "Refresh source"** | The link has expired or stopped working. Get a fresh link from the website and paste it. |
 | **"Send again from browser"** | The download needed your browser sign-in, and it has expired. Send the link from your browser again. |

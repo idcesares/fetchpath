@@ -9,9 +9,10 @@
 
 use fetchpath_desktop_lib::engine_link::{self, EngineLink, Signal};
 use fetchpath_desktop_lib::view;
-use fetchpath_protocol::command::{Command, JobFilter};
+use fetchpath_protocol::command::{Command, JobFilter, PolicyPatch};
 use fetchpath_protocol::launch::{self, EngineHome};
 use fetchpath_protocol::message::CommandResult;
+use fetchpath_protocol::model::JobPriority;
 use fetchpath_protocol::pipe::Limits;
 use fetchpath_protocol::{JobSnapshot, Timestamp};
 use std::io::{Read, Write};
@@ -55,7 +56,7 @@ fn replacement_instance_is_refused(watch_reconnect: bool) {
     let dir = tempfile::tempdir().unwrap();
     let home = EngineHome::at(dir.path().join("data"));
     let first = start_test_engine(&home);
-    let link = Arc::new(EngineLink::new(home.clone(), Some(engine_exe())));
+    let link = Arc::new(EngineLink::new(home.clone(), Some(engine_exe()), || {}));
     link.send(Command::QueueStats).unwrap();
     drop(first);
     // A different identity behind the same endpoint must not become selected
@@ -91,6 +92,37 @@ fn replacement_instance_is_refused(watch_reconnect: bool) {
 #[test]
 fn command_retry_keeps_the_selected_instance_after_connection_loss() {
     replacement_instance_is_refused(false);
+}
+
+#[test]
+fn credential_registration_reconnects_to_the_same_engine_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = EngineHome::at(dir.path().join("data"));
+    let first = start_test_engine(&home);
+    let link = EngineLink::new(home.clone(), Some(engine_exe()), || {});
+    link.send(Command::QueueStats).unwrap();
+    drop(first);
+    let _replacement = start_test_engine(&home);
+
+    let sealed = fetchpath_browser_inbox::seal_compatibility_credential(
+        "ftp://127.0.0.1/payload.bin",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let CommandResult::CompatibilityCredentialRegistered { credential_ref } = link
+        .send(Command::RegisterCompatibilityCredential {
+            sealed: fetchpath_protocol::model::SealedCompatibilityCredential::new(sealed),
+        })
+        .unwrap()
+    else {
+        panic!("expected a credential reference after reconnecting");
+    };
+    assert!(matches!(
+        link.send(Command::ForgetCompatibilityCredential { credential_ref }),
+        Ok(CommandResult::CompatibilityCredentialForgotten)
+    ));
 }
 
 #[test]
@@ -204,6 +236,74 @@ fn job(link: &EngineLink) -> JobSnapshot {
 }
 
 #[test]
+fn live_limits_and_priority_round_trip_through_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = EngineHome::at(dir.path().join("data"));
+    let _engine = start_test_engine(&home);
+    let link = EngineLink::new(home, Some(engine_exe()), || {});
+    let CommandResult::Settings { view: initial } = link.send(Command::GetSettings).unwrap() else {
+        panic!("expected settings");
+    };
+    let mut next = view::Settings::from_engine(&initial.settings);
+    next.max_bytes_per_second = Some(32_768);
+    next.max_active_per_host = Some(2);
+    assert!(matches!(
+        link.send(Command::UpdateSettings {
+            settings: next.to_engine()
+        })
+        .unwrap(),
+        CommandResult::Settings { .. }
+    ));
+    let CommandResult::Settings { view: changed } = link.send(Command::GetSettings).unwrap() else {
+        panic!("expected updated settings");
+    };
+    let settings = view::Settings::from_engine(&changed.settings);
+    assert_eq!(settings.max_bytes_per_second, Some(32_768));
+    assert_eq!(settings.max_active_per_host, Some(2));
+
+    let draft = view::JobDraft {
+        url: "https://example.test/file.zip".into(),
+        destination: dir.path().join("file.zip").to_string_lossy().into_owned(),
+        not_before_ms: Some(Timestamp::now().unix_ms() as u64 + 60_000),
+        checksum: None,
+    };
+    let CommandResult::Job { job } = link
+        .send(Command::CreateJob {
+            request: draft.request().unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("expected a scheduled job");
+    };
+    let job_id = job.job_id;
+    let patch = |priority, max_bytes_per_second| Command::UpdatePolicy {
+        job_id: job_id.clone(),
+        patch: PolicyPatch {
+            schedule: None,
+            priority,
+            max_bytes_per_second,
+        },
+    };
+    let CommandResult::Job { job } = link
+        .send(patch(Some(JobPriority::High), Some(16_384)))
+        .unwrap()
+    else {
+        panic!("expected the updated job");
+    };
+    let shown = serde_json::to_value(view::job(&job, Timestamp::now())).unwrap();
+    assert_eq!(shown["priority"], "high");
+    assert_eq!(shown["maxBytesPerSecond"], 16_384);
+
+    link.send(patch(None, Some(0))).unwrap();
+    let CommandResult::Details { details } = link.send(Command::JobDetails { job_id }).unwrap()
+    else {
+        panic!("expected updated details");
+    };
+    assert_eq!(details.job.priority, Some(JobPriority::High));
+    assert_eq!(details.job.max_bytes_per_second, None);
+}
+
+#[test]
 fn the_window_follows_the_engine_and_recovers_when_it_is_killed() {
     let dir = tempfile::tempdir().unwrap();
     let home = EngineHome::at(dir.path().join("data"));
@@ -235,7 +335,7 @@ fn the_window_follows_the_engine_and_recovers_when_it_is_killed() {
         thread::sleep(Duration::from_millis(50));
     }
 
-    let link = Arc::new(EngineLink::new(home.clone(), Some(exe)));
+    let link = Arc::new(EngineLink::new(home.clone(), Some(exe), || {}));
     let (tell, signals) = mpsc::channel();
     let watcher = engine_link::watch(Arc::clone(&link), move |signal| {
         let _ = tell.send(signal);
@@ -266,7 +366,7 @@ fn the_window_follows_the_engine_and_recovers_when_it_is_killed() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let now = job(&link);
-        if view::job(&now, Timestamp::now()).state == "running"
+        if serde_json::to_value(view::job(&now, Timestamp::now())).unwrap()["state"] == "running"
             && now.progress.bytes_received > 500_000
         {
             break;
@@ -318,7 +418,7 @@ fn the_window_follows_the_engine_and_recovers_when_it_is_killed() {
 fn an_engine_stopped_on_purpose_is_not_started_again_until_the_person_asks() {
     let dir = tempfile::tempdir().unwrap();
     let home = EngineHome::at(dir.path().join("data"));
-    let link = Arc::new(EngineLink::new(home.clone(), Some(engine_exe())));
+    let link = Arc::new(EngineLink::new(home.clone(), Some(engine_exe()), || {}));
     let (tell, signals) = mpsc::channel();
     let watcher = engine_link::watch(Arc::clone(&link), move |signal| {
         let _ = tell.send(signal);
@@ -373,6 +473,7 @@ fn an_engine_that_will_not_start_is_not_retried_forever() {
     let link = Arc::new(EngineLink::new(
         home,
         Some(dir.path().join("missing").join("fetchpath.exe")),
+        || {},
     ));
     let (tell, signals) = mpsc::channel();
     let watcher = engine_link::watch(link, move |signal| {

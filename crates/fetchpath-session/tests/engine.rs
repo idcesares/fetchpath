@@ -571,8 +571,7 @@ fn completion_wakes_reconciliation_and_starts_a_resumed_job_without_a_tick() {
         "a freed slot starts the resumed job in that reconciliation"
     );
     // The event is visible only with the completed queue snapshot on disk.
-    let persisted: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let persisted: serde_json::Value = stored_queue(&path);
     assert_eq!(
         persisted["records"]
             .as_array()
@@ -696,25 +695,37 @@ fn a_failed_commit_leaves_nothing_behind_and_the_resend_applies_once() {
     let engine = open(&path);
     // The save's temporary file cannot be created while a folder sits where
     // it goes.
-    let blocker = path.with_extension("json.new");
-    std::fs::create_dir(&blocker).unwrap();
+    let blocker = block_commits(&path);
     let envelope = CommandEnvelope::new(client(), scheduled(dir.path(), "a.bin"));
     let failure = engine.execute(&envelope).unwrap_err();
     assert_eq!(code(&failure), "internal.persistence_failed");
     assert!(failure.retryable, "resending the same envelope is safe");
-    // A restart now would find nothing: nothing reached the disk.
-    assert!(!path.exists());
+    // The aborted transaction published neither the job nor its journal.
+    assert!(
+        stored_queue(&path)["records"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let counts: (i64, i64) = blocker
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM events),(SELECT COUNT(*) FROM ledger)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (0, 0));
     // While the disk still fails, a resend is not acknowledged either: its
     // entry is in memory but not durable (contract §5).
     let still = engine.execute(&envelope).unwrap_err();
     assert_eq!(code(&still), "internal.persistence_failed");
     assert!(!path.exists());
 
-    std::fs::remove_dir(&blocker).unwrap();
+    blocker.execute_batch("DROP TRIGGER fail_commit").unwrap();
     // The change and its ledger entry were kept in memory together, so the
     // resend commits them and answers with that job, not a second one.
     let resent = engine.execute(&envelope).unwrap();
-    assert!(path.exists(), "acknowledged only once on disk");
+    assert_eq!(stored_queue(&path)["records"].as_array().unwrap().len(), 1);
     let once_more = engine.execute(&envelope).unwrap();
     assert_eq!(job_of(&once_more).job_id, job_of(&resent).job_id);
     assert_eq!(jobs(&engine).len(), 1);
@@ -729,43 +740,47 @@ fn a_crash_before_commit_loses_the_command_so_the_resend_creates_one_job() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("queue-v1.json");
     let envelope = CommandEnvelope::new(client(), scheduled(dir.path(), "a.bin"));
-    {
+    let acknowledged = {
         let engine = open(&path);
-        let blocker = path.with_extension("json.new");
-        std::fs::create_dir(&blocker).unwrap();
+        let mut stream = engine
+            .subscribe(&CommandEnvelope::new(
+                client(),
+                Command::SubscribeQueue { after_cursor: 0 },
+            ))
+            .unwrap();
+        engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                scheduled(dir.path(), "acknowledged.bin"),
+            ))
+            .unwrap();
+        let acknowledged = drain(&mut stream.events).pop().unwrap();
+        let blocker = block_commits(&path);
         assert!(engine.execute(&envelope).is_err());
-        // The process dies here, before any save succeeds.
+        assert!(drain(&mut stream.events).is_empty());
+        // Reopen without running the original connection's shutdown checkpoint.
         std::mem::forget(engine);
-        std::fs::remove_dir(&blocker).unwrap();
-    }
-    // The engine file was written with the lost command's entry and event;
-    // the queue file, the commit point, was not.
-    assert!(path.with_file_name("engine-v1.json").exists());
+        blocker.execute_batch("DROP TRIGGER fail_commit").unwrap();
+        acknowledged
+    };
     let restarted = open(&path);
-    assert!(jobs(&restarted).is_empty());
+    assert_eq!(jobs(&restarted).len(), 1);
     let mut stream = restarted
         .subscribe(&CommandEnvelope::new(
             client(),
             Command::SubscribeQueue { after_cursor: 0 },
         ))
         .unwrap();
-    assert!(
-        drain(&mut stream.events).is_empty(),
-        "an uncommitted event survived"
-    );
+    let replay = drain(&mut stream.events);
+    assert_eq!(replay.as_slice(), std::slice::from_ref(&acknowledged));
     restarted.execute(&envelope).unwrap();
     restarted.execute(&envelope).unwrap();
-    assert_eq!(jobs(&restarted).len(), 1);
+    assert_eq!(jobs(&restarted).len(), 2);
     let events = drain(&mut stream.events);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].seq, 1, "a new job's first event");
-    // The lost write had already used cursor 1. Nobody saw it, but that cannot
-    // be known, so numbering resumes past it rather than reusing it.
-    assert!(
-        events[0].cursor > 1,
-        "cursor {} was reused",
-        events[0].cursor
-    );
+    assert_eq!(events[0].cursor, acknowledged.cursor + 1);
+    assert!(events[0].cursor > 1, "an acknowledged cursor was reused");
 }
 
 #[test]
@@ -856,18 +871,30 @@ fn a_queue_restored_from_its_backup_never_reuses_numbers_a_subscriber_saw() {
                 scheduled(dir.path(), "a.bin"),
             ))
             .unwrap();
+        std::fs::write(
+            path.with_extension("json.bak"),
+            stored_queue(&path).to_string(),
+        )
+        .unwrap();
         engine
             .execute(&CommandEnvelope::new(
                 client(),
                 scheduled(dir.path(), "b.bin"),
             ))
             .unwrap();
+        std::fs::write(
+            path.with_file_name("engine-v1.json"),
+            stored_engine(&path).to_string(),
+        )
+        .unwrap();
         drain(&mut stream)
             .iter()
             .map(|event| event.cursor)
             .max()
             .unwrap()
     };
+    // Recreate a legacy installation whose engine commit outlived its queue.
+    std::fs::remove_file(path.with_file_name("queue-v1.sqlite3")).unwrap();
     // The main queue file is damaged; loading falls back to the backup,
     // which predates job b.
     std::fs::write(&path, "{ torn").unwrap();
@@ -1421,4 +1448,493 @@ fn queue_enforces_per_host_fairness_and_optional_per_host_cap() {
     assert!(jobs(&engine).iter().all(|j| j.state == JobState::Completed));
     srv_a.join().unwrap();
     srv_b.join().unwrap();
+}
+
+fn spawn_range_mirror(
+    body: Vec<u8>,
+    corrupt_byte_offset: Option<usize>,
+    hits: Arc<std::sync::atomic::AtomicUsize>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let mut range: Option<(usize, usize)> = None;
+                    for line in req.lines() {
+                        if let Some(rest) = line
+                            .strip_prefix("Range: bytes=")
+                            .or_else(|| line.strip_prefix("range: bytes="))
+                            && let Some((a, b)) = rest.trim().split_once('-')
+                            && let (Ok(start), Ok(end)) = (a.parse::<usize>(), b.parse::<usize>())
+                        {
+                            range = Some((start, end.min(body.len().saturating_sub(1))));
+                        }
+                    }
+                    hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let mut slice = if let Some((start, end)) = range {
+                        body[start..=end].to_vec()
+                    } else {
+                        body.clone()
+                    };
+                    let slice_start = range.map_or(0, |(s, _)| s);
+                    if let Some(bad) = corrupt_byte_offset
+                        && bad >= slice_start
+                        && bad < slice_start + slice.len()
+                    {
+                        slice[bad - slice_start] ^= 0xff;
+                    }
+                    let header = if let Some((start, end)) = range {
+                        format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            body.len(),
+                            slice.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            slice.len()
+                        )
+                    };
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&slice);
+                    let _ = stream.flush();
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (format!("http://{addr}/payload.bin"), handle)
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(data))
+}
+
+#[test]
+fn multi_source_mirrors_stripe_concurrently_and_repair_corrupt_mirror_through_engine() {
+    use fetchpath_protocol::MirrorInput;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let destination = dir.path().join("striped.bin");
+
+    let piece_len = 64 * 1024usize;
+    let payload: Vec<u8> = (0..(piece_len * 3))
+        .map(|i| ((i.wrapping_mul(31) ^ (i >> 5)) & 0xff) as u8)
+        .collect();
+    let full_sha = sha256_hex(&payload);
+    let piece_hashes: Vec<String> = payload.chunks(piece_len).map(sha256_hex).collect();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits_bad = Arc::new(AtomicUsize::new(0));
+    let hits_good1 = Arc::new(AtomicUsize::new(0));
+    let hits_good2 = Arc::new(AtomicUsize::new(0));
+
+    let (url_bad, srv_bad) = spawn_range_mirror(
+        payload.clone(),
+        Some(128),
+        Arc::clone(&hits_bad),
+        Arc::clone(&stop),
+    );
+    let (url_good1, srv_good1) = spawn_range_mirror(
+        payload.clone(),
+        None,
+        Arc::clone(&hits_good1),
+        Arc::clone(&stop),
+    );
+    let (url_good2, srv_good2) = spawn_range_mirror(
+        payload.clone(),
+        None,
+        Arc::clone(&hits_good2),
+        Arc::clone(&stop),
+    );
+
+    let engine = open_transfer(&queue_path);
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::Mirrors {
+                            mirrors: vec![
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_bad).unwrap(),
+                                    priority: Some(1),
+                                    location: Some("us".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_good1).unwrap(),
+                                    priority: Some(2),
+                                    location: Some("eu".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(url_good2).unwrap(),
+                                    priority: Some(3),
+                                    location: Some("ap".into()),
+                                },
+                            ],
+                            expected_bytes: Some(payload.len() as u64),
+                            piece_length: Some(piece_len as u64),
+                            piece_sha256s: piece_hashes,
+                        },
+                        destination: DestinationIntent {
+                            path: destination.display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: None,
+                        expected_sha256: Some(full_sha.clone()),
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut final_job = created;
+    while Instant::now() < deadline {
+        final_job = jobs(&engine).into_iter().next().unwrap();
+        if final_job.state.is_terminal() || final_job.state == JobState::Failed {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    srv_bad.join().unwrap();
+    srv_good1.join().unwrap();
+    srv_good2.join().unwrap();
+
+    assert_eq!(final_job.state, JobState::Completed, "job: {final_job:?}");
+    assert_eq!(
+        final_job.observed_sha256.as_deref(),
+        Some(full_sha.as_str())
+    );
+    assert_eq!(std::fs::read(&destination).unwrap(), payload);
+    assert!(
+        hits_good1.load(Ordering::Relaxed) >= 1 && hits_good2.load(Ordering::Relaxed) >= 1,
+        "both healthy mirrors should serve extents (good1={}, good2={})",
+        hits_good1.load(Ordering::Relaxed),
+        hits_good2.load(Ordering::Relaxed)
+    );
+}
+
+#[test]
+fn metalink_file_creates_striped_verified_job_through_engine() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let destination = dir.path().join("release.bin");
+    let meta_path = dir.path().join("release.meta4");
+
+    let piece_len = 64 * 1024usize;
+    let payload: Vec<u8> = (0..(piece_len * 2))
+        .map(|i| ((i.wrapping_mul(17) + 9) & 0xff) as u8)
+        .collect();
+    let full_sha = sha256_hex(&payload);
+    let piece_hashes: Vec<String> = payload.chunks(piece_len).map(sha256_hex).collect();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits1 = Arc::new(AtomicUsize::new(0));
+    let hits2 = Arc::new(AtomicUsize::new(0));
+    let (url1, srv1) =
+        spawn_range_mirror(payload.clone(), None, Arc::clone(&hits1), Arc::clone(&stop));
+    let (url2, srv2) =
+        spawn_range_mirror(payload.clone(), None, Arc::clone(&hits2), Arc::clone(&stop));
+
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="release.bin">
+    <size>{}</size>
+    <hash type="sha-256">{full_sha}</hash>
+    <pieces length="{piece_len}" type="sha-256">
+      <hash>{}</hash>
+      <hash>{}</hash>
+    </pieces>
+    <url priority="1" location="us">{url1}</url>
+    <url priority="2" location="eu">{url2}</url>
+  </file>
+</metalink>"#,
+        payload.len(),
+        piece_hashes[0],
+        piece_hashes[1]
+    );
+    std::fs::write(&meta_path, xml).unwrap();
+
+    let engine = open_transfer(&queue_path);
+
+    // Conflicting checksum override must fail closed before queuing.
+    let conflict = engine
+        .execute(&CommandEnvelope::new(
+            client(),
+            Command::CreateJob {
+                request: JobRequest::File {
+                    input: JobInput::MetalinkFile {
+                        path: meta_path.display().to_string(),
+                        file_index: Some(0),
+                    },
+                    destination: DestinationIntent {
+                        path: destination.display().to_string(),
+                        conflict: ConflictPolicy::Ask,
+                    },
+                    not_before: None,
+                    expected_sha256: Some("00".repeat(32)),
+                },
+            },
+        ))
+        .unwrap_err();
+    assert_eq!(code(&conflict), "input.invalid_request");
+
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::MetalinkFile {
+                            path: meta_path.display().to_string(),
+                            file_index: Some(0),
+                        },
+                        destination: DestinationIntent {
+                            path: destination.display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: None,
+                        expected_sha256: None,
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut final_job = created;
+    while Instant::now() < deadline {
+        final_job = jobs(&engine).into_iter().next().unwrap();
+        if final_job.state.is_terminal() || final_job.state == JobState::Failed {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    srv1.join().unwrap();
+    srv2.join().unwrap();
+
+    assert_eq!(final_job.state, JobState::Completed, "job: {final_job:?}");
+    assert_eq!(
+        final_job.observed_sha256.as_deref(),
+        Some(full_sha.as_str())
+    );
+    assert_eq!(std::fs::read(&destination).unwrap(), payload);
+}
+
+#[test]
+fn agent_and_device_refused_metalink_file_and_credentialed_mirrors() {
+    use fetchpath_protocol::MirrorInput;
+    use fetchpath_protocol::principal::{AgentName, Principal};
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let engine_core = Engine::new(Arc::new(fixture_session(queue_path, 3, None).unwrap()));
+    let agent = InProcessClient::manual(Arc::clone(&engine_core))
+        .with_principal(Principal::Agent(AgentName::try_from("helper").unwrap()));
+    let device =
+        InProcessClient::manual(Arc::clone(&engine_core)).with_principal(Principal::Device(
+            fetchpath_protocol::principal::DeviceId::try_from("device01".to_owned()).unwrap(),
+        ));
+
+    let metalink_cmd = Command::CreateJob {
+        request: JobRequest::File {
+            input: JobInput::MetalinkFile {
+                path: dir.path().join("release.meta4").display().to_string(),
+                file_index: None,
+            },
+            destination: DestinationIntent {
+                path: dir.path().join("out.bin").display().to_string(),
+                conflict: ConflictPolicy::Ask,
+            },
+            not_before: None,
+            expected_sha256: None,
+        },
+    };
+    let cred_mirrors_cmd = Command::CreateJob {
+        request: JobRequest::File {
+            input: JobInput::Mirrors {
+                mirrors: vec![MirrorInput {
+                    url: SensitiveUrl::try_from(
+                        "https://user:secret@mirror.example.test/file.bin".to_owned(),
+                    )
+                    .unwrap(),
+                    priority: Some(1),
+                    location: None,
+                }],
+                expected_bytes: None,
+                piece_length: None,
+                piece_sha256s: Vec::new(),
+            },
+            destination: DestinationIntent {
+                path: dir.path().join("out2.bin").display().to_string(),
+                conflict: ConflictPolicy::Ask,
+            },
+            not_before: None,
+            expected_sha256: None,
+        },
+    };
+
+    for (principal_client, expected_meta_code) in [
+        (&agent, "policy.not_permitted"),
+        (&device, "policy.credentials_not_allowed"),
+    ] {
+        let err1 = principal_client
+            .execute(&CommandEnvelope::new(client(), metalink_cmd.clone()))
+            .unwrap_err();
+        assert_eq!(code(&err1), expected_meta_code);
+        let err2 = principal_client
+            .execute(&CommandEnvelope::new(client(), cred_mirrors_cmd.clone()))
+            .unwrap_err();
+        assert_eq!(code(&err2), "policy.credentials_not_allowed");
+    }
+}
+
+#[test]
+fn multi_source_queue_persistence_strips_signed_mirrors_and_preserves_public_mirrors() {
+    use fetchpath_protocol::MirrorInput;
+
+    let dir = tempfile::tempdir().unwrap();
+    let queue_path = dir.path().join("queue-v1.json");
+    let future = Timestamp::from_unix_ms(Timestamp::now().unix_ms() + 3_600_000);
+
+    let engine = open(&queue_path);
+    let created = job_of(
+        &engine
+            .execute(&CommandEnvelope::new(
+                client(),
+                Command::CreateJob {
+                    request: JobRequest::File {
+                        input: JobInput::Mirrors {
+                            mirrors: vec![
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(
+                                        "https://signed.example.test/pkg.bin?token=topsecret123"
+                                            .to_owned(),
+                                    )
+                                    .unwrap(),
+                                    priority: Some(1),
+                                    location: Some("us".into()),
+                                },
+                                MirrorInput {
+                                    url: SensitiveUrl::try_from(
+                                        "https://public.example.test/pkg.bin".to_owned(),
+                                    )
+                                    .unwrap(),
+                                    priority: Some(2),
+                                    location: Some("eu".into()),
+                                },
+                            ],
+                            expected_bytes: Some(131_072),
+                            piece_length: None,
+                            piece_sha256s: Vec::new(),
+                        },
+                        destination: DestinationIntent {
+                            path: dir.path().join("pkg.bin").display().to_string(),
+                            conflict: ConflictPolicy::Ask,
+                        },
+                        not_before: Some(future),
+                        expected_sha256: Some("ab".repeat(32)),
+                    },
+                },
+            ))
+            .unwrap(),
+    );
+    assert_eq!(created.state, JobState::Queued);
+    assert!(created.not_before.is_some());
+    drop(engine);
+
+    let persisted = stored_queue(&queue_path).to_string();
+    assert!(
+        !persisted.contains("topsecret123"),
+        "signed mirror query must never be written to queue persistence"
+    );
+    assert!(persisted.contains("https://public.example.test/pkg.bin"));
+    assert!(
+        persisted.contains("\"publicOrigin\": false")
+            || !persisted.contains("\"publicOrigin\": true")
+    );
+
+    let reopened = open(&queue_path);
+    let listed = jobs(&reopened);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].job_id, created.job_id);
+    assert_eq!(listed[0].state, JobState::Queued);
+    assert!(listed[0].not_before.is_some());
+}
+
+fn stored_queue(path: &std::path::Path) -> serde_json::Value {
+    let db = rusqlite::Connection::open(path.with_file_name("queue-v1.sqlite3")).unwrap();
+    let mut statement = db
+        .prepare("SELECT body FROM jobs ORDER BY position")
+        .unwrap();
+    let records = statement
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))
+        .unwrap()
+        .map(|r| serde_json::from_slice::<serde_json::Value>(&r.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let (generation, cursor): (i64, i64) = db
+        .query_row(
+            "SELECT generation,cursor FROM metadata WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    serde_json::json!({"schemaVersion":2,"records": records,"engineGeneration":generation,"engineCursor":cursor})
+}
+fn block_commits(path: &std::path::Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(path.with_file_name("queue-v1.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_commit BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'injected commit failure'); END;").unwrap();
+    db
+}
+
+fn stored_engine(path: &std::path::Path) -> serde_json::Value {
+    let db = rusqlite::Connection::open(path.with_file_name("queue-v1.sqlite3")).unwrap();
+    let (generation, cursor): (i64, i64) = db
+        .query_row(
+            "SELECT generation,cursor FROM metadata WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    let mut statement = db
+        .prepare("SELECT body FROM events ORDER BY cursor")
+        .unwrap();
+    let events = statement
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))
+        .unwrap()
+        .map(|r| serde_json::from_slice::<serde_json::Value>(&r.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let mut statement = db
+        .prepare("SELECT body FROM ledger ORDER BY rowid")
+        .unwrap();
+    let ledger = statement
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))
+        .unwrap()
+        .map(|r| serde_json::from_slice::<serde_json::Value>(&r.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    serde_json::json!({"schemaVersion":1,"generation":generation,"cursor":cursor,"events":events,"ledger":ledger})
 }

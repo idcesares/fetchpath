@@ -61,6 +61,50 @@ pub struct JobDraft {
     pub checksum: Option<String>,
 }
 
+/// One validated mirror entry stored for multi-source / Metalink jobs (FP-153).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedMirror {
+    pub url: String,
+    pub priority: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+impl std::fmt::Debug for PersistedMirror {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedMirror")
+            .field("url", &crate::validation::display_url(&self.url))
+            .field("priority", &self.priority)
+            .field("location", &self.location)
+            .finish()
+    }
+}
+
+/// Multi-source striping metadata attached to a file job (FP-153).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiSourceSpec {
+    pub mirrors: Vec<PersistedMirror>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub piece_sha256s: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MultiSourceDraft {
+    pub mirrors: Vec<PersistedMirror>,
+    pub destination: String,
+    pub not_before_ms: Option<u64>,
+    pub checksum: Option<String>,
+    pub expected_bytes: Option<u64>,
+    pub piece_length: Option<u64>,
+    pub piece_sha256s: Vec<String>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDraft {
@@ -71,7 +115,7 @@ pub struct MediaDraft {
     pub not_before_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentPolicy {
     pub discover_peers: bool,
@@ -90,7 +134,7 @@ pub struct TorrentDraft {
     pub auto: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobSnapshot {
     pub job_id: String,
@@ -142,6 +186,8 @@ pub struct JobSnapshot {
     /// The fingerprint of the paired device it came from (FP-034).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_paired_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_transfer: Option<fetchpath_protocol::model::HubTransfer>,
     /// Queue scheduling priority for this job (FP-150). Absent means normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<JobPriority>,

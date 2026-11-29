@@ -1,6 +1,6 @@
 import type { EngineApi } from "../engine/api";
 import type { JobSnapshot, JobState } from "../engine/types";
-import { type QueueCapabilities, actionButton, actionsFor, unavailableNote } from "./actions";
+import { type QueueCapabilities, actionButton, actionsFor, isQueueMutation, unavailableNote } from "./actions";
 import { renderSpeedChart } from "./chart";
 import { glyph, required, setStatus } from "./dom";
 import {
@@ -117,6 +117,7 @@ export interface QueueContext {
   /** Power mode adds a diagnostics block to each row. */
   powerMode(): boolean;
   confirmRemoveCompleted(): boolean;
+  canChangeQueue?(): boolean;
   /** The count of active downloads, for the entry's header. */
   showActive(active: number): void;
   /** Runs after the summary, for whatever else the entry derives from the queue. */
@@ -129,6 +130,7 @@ export interface QueueView {
   update(jobs: JobSnapshot[]): void;
   /** Forces the next render to rebuild every row. */
   invalidate(): void;
+  render(): void;
   setSummary(message: string): void;
   focusSearch(): void;
   detailsButton(jobId: string): HTMLElement | null;
@@ -184,6 +186,8 @@ export function createQueueView(ctx: QueueContext): QueueView {
   let showSpeedChart = readStorage(CHART_KEY) === "1";
   const sessionSamples: SpeedSample[] = [];
   let renderedQueueSignature = "";
+  const busyBulkActions = new Set<HTMLButtonElement>();
+  const canChangeQueue = () => ctx.canChangeQueue?.() ?? true;
   let observedStates = new Map<string, JobState>();
   let confirmResolve: ((accepted: boolean) => void) | null = null;
   let confirmFallback: HTMLElement = queueTitle;
@@ -332,6 +336,9 @@ export function createQueueView(ctx: QueueContext): QueueView {
     pauseAllButton.hidden = pausable.length < 2;
     resumeAllButton.hidden = resumable.length < 2;
     clearCompletedButton.hidden = completed.length === 0;
+    for (const button of [pauseAllButton, resumeAllButton, clearCompletedButton]) {
+      button.disabled = !canChangeQueue() || busyBulkActions.has(button);
+    }
     setIconButtonText(pauseAllButton, "i-pause", `Pause all (${pausable.length})`);
     setIconButtonText(resumeAllButton, "i-play", `Resume all (${resumable.length})`);
     setIconButtonText(
@@ -379,6 +386,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
       sortMode,
       viewMode,
       ctx.powerMode(),
+      canChangeQueue(),
       firstCancelableId,
       visible.map(queueRowSignature),
     ]);
@@ -392,12 +400,12 @@ export function createQueueView(ctx: QueueContext): QueueView {
     visible.forEach((job, index) => jobList.append(createJobCard(job, index === 0, job.jobId === firstCancelableId)));
     if (!focusedAction?.jobId || !focusedAction.action) return;
     const replacement = Array.from(jobList.querySelectorAll<HTMLButtonElement>("button[data-job-id][data-action]")).find(
-      (button) => button.dataset.jobId === focusedAction.jobId && button.dataset.action === focusedAction.action,
+      (button) => !button.disabled && button.dataset.jobId === focusedAction.jobId && button.dataset.action === focusedAction.action,
     );
     // Pause becomes Resume and Start now becomes Pause: when the exact control
     // is gone, the same row's first action is the natural place to land.
     const sameRow = replacement ?? jobList.querySelector<HTMLButtonElement>(
-      `button[data-job-id="${CSS.escape(focusedAction.jobId)}"]`,
+      `button[data-job-id="${CSS.escape(focusedAction.jobId)}"]:not(:disabled)`,
     );
     if (sameRow) {
       sameRow.focus({ preventScroll: true });
@@ -651,6 +659,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
     actions.className = "job-actions";
     for (const action of actionsFor(job, capabilities)) {
       const btn = actionButton(job, action);
+      if (!canChangeQueue() && isQueueMutation(action.action)) btn.disabled = true;
       if (firstCancelable && action.action === "cancel") btn.id = "cancel-download";
       actions.append(btn);
     }
@@ -828,6 +837,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
   queueSearch.addEventListener("input", renderQueue);
 
   clearCompletedButton.addEventListener("click", async () => {
+    if (!canChangeQueue()) return;
     const targets = jobs.filter((job) => job.state === "completed");
     if (!targets.length) return;
     if (ctx.confirmRemoveCompleted()) {
@@ -840,17 +850,20 @@ export function createQueueView(ctx: QueueContext): QueueView {
       });
       if (!ok) return;
     }
+    busyBulkActions.add(clearCompletedButton);
     clearCompletedButton.disabled = true;
     let removed = 0;
     for (const job of targets) {
+      if (!canChangeQueue()) break;
       try {
         await engine.removeDownload(job.jobId);
         removed += 1;
-      } catch {
-        // Already gone.
+      } catch (error) {
+        ctx.showError(error);
       }
     }
-    clearCompletedButton.disabled = false;
+    busyBulkActions.delete(clearCompletedButton);
+    clearCompletedButton.disabled = !canChangeQueue();
     await ctx.refresh();
     setQueueSummary(removed === 1 ? "Cleared 1 completed download." : `Cleared ${removed} completed downloads.`);
     if (clearCompletedButton.hidden) queueTitle.focus({ preventScroll: true });
@@ -866,6 +879,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
    * must not stop the rest, and the summary says how many actually moved.
    */
   async function bulkPauseOrResume(mode: "pause" | "resume"): Promise<void> {
+    if (!canChangeQueue()) return;
     const button = mode === "pause" ? pauseAllButton : resumeAllButton;
     const targets = jobs.filter((job) =>
       mode === "pause"
@@ -873,17 +887,20 @@ export function createQueueView(ctx: QueueContext): QueueView {
         : job.state === "paused",
     );
     if (!targets.length) return;
+    busyBulkActions.add(button);
     button.disabled = true;
     let moved = 0;
     for (const job of targets) {
+      if (!canChangeQueue()) break;
       try {
         await (mode === "pause" ? engine.pauseDownload(job.jobId) : engine.resumeDownload(job.jobId));
         moved += 1;
-      } catch {
-        // Already finished, or no longer eligible. The next refresh shows why.
+      } catch (error) {
+        ctx.showError(error);
       }
     }
-    button.disabled = false;
+    busyBulkActions.delete(button);
+    button.disabled = !canChangeQueue();
     await ctx.refresh();
     const verb = mode === "pause" ? "paused" : "resumed";
     setQueueSummary(moved === 1 ? `1 download ${verb}.` : `${moved} downloads ${verb}.`);
@@ -891,6 +908,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
   }
 
   async function runAction(job: JobSnapshot, action: string, button?: HTMLButtonElement): Promise<void> {
+    if (!canChangeQueue() && isQueueMutation(action)) return;
     const jobId = job.jobId;
     if (button) button.disabled = true;
     try {
@@ -952,7 +970,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
               acceptLabel: "Remove",
               fallback: button ?? queueTitle,
             });
-            if (!ok) return;
+            if (!ok || !canChangeQueue()) return;
           }
           await engine.removeDownload(jobId);
           break;
@@ -962,7 +980,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
       ctx.showError(error);
     } finally {
       if (button) {
-        button.disabled = false;
+        button.disabled = !canChangeQueue() && isQueueMutation(action);
         if (button.isConnected) button.focus({ preventScroll: true });
         else if (document.activeElement === document.body) {
           // The action can replace its own row (Pause becomes Resume). Disabling
@@ -1011,6 +1029,7 @@ export function createQueueView(ctx: QueueContext): QueueView {
     invalidate() {
       renderedQueueSignature = "";
     },
+    render: renderQueue,
     setSummary: setQueueSummary,
     focusSearch() {
       queueSearch.focus();

@@ -13,6 +13,15 @@
 use serde::Deserialize;
 use std::time::Duration;
 
+pub mod xet;
+pub use xet::{
+    MAX_XET_CHUNK_BYTES, MAX_XET_CHUNKS_PER_FILE, MAX_XET_METADATA_BYTES, XetAvailability,
+    XetChunkSpec, XetError, XetReconstruction, XetTransferReport, parse_xet_reconstruction,
+    reconstruct_xet_file_http, reconstruct_xet_file_with, reconstruct_xet_staging_with,
+    resolve_xet_reconstruction, resolve_xet_reconstruction_cancellable,
+    resolve_xet_reconstruction_with,
+};
+
 /// The most files one repository may list.
 pub const MAX_FILES: usize = 10_000;
 /// The most bytes a listing may take.
@@ -168,6 +177,9 @@ pub struct RepoFile {
     pub size: Option<u64>,
     /// Stated by the provider for large files; lowercase hex.
     pub sha256: Option<String>,
+    /// Optional 64-hex Hugging Face Xet file hash when the repository exposes
+    /// Xet chunk-deduplication metadata (FP-155).
+    pub xet_hash: Option<String>,
     /// Pinned to the commit.
     pub url: String,
 }
@@ -226,6 +238,15 @@ struct Sibling {
     size: Option<u64>,
     #[serde(default)]
     lfs: Option<Lfs>,
+    #[serde(default, alias = "xetHash")]
+    xet_hash: Option<String>,
+    #[serde(default)]
+    xet: Option<XetInfo>,
+}
+
+#[derive(Deserialize)]
+struct XetInfo {
+    hash: String,
 }
 
 #[derive(Deserialize)]
@@ -243,11 +264,36 @@ pub fn resolve(reference: &RepoRef) -> Result<Listing, ProviderError> {
     })
 }
 
+/// Resolves a listing with cancellation during the network request.
+pub fn resolve_cancellable(
+    reference: &RepoRef,
+    cancelled: impl Fn() -> bool,
+) -> Result<Listing, ProviderError> {
+    resolve_with(reference, |url| {
+        let context = fetchpath_http::RequestContext {
+            custom_headers: vec![("Accept".into(), "application/json".into())],
+            ..Default::default()
+        };
+        xet::fetch_metadata(
+            url,
+            &context,
+            MAX_LISTING_BYTES,
+            Duration::from_secs(30),
+            &cancelled,
+        )
+        .map_err(ProviderError::Transport)
+    })
+}
+
 /// As [`resolve`], with the listing fetched by `fetch`, which answers a
-/// status and a body.
+/// status and a body. After the revision listing, which alone supplies the
+/// commit, paths, sizes and SHA-256, one request to the tree listing pinned to
+/// that commit supplies Xet hashes (the revision listing omits them). Only the
+/// first page of the tree is read, so files beyond it, and any failed,
+/// non-200, malformed or oversized tree answer, keep pinned HTTP.
 pub fn resolve_with(
     reference: &RepoRef,
-    fetch: impl FnOnce(&str) -> Result<(u32, Vec<u8>), ProviderError>,
+    fetch: impl Fn(&str) -> Result<(u32, Vec<u8>), ProviderError>,
 ) -> Result<Listing, ProviderError> {
     let url = format!(
         "{HOST}/api/{}/{}/revision/{}?blobs=true",
@@ -290,6 +336,11 @@ pub fn resolve_with(
             skipped.push(path);
             continue;
         }
+        let xet_hash = sibling
+            .xet_hash
+            .or_else(|| sibling.xet.map(|x| x.hash))
+            .map(|h| h.to_ascii_lowercase())
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         let sha256 = match sibling.lfs {
             Some(lfs) => {
                 let hex = lfs.sha256.to_ascii_lowercase();
@@ -301,6 +352,7 @@ pub fn resolve_with(
                     url: file_url(reference, &commit, &path),
                     size: lfs.size.or(sibling.size),
                     sha256: Some(hex),
+                    xet_hash,
                     path,
                 });
                 continue;
@@ -311,8 +363,12 @@ pub fn resolve_with(
             url: file_url(reference, &commit, &path),
             size: sibling.size,
             sha256,
+            xet_hash,
             path,
         });
+    }
+    if files.iter().any(|file| file.xet_hash.is_none()) {
+        fill_xet_hashes(reference, &commit, &mut files, &fetch);
     }
     Ok(Listing {
         kind: reference.kind,
@@ -322,6 +378,67 @@ pub fn resolve_with(
         files,
         skipped,
     })
+}
+
+#[derive(Deserialize)]
+struct TreeEntry {
+    #[serde(default)]
+    path: String,
+    #[serde(default, rename = "xetHash")]
+    xet_hash: Option<String>,
+}
+
+/// Fills missing Xet hashes by path from the first page of the recursive tree
+/// listing pinned to `commit`. Any failure leaves `files` unchanged.
+fn fill_xet_hashes(
+    reference: &RepoRef,
+    commit: &str,
+    files: &mut [RepoFile],
+    fetch: &impl Fn(&str) -> Result<(u32, Vec<u8>), ProviderError>,
+) {
+    // Scope the request so a single-file job in a large repository stays on
+    // the first page: the Hub answers 404 for a tree path naming a file, so a
+    // single file uses its parent folder, and a folder request uses that folder.
+    let wanted = reference
+        .path
+        .as_deref()
+        .map(|path| path.trim_matches('/'))
+        .filter(|path| !path.is_empty());
+    let (scope, recursive) = match wanted {
+        Some(wanted) if files.len() == 1 && files[0].path == wanted => {
+            (wanted.rsplit_once('/').map(|(parent, _)| parent), false)
+        }
+        Some(wanted) => (Some(wanted), true),
+        None => (None, true),
+    };
+    let scope = scope.map_or_else(String::new, |scope| {
+        let encoded: Vec<String> = scope.split('/').map(encode).collect();
+        format!("/{}", encoded.join("/"))
+    });
+    let url = format!(
+        "{HOST}/api/{}/{}/tree/{commit}{scope}{}",
+        reference.kind.api(),
+        reference.repo,
+        if recursive { "?recursive=true" } else { "" }
+    );
+    let Ok((200, body)) = fetch(&url) else { return };
+    if body.len() > MAX_LISTING_BYTES {
+        return;
+    }
+    let Ok(entries) = serde_json::from_slice::<Vec<TreeEntry>>(&body) else {
+        return;
+    };
+    let hashes: std::collections::HashMap<String, String> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let hash = entry.xet_hash?.to_ascii_lowercase();
+            (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then_some((entry.path, hash))
+        })
+        .collect();
+    for file in files.iter_mut().filter(|file| file.xet_hash.is_none()) {
+        file.xet_hash = hashes.get(&file.path).cloned();
+    }
 }
 
 fn file_url(reference: &RepoRef, commit: &str, path: &str) -> String {
@@ -453,8 +570,119 @@ mod tests {
         let body = body.as_bytes().to_vec();
         resolve_with(&reference(link), move |url| {
             assert!(url.starts_with("https://huggingface.co/api/"), "{url}");
-            Ok((status, body))
+            if url.contains("/tree/") {
+                return Err(ProviderError::Transport("no tree".into()));
+            }
+            Ok((status, body.clone()))
         })
+    }
+
+    const HASH: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    fn with_tree(
+        listing: &'static str,
+        tree: Result<(u32, &'static str), ()>,
+    ) -> Result<Listing, ProviderError> {
+        resolve_with(&reference("hf://openai-community/gpt2"), move |url| {
+            if url.contains("/tree/") {
+                assert!(
+                    url.ends_with(
+                        "/api/models/openai-community/gpt2/tree/607a30d783dfa663caf39e06633721c8d4cfcd7e?recursive=true"
+                    ),
+                    "{url}"
+                );
+                return match tree {
+                    Ok((status, body)) => Ok((status, body.as_bytes().to_vec())),
+                    Err(()) => Err(ProviderError::Transport("down".into())),
+                };
+            }
+            Ok((200, listing.as_bytes().to_vec()))
+        })
+    }
+
+    #[test]
+    fn the_tree_listing_supplies_xet_hashes_by_path() {
+        let tree: &'static str = Box::leak(
+            format!(
+                r#"[{{"type":"file","path":"model.safetensors","xetHash":"{}"}},
+                {{"type":"file","path":"onnx/decoder model.onnx","xetHash":"short"}},
+                {{"type":"file","path":"config.json"}},
+                {{"type":"file","path":"not/in/revision.bin","xetHash":"{HASH}"}}]"#,
+                HASH.to_ascii_uppercase()
+            )
+            .into_boxed_str(),
+        );
+        let listing = with_tree(LISTING, Ok((200, tree))).unwrap();
+        assert_eq!(listing.files.len(), 3, "tree paths never add files");
+        assert_eq!(listing.files[0].xet_hash, None);
+        assert_eq!(listing.files[1].xet_hash.as_deref(), Some(HASH));
+        assert_eq!(listing.files[2].xet_hash, None, "malformed hash is dropped");
+        assert_eq!(
+            listing.files[1].sha256.as_deref(),
+            Some("248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"),
+            "SHA-256 still comes from the revision listing"
+        );
+    }
+
+    #[test]
+    fn a_failed_or_broken_tree_keeps_the_listing_on_pinned_http() {
+        let plain = with_tree(LISTING, Err(())).unwrap();
+        for tree in [
+            Ok((500, "[]")),
+            Ok((404, "")),
+            Ok((200, "{")),
+            Ok((200, "{}")),
+        ] {
+            let listing = with_tree(LISTING, tree).unwrap();
+            assert_eq!(listing, plain);
+        }
+        assert!(plain.files.iter().all(|file| file.xet_hash.is_none()));
+    }
+
+    #[test]
+    fn the_tree_request_is_scoped_to_the_requested_path() {
+        let commit = "607a30d783dfa663caf39e06633721c8d4cfcd7e";
+        for (link, expected) in [
+            (
+                "hf://openai-community/gpt2/model.safetensors",
+                format!("/tree/{commit}"),
+            ),
+            (
+                "hf://openai-community/gpt2/onnx",
+                format!("/tree/{commit}/onnx?recursive=true"),
+            ),
+            (
+                "https://huggingface.co/openai-community/gpt2/resolve/main/onnx/decoder%20model.onnx",
+                format!("/tree/{commit}/onnx"),
+            ),
+        ] {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let _ = resolve_with(&reference(link), |url| {
+                if url.contains("/tree/") {
+                    seen.borrow_mut().push(url.to_owned());
+                    return Err(ProviderError::Transport("no tree".into()));
+                }
+                Ok((200, LISTING.as_bytes().to_vec()))
+            });
+            let seen = seen.into_inner();
+            assert_eq!(seen.len(), 1, "{link}: {seen:?}");
+            assert!(seen[0].ends_with(&expected), "{link}: {}", seen[0]);
+        }
+    }
+
+    #[test]
+    fn a_revision_level_xet_hash_wins_over_the_tree() {
+        let other = "a".repeat(64);
+        let listing: &'static str = Box::leak(
+            format!(
+                r#"{{"sha":"607a30d783dfa663caf39e06633721c8d4cfcd7e","siblings":[{{"rfilename":"w.bin","xetHash":"{other}"}}]}}"#
+            )
+            .into_boxed_str(),
+        );
+        let tree: &'static str =
+            Box::leak(format!(r#"[{{"path":"w.bin","xetHash":"{HASH}"}}]"#).into_boxed_str());
+        let listing = with_tree(listing, Ok((200, tree))).unwrap();
+        assert_eq!(listing.files[0].xet_hash.as_deref(), Some(other.as_str()));
     }
 
     #[test]

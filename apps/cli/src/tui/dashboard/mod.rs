@@ -257,6 +257,7 @@ pub fn keys(job: &JobSnapshot, bound: &Keys) -> Vec<Key> {
 struct Details {
     job_id: JobId,
     segments: Vec<Segment>,
+    hub_transfer: Option<fetchpath_protocol::model::HubTransfer>,
     at: Instant,
 }
 
@@ -358,6 +359,7 @@ impl Dashboard {
             Ok(CommandResult::Details { details }) => Some(Details {
                 job_id,
                 segments: details.segments,
+                hub_transfer: details.hub_transfer,
                 at: Instant::now(),
             }),
             // Not worth interrupting the view: the next ask may succeed.
@@ -474,10 +476,9 @@ pub fn run(session: &mut Session) -> std::io::Result<Leave> {
                 .get(selected)
                 .map(|row| keys(row.job, &session.config.keys))
                 .unwrap_or_default();
-            let segments = board.details.as_ref().and_then(|details| {
+            let details = board.details.as_ref().filter(|details| {
                 rows.get(selected)
-                    .filter(|row| row.job.job_id == details.job_id)
-                    .map(|_| details.segments.as_slice())
+                    .is_some_and(|row| row.job.job_id == details.job_id)
             });
             let mut drawn = draw::Drawn::default();
             terminal.draw(|frame| {
@@ -487,7 +488,8 @@ pub fn run(session: &mut Session) -> std::io::Result<Leave> {
                     total_rows,
                     selected,
                     first: board.first,
-                    segments,
+                    segments: details.map(|details| details.segments.as_slice()),
+                    hub_transfer: details.and_then(|details| details.hub_transfer),
                     speeds: &speeds,
                     glyphs,
                     tick: (started.elapsed().as_millis() / 100) as u64,

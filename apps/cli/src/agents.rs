@@ -281,7 +281,8 @@ fn limit(
             }
             other => {
                 return Err(client::input_error(&format!(
-                    "unknown option {other}.\n{USAGE}"
+                    "unknown option {}.\n{USAGE}",
+                    crate::compatibility::option_label(other)
                 )));
             }
         }

@@ -23,10 +23,12 @@ export interface InboxPanelContext {
   queueTitle: HTMLElement;
   announce(message: string): void;
   errorMessage(error: unknown): string;
+  canChangeQueue(): boolean;
 }
 
 export interface InboxPanel {
   refresh(): Promise<void>;
+  render(): void;
 }
 
 /** Files agents offered to the person (FP-115). */
@@ -64,9 +66,11 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
     inboxStatusRow.hidden = !hasStatus;
     inboxStatusDismiss.hidden = !hasStatus || incoming.length > 0;
     inboxPanel.hidden = incoming.length === 0 && !hasStatus;
-    const signature = JSON.stringify(
+    const writable = ctx.canChangeQueue();
+    const signature = JSON.stringify([
+      writable,
       incoming.map((offer) => [offer.id, offer.state, offer.fileName, offer.size, offer.from, offer.sha256, offer.origin ?? ""]),
-    );
+    ]);
     if (signature === inboxRenderedSignature) return;
     inboxRenderedSignature = signature;
 
@@ -107,7 +111,7 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
         accept.dataset.offerId = offer.id;
         accept.dataset.action = "accept";
         accept.textContent = copying ? "Copying…" : "Accept…";
-        accept.disabled = copying;
+        accept.disabled = copying || !writable;
         accept.setAttribute("aria-label", `Accept ${offer.fileName}: choose a folder to copy it into`);
         accept.addEventListener("click", () => void answerOffer(offer, "accept"));
         const decline = document.createElement("button");
@@ -116,7 +120,7 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
         decline.dataset.action = "decline";
         decline.className = "secondary";
         decline.textContent = "Decline";
-        decline.disabled = copying;
+        decline.disabled = copying || !writable;
         decline.setAttribute("aria-label", `Decline ${offer.fileName}`);
         decline.addEventListener("click", () => void answerOffer(offer, "decline"));
         actions.append(accept, decline);
@@ -140,6 +144,7 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
   }
 
   async function answerOffer(offer: OfferRow, action: "accept" | "decline"): Promise<void> {
+    if (!ctx.canChangeQueue()) return;
     inboxBusy = true;
     try {
       if (action === "decline") {
@@ -147,7 +152,7 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
         announceInbox(`Declined ${offer.fileName}. Nothing was copied.`);
       } else {
         const folder = await open({ directory: true, title: `Choose a folder for ${offer.fileName}` });
-        if (typeof folder !== "string") return;
+        if (typeof folder !== "string" || !ctx.canChangeQueue()) return;
         const accepted = await invoke<OfferRow>("accept_offer", { offerId: offer.id, folder });
         inboxOffers = inboxOffers.map((item) => (item.id === accepted.id ? accepted : item));
         if (accepted.state === "copying") {
@@ -197,5 +202,5 @@ export function createInboxPanel(ctx: InboxPanelContext): InboxPanel {
     ctx.queueTitle.focus({ preventScroll: true });
   });
 
-  return { refresh };
+  return { render, refresh };
 }

@@ -14,16 +14,20 @@
 //!   Publication still goes through the existing create-only fence and the
 //!   cancellation race gate.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fetchpath_cache::{
     Acquired, CachedVerification, ContentCache, ContentId, Provenance, TrustedCheck,
 };
 use fetchpath_http::{
-    RequestContext as HttpRequestContext, SingleTransferError, TransferError, fetch_single_request,
+    BandwidthPacer, ConnectionPartition, RequestContext as HttpRequestContext, SingleTransferError,
+    TransferError, fetch_single_request,
 };
 use fetchpath_metalink::{MetalinkFile, PieceMap};
 use fetchpath_storage::{
@@ -46,9 +50,12 @@ pub const MAX_WHOLE_FILE_ATTEMPTS: u32 = 6;
 pub const MAX_REPAIR_ROUNDS: u32 = 3;
 /// Mirrors tried for one damaged piece.
 pub const MAX_REPAIR_MIRRORS_PER_PIECE: u32 = 3;
-/// This path issues mirror requests one at a time. Parallel mirror fan-out is
-/// not implemented; the process-wide HTTP budget gates every request regardless.
-pub const MAX_CONCURRENT_MIRROR_ATTEMPTS: usize = 1;
+/// Maximum mirrors striped concurrently on the unified extent planner (FP-153).
+/// Each active worker still reserves from the process-wide HTTP budget.
+pub const MAX_CONCURRENT_MIRROR_ATTEMPTS: usize = 4;
+/// Minimum declared file size before concurrent multi-mirror striping engages
+/// by default; smaller files finish in one request without range overhead.
+pub const DEFAULT_MIN_STRIPE_BYTES: u64 = 64 * 1024;
 /// Default wall-clock ceiling for one mirror request. A mirror that exceeds it
 /// is abandoned and de-prioritised rather than allowed to stall the transfer.
 pub const DEFAULT_MIRROR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -59,11 +66,52 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 
 /// One mirror for the same representation. `priority` is advisory; lower is
 /// preferred, and measured behavior overrides it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct MirrorSource {
     pub url: String,
     pub priority: u32,
     pub location: Option<String>,
+}
+
+impl std::fmt::Debug for MirrorSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MirrorSource")
+            .field("url", &redact_mirror_url(&self.url))
+            .field("priority", &self.priority)
+            .field("location", &self.location)
+            .finish()
+    }
+}
+
+fn redact_mirror_url(raw: &str) -> String {
+    let Some(scheme_end) = raw.find("://") else {
+        return "[REDACTED_URL]".to_owned();
+    };
+    let (without_frag, had_frag) = match raw.split_once('#') {
+        Some((before, _)) => (before, true),
+        None => (raw, false),
+    };
+    let (without_query, had_query) = match without_frag.split_once('?') {
+        Some((before, _)) => (before, true),
+        None => (without_frag, false),
+    };
+    let scheme_prefix = &without_query[..scheme_end + 3];
+    let after_scheme = &without_query[scheme_end + 3..];
+    let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    let path = &after_scheme[authority_end..];
+    let redacted_authority = match authority.rsplit_once('@') {
+        Some((_, host_port)) => format!("[REDACTED]@{host_port}"),
+        None => authority.to_owned(),
+    };
+    let mut rendered = format!("{scheme_prefix}{redacted_authority}{path}");
+    if had_query {
+        rendered.push_str("?[REDACTED]");
+    }
+    if had_frag {
+        rendered.push_str("#[REDACTED]");
+    }
+    rendered
 }
 
 impl MirrorSource {
@@ -299,6 +347,15 @@ pub struct VerifiedDownloadRequest {
     /// therefore any repair claim, possible.
     pub pieces: Option<PieceMap>,
     pub mirror_attempt_timeout: Duration,
+    /// Maximum mirrors to stripe concurrently (clamped to
+    /// `1..=MAX_CONCURRENT_MIRROR_ATTEMPTS`).
+    pub max_concurrent_mirrors: usize,
+    /// Minimum declared file size before concurrent multi-mirror striping runs.
+    pub min_stripe_bytes: u64,
+    /// Optional hierarchical bandwidth pacer (global + per-job ceilings).
+    pub pacer: Option<Arc<BandwidthPacer>>,
+    /// Optional isolated `(principal, credential_scope)` connection pool.
+    pub pool: Option<Arc<ConnectionPartition>>,
 }
 
 impl VerifiedDownloadRequest {
@@ -313,6 +370,10 @@ impl VerifiedDownloadRequest {
             expected_sha256: None,
             pieces: None,
             mirror_attempt_timeout: DEFAULT_MIRROR_ATTEMPT_TIMEOUT,
+            max_concurrent_mirrors: MAX_CONCURRENT_MIRROR_ATTEMPTS,
+            min_stripe_bytes: DEFAULT_MIN_STRIPE_BYTES,
+            pacer: None,
+            pool: None,
         }
     }
 
@@ -613,21 +674,43 @@ fn insert_into_cache(
     let Some(id) = request.content_id() else {
         return;
     };
-    // Provenance is read from the original mirror URL, not from the report's
-    // redacted copy: `redact` has already stripped the query string, so the
-    // report cannot tell a signed URL from a plain one.
-    let delivered_from_public_url = result
+    // Provenance is read from the original mirror URLs, not from the report's
+    // redacted copy: EVERY mirror that contributed bytes (delivered or repaired)
+    // must be a public, credential-free URL without query, fragment, or userinfo.
+    let contributors: Vec<&MirrorReport> = result
         .mirrors
         .iter()
-        .find(|report| report.outcome == MirrorOutcome::Delivered)
-        .and_then(|report| request.mirrors.get(report.mirror_index))
-        .is_some_and(|mirror| !mirror.url.contains(['?', '#']));
+        .filter(|report| {
+            report.bytes_delivered > 0
+                || matches!(
+                    report.outcome,
+                    MirrorOutcome::Delivered | MirrorOutcome::Repaired
+                )
+        })
+        .collect();
+    let delivered_from_public_url = !contributors.is_empty()
+        && contributors.iter().all(|report| {
+            request
+                .mirrors
+                .get(report.mirror_index)
+                .is_some_and(|mirror| is_public_mirror_url(&mirror.url))
+        });
     let provenance = if request.context.is_credential_free() && delivered_from_public_url {
         Provenance::Public
     } else {
         Provenance::Credentialed
     };
     let _ = cache.insert(&id, &result.destination, verification, provenance);
+}
+
+fn is_public_mirror_url(url: &str) -> bool {
+    if url.contains(['?', '#']) {
+        return false;
+    }
+    let authority = url.split_once("://").map_or("", |(_, rest)| {
+        rest.split(['/', '?', '#']).next().unwrap_or("")
+    });
+    !authority.contains('@')
 }
 
 /// Publishes a checksum-verified file job from the local cache (FP-032).
@@ -774,6 +857,41 @@ pub fn download_verified_with_faults(
         .or(request.expected_bytes);
     let mut conservative_restarts = 0_u32;
     let mut detail = "no mirror was attempted".to_owned();
+
+    // Concurrent multi-mirror striping on the unified extent planner (FP-153).
+    // Never mixes bytes across distinct mirrors unless a trusted digest
+    // (PieceMap or whole-file expected_sha256) validates the assembled result.
+    let has_trusted_digest = request.pieces.is_some() || request.expected_sha256.is_some();
+    let usable_mirrors = mirrors.iter().filter(|m| !m.disabled).count();
+    let max_workers = request
+        .max_concurrent_mirrors
+        .clamp(1, MAX_CONCURRENT_MIRROR_ATTEMPTS);
+    if has_trusted_digest
+        && usable_mirrors >= 2
+        && max_workers >= 2
+        && let Some(total) = expected_total
+        && total >= request.min_stripe_bytes
+        && total > 0
+    {
+        match run_concurrent_striping(
+            &request,
+            &store,
+            &mut mirrors,
+            total,
+            max_workers,
+            &key,
+            faults,
+        )? {
+            StripeOutcome::Published(done) => return Ok(*done),
+            StripeOutcome::ConservativeRestart { reason } => {
+                detail = reason;
+                conservative_restarts += 1;
+            }
+            StripeOutcome::FallbackSequential { reason } => {
+                detail = reason;
+            }
+        }
+    }
 
     for _attempt in 0..MAX_WHOLE_FILE_ATTEMPTS {
         if request.cancellation.is_cancelled() {
@@ -1207,6 +1325,426 @@ fn staged_piece_matches(map: &PieceMap, index: usize, path: &Path) -> io::Result
 }
 
 // ---------------------------------------------------------------------------
+// Concurrent multi-mirror striping on the unified extent planner (FP-153)
+// ---------------------------------------------------------------------------
+
+enum StripeOutcome {
+    Published(Box<VerifiedDownload>),
+    /// Assembled file failed whole-file verification without a PieceMap;
+    /// staging was discarded so the caller restarts conservatively on single mirrors.
+    ConservativeRestart {
+        reason: String,
+    },
+    /// Striping could not complete (e.g. mirrors rejected HTTP Range 206);
+    /// caller falls back cleanly to single-mirror whole-file transfer.
+    FallbackSequential {
+        reason: String,
+    },
+}
+
+#[derive(Clone)]
+struct ExtentTask {
+    start: u64,
+    length: u64,
+    piece_index: Option<usize>,
+    piece_hash: Option<[u8; 32]>,
+    was_corrupted: bool,
+    attempts: u32,
+    failed_mirrors: Vec<usize>,
+}
+
+struct StripeState {
+    pending: VecDeque<ExtentTask>,
+    mirrors: Vec<Mirror>,
+    active_per_mirror: Vec<usize>,
+    completed_extents: usize,
+    total_extents: usize,
+    repaired_pieces: Vec<usize>,
+    aborted: Option<VerifiedDownloadError>,
+    fallback_reason: Option<String>,
+}
+
+impl StripeState {
+    fn pick_task_and_mirror(&mut self) -> Option<(ExtentTask, usize)> {
+        if self.aborted.is_some() || self.fallback_reason.is_some() {
+            return None;
+        }
+        let task = self.pending.pop_front()?;
+        let chosen = self
+            .mirrors
+            .iter()
+            .enumerate()
+            .filter(|(idx, mirror)| !mirror.disabled && !task.failed_mirrors.contains(idx))
+            .min_by_key(|(idx, mirror)| {
+                (
+                    mirror.penalty(),
+                    self.active_per_mirror[*idx],
+                    mirror.priority,
+                    *idx,
+                )
+            })
+            .map(|(idx, _)| idx);
+        if let Some(mirror_idx) = chosen {
+            self.active_per_mirror[mirror_idx] += 1;
+            self.mirrors[mirror_idx].attempts += 1;
+            return Some((task, mirror_idx));
+        }
+        // No non-failed mirror can serve this extent; put it back and trigger fallback/exhaustion.
+        self.pending.push_front(task);
+        self.fallback_reason
+            .get_or_insert_with(|| "no eligible mirror remained for extent".into());
+        None
+    }
+}
+
+fn build_stripe_tasks(
+    request: &VerifiedDownloadRequest,
+    total: u64,
+    workers: usize,
+) -> Vec<ExtentTask> {
+    if let Some(map) = request.pieces.as_ref() {
+        let mut tasks = Vec::with_capacity(map.piece_count());
+        for piece in 0..map.piece_count() {
+            if let (Some((start, length)), Some(hash)) =
+                (map.piece_range(piece), map.piece_hash(piece))
+            {
+                tasks.push(ExtentTask {
+                    start,
+                    length,
+                    piece_index: Some(piece),
+                    piece_hash: Some(*hash),
+                    was_corrupted: false,
+                    attempts: 0,
+                    failed_mirrors: Vec::new(),
+                });
+            }
+        }
+        return tasks;
+    }
+
+    // FinalHashOnly striping: divide `[0, total)` into bounded extents across
+    // active mirror workers (64 KiB .. 1 MiB).
+    let target_slices = (workers * 4).max(2) as u64;
+    let slice_len = total.div_ceil(target_slices).clamp(64 * 1024, 1024 * 1024);
+    let mut tasks = Vec::new();
+    let mut cursor = 0_u64;
+    while cursor < total {
+        let len = slice_len.min(total - cursor);
+        tasks.push(ExtentTask {
+            start: cursor,
+            length: len,
+            piece_index: None,
+            piece_hash: None,
+            was_corrupted: false,
+            attempts: 0,
+            failed_mirrors: Vec::new(),
+        });
+        cursor += len;
+    }
+    tasks
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_concurrent_striping(
+    request: &VerifiedDownloadRequest,
+    store: &CheckpointStore,
+    mirrors: &mut Vec<Mirror>,
+    total: u64,
+    max_workers: usize,
+    key: &str,
+    faults: &dyn FaultInjector,
+) -> Result<StripeOutcome, VerifiedDownloadError> {
+    let tasks = build_stripe_tasks(request, total, max_workers);
+    if tasks.len() < 2 {
+        return Ok(StripeOutcome::FallbackSequential {
+            reason: "single extent does not require concurrent striping".into(),
+        });
+    }
+
+    let mut file = store.reset().map_err(|error| storage(store, error))?;
+    let _ = fetchpath_storage::set_sparse(&file, true);
+    request.cancellation.set_total(Some(total));
+    request.cancellation.set_received(0);
+
+    let usable = mirrors.iter().filter(|m| !m.disabled).count();
+    let worker_count = usable.min(max_workers).min(tasks.len()).max(1);
+    let total_extents = tasks.len();
+    let received_bytes = AtomicU64::new(0);
+    let taken_mirrors = std::mem::take(mirrors);
+    let mirror_count = taken_mirrors.len();
+    let shared = Mutex::new(StripeState {
+        pending: VecDeque::from(tasks),
+        mirrors: taken_mirrors,
+        active_per_mirror: vec![0; mirror_count],
+        completed_extents: 0,
+        total_extents,
+        repaired_pieces: Vec::new(),
+        aborted: None,
+        fallback_reason: None,
+    });
+
+    let file_ref = &file;
+    let received_ref = &received_bytes;
+    let shared_ref = &shared;
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(move || {
+                loop {
+                    if request.cancellation.is_cancelled() {
+                        let mut state = shared_ref.lock().unwrap();
+                        if state.aborted.is_none() {
+                            state.aborted = Some(cancelled(request, store));
+                        }
+                        break;
+                    }
+                    let next = {
+                        let mut state = shared_ref.lock().unwrap();
+                        match state.pick_task_and_mirror() {
+                            Some((task, idx)) => {
+                                let url = state.mirrors[idx].url.clone();
+                                Some((task, idx, url))
+                            }
+                            None => None,
+                        }
+                    };
+                    let Some((mut task, mirror_idx, mirror_url)) = next else {
+                        break;
+                    };
+
+                    let mut hasher = task.piece_hash.is_some().then(Sha256::new);
+                    let mut extent_written = 0_u64;
+                    let outcome = perform_url(
+                        request,
+                        &mirror_url,
+                        Some((task.start, task.length)),
+                        false,
+                        &mut |offset, data| {
+                            store.write_payload_at(file_ref, offset, data, faults)?;
+                            if let Some(h) = hasher.as_mut() {
+                                h.update(data);
+                            }
+                            extent_written += data.len() as u64;
+                            let total_now = received_ref
+                                .fetch_add(data.len() as u64, Ordering::Relaxed)
+                                + data.len() as u64;
+                            request.cancellation.set_received(total_now.min(total));
+                            Ok(())
+                        },
+                    );
+
+                    let mut state = shared_ref.lock().unwrap();
+                    state.active_per_mirror[mirror_idx] =
+                        state.active_per_mirror[mirror_idx].saturating_sub(1);
+
+                    match outcome {
+                        Err(MirrorFailure::Cancelled) => {
+                            if state.aborted.is_none() {
+                                state.aborted = Some(cancelled(request, store));
+                            }
+                            break;
+                        }
+                        Err(MirrorFailure::Storage(error)) => {
+                            if state.aborted.is_none() {
+                                state.aborted = Some(storage(store, error));
+                            }
+                            break;
+                        }
+                        Err(failure) => {
+                            if extent_written > 0 {
+                                let _ = received_ref.try_update(
+                                    Ordering::Relaxed,
+                                    Ordering::Relaxed,
+                                    |cur| Some(cur.saturating_sub(extent_written)),
+                                );
+                            }
+                            let is_range_rejected = matches!(
+                                &failure,
+                                MirrorFailure::Protocol(msg)
+                                    if msg.contains("byte range needs 206")
+                            );
+                            state.mirrors[mirror_idx].record(&failure);
+                            task.attempts += 1;
+                            task.failed_mirrors.push(mirror_idx);
+                            let remaining_candidates = state
+                                .mirrors
+                                .iter()
+                                .enumerate()
+                                .any(|(i, m)| !m.disabled && !task.failed_mirrors.contains(&i));
+                            if remaining_candidates
+                                && task.attempts <= MAX_REPAIR_MIRRORS_PER_PIECE + 2
+                            {
+                                state.pending.push_front(task);
+                            } else if is_range_rejected {
+                                state.fallback_reason =
+                                    Some("mirrors rejected byte-range striping".into());
+                                break;
+                            } else {
+                                state.fallback_reason = Some(failure.to_string());
+                                break;
+                            }
+                        }
+                        Ok(()) => {
+                            let piece_ok = match (hasher, task.piece_hash) {
+                                (Some(h), Some(expected)) => {
+                                    let digest: [u8; 32] = h.finalize().into();
+                                    digest == expected
+                                }
+                                _ => true,
+                            };
+                            if !piece_ok {
+                                let _ = received_ref.try_update(
+                                    Ordering::Relaxed,
+                                    Ordering::Relaxed,
+                                    |cur| Some(cur.saturating_sub(extent_written)),
+                                );
+                                state.mirrors[mirror_idx].record(&MirrorFailure::Corrupt(format!(
+                                    "piece {} failed its trusted hash during striping",
+                                    task.piece_index.unwrap_or_default()
+                                )));
+                                task.was_corrupted = true;
+                                task.attempts += 1;
+                                task.failed_mirrors.push(mirror_idx);
+                                let can_retry =
+                                    state.mirrors.iter().enumerate().any(|(i, m)| {
+                                        !m.disabled && !task.failed_mirrors.contains(&i)
+                                    });
+                                if can_retry && task.attempts <= MAX_REPAIR_MIRRORS_PER_PIECE + 2 {
+                                    state.pending.push_front(task);
+                                } else {
+                                    state.fallback_reason = Some(format!(
+                                        "piece {} failed verification across mirrors",
+                                        task.piece_index.unwrap_or_default()
+                                    ));
+                                    break;
+                                }
+                            } else {
+                                state.mirrors[mirror_idx].bytes_delivered += task.length;
+                                if task.was_corrupted {
+                                    if let Some(piece) = task.piece_index {
+                                        state.repaired_pieces.push(piece);
+                                    }
+                                    if state.mirrors[mirror_idx].outcome != MirrorOutcome::Corrupt {
+                                        state.mirrors[mirror_idx].outcome = MirrorOutcome::Repaired;
+                                    }
+                                } else if state.mirrors[mirror_idx].outcome == MirrorOutcome::Unused
+                                {
+                                    state.mirrors[mirror_idx].outcome = MirrorOutcome::Delivered;
+                                }
+                                state.completed_extents += 1;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let state = shared.into_inner().unwrap();
+    *mirrors = state.mirrors;
+
+    if let Some(err) = state.aborted {
+        return Err(err);
+    }
+    if state.completed_extents != state.total_extents {
+        return Ok(StripeOutcome::FallbackSequential {
+            reason: state
+                .fallback_reason
+                .unwrap_or_else(|| "concurrent multi-mirror striping incomplete".into()),
+        });
+    }
+
+    let _ = fetchpath_storage::set_sparse(&file, false);
+    store
+        .sync_payload(&mut file, faults)
+        .map_err(|error| storage(store, error))?;
+    drop(file);
+
+    if let Some(map) = request.pieces.as_ref() {
+        let verification = map
+            .verify_file(store.staging())
+            .map_err(|error| storage(store, error))?;
+        if !verification.is_complete() {
+            return Ok(StripeOutcome::FallbackSequential {
+                reason: format!(
+                    "{} pieces failed post-stripe verification",
+                    verification.failed_pieces.len()
+                ),
+            });
+        }
+    }
+
+    let observed = sha256_file(store.staging()).map_err(|error| storage(store, error))?;
+    if let Some(expected) = request.expected_sha256.as_deref()
+        && !expected.eq_ignore_ascii_case(&observed)
+    {
+        if request.pieces.is_some() {
+            return Ok(StripeOutcome::FallbackSequential {
+                reason: "every piece matched but the whole-file digest did not".into(),
+            });
+        }
+        // FinalHashOnly: no piece map localizes which mirror sent bad bytes.
+        // Discard staging, claim zero repairs, and restart conservatively on
+        // individual mirrors to isolate the corrupt source.
+        for mirror in mirrors.iter_mut() {
+            if mirror.bytes_delivered > 0 {
+                mirror.bytes_delivered = 0;
+                if mirror.outcome == MirrorOutcome::Delivered {
+                    mirror.outcome = MirrorOutcome::Unused;
+                }
+            }
+        }
+        return Ok(StripeOutcome::ConservativeRestart {
+            reason: "the whole-file digest did not match after multi-mirror striping and no piece map localizes the damage".into(),
+        });
+    }
+
+    let verification = match (&request.pieces, &request.expected_sha256) {
+        (Some(_), _) => VerificationLevel::PieceHashes,
+        (None, Some(_)) => VerificationLevel::FinalHashOnly,
+        (None, None) => VerificationLevel::Unverified,
+    };
+    let mut repaired = state.repaired_pieces;
+    repaired.sort_unstable();
+    repaired.dedup();
+    debug_assert!(repaired.is_empty() || verification == VerificationLevel::PieceHashes);
+
+    let anchor_url = mirrors
+        .iter()
+        .find(|m| {
+            matches!(
+                m.outcome,
+                MirrorOutcome::Delivered | MirrorOutcome::Repaired
+            )
+        })
+        .or_else(|| mirrors.first())
+        .map_or("", |m| m.url.as_str())
+        .to_owned();
+    let published = publish(
+        request,
+        store,
+        &anchor_url,
+        key.to_owned(),
+        total,
+        observed,
+        faults,
+    )?;
+
+    Ok(StripeOutcome::Published(Box::new(VerifiedDownload {
+        destination: published.destination,
+        bytes: published.bytes,
+        observed_sha256: published.observed_sha256,
+        verification,
+        source: DeliverySource::Network,
+        repaired_pieces: repaired,
+        conservative_restarts: 0,
+        mirrors: reports(mirrors),
+        peers: Vec::new(),
+        staging_cleanup_pending: published.staging_cleanup_pending,
+    })))
+}
+
+// ---------------------------------------------------------------------------
 // Transport
 // ---------------------------------------------------------------------------
 
@@ -1300,6 +1838,16 @@ fn perform(
     range: Option<(u64, u64)>,
     sink: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
 ) -> Result<(), MirrorFailure> {
+    perform_url(request, &mirror.url, range, true, sink)
+}
+
+fn perform_url(
+    request: &VerifiedDownloadRequest,
+    url: &str,
+    range: Option<(u64, u64)>,
+    update_received: bool,
+    sink: &mut dyn FnMut(u64, &[u8]) -> io::Result<()>,
+) -> Result<(), MirrorFailure> {
     use std::cell::{Cell, RefCell};
 
     let _permit = transfer::http_budget()
@@ -1313,18 +1861,24 @@ fn perform(
         cookie_lines: request.context.cookie_lines.clone(),
         referer: request.context.referer.clone(),
         user_agent: request.context.user_agent.clone(),
-        custom_headers: request.context.custom_headers.clone(),
+        // Mirrors are other origins: request headers stay with the source.
+        custom_headers: Vec::new(),
         proxy: request.context.proxy.clone(),
         http2_prior_knowledge: false,
-        pacer: None,
-        pool: None,
+        pacer: request.pacer.clone(),
+        pool: (request.context.is_credential_free()
+            && !request.context.has_proxy()
+            && is_public_mirror_url(url))
+        .then(|| request.pool.clone())
+        .flatten(),
+        ..HttpRequestContext::default()
     };
     let headers = RefCell::new(ResponseHeaders::default());
     let offset = Cell::new(range.map_or(0, |(start, _)| start));
     let body_bytes = Cell::new(0_u64);
 
     let transfer_result = fetch_single_request(
-        &mirror.url,
+        url,
         &context,
         BUFFER_BYTES,
         range,
@@ -1341,7 +1895,12 @@ fn perform(
             }
             offset.set(offset.get() + data.len() as u64);
             body_bytes.set(body_bytes.get() + data.len() as u64);
-            request.cancellation.set_received(offset.get());
+            if update_received {
+                request.cancellation.set_received(offset.get());
+            }
+            if let Some(pacer) = &request.pacer {
+                pacer.consume(data.len(), &|| request.cancellation.is_cancelled());
+            }
             Ok(())
         },
         || request.cancellation.is_cancelled(),
@@ -1500,6 +2059,17 @@ fn from_download_error(error: DownloadError) -> VerifiedDownloadError {
                 detail: mismatch.to_string(),
                 mirrors: Vec::new(),
                 staging: None,
+            }
+        }
+        rejected @ DownloadError::SecurityRejected { .. } => {
+            let staging = match &rejected {
+                DownloadError::SecurityRejected { staging, .. } => staging.clone(),
+                _ => None,
+            };
+            VerifiedDownloadError::MirrorsExhausted {
+                detail: rejected.to_string(),
+                mirrors: Vec::new(),
+                staging,
             }
         }
     }
@@ -2462,6 +3032,282 @@ mod tests {
             &[&holder],
         );
         assert_eq!(holder.asked.get(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // -----------------------------------------------------------------------
+    // FP-153: Concurrent multi-mirror striping & selective repair tests
+    // -----------------------------------------------------------------------
+
+    fn piece_map_sized(body: &[u8], piece_len: u64) -> PieceMap {
+        let hashes = body
+            .chunks(piece_len as usize)
+            .map(|chunk| -> [u8; 32] { Sha256::digest(chunk).into() })
+            .collect();
+        PieceMap::new(
+            piece_len,
+            body.len() as u64,
+            hashes,
+            &ParseLimits::default(),
+        )
+        .unwrap()
+    }
+
+    /// A concurrent loopback mirror (spawns a thread per accepted connection)
+    /// that can shape per-chunk delivery and record total served requests.
+    fn concurrent_mirror(
+        body: Vec<u8>,
+        chunk: usize,
+        delay: Option<Duration>,
+    ) -> (MirrorServer, Arc<AtomicU64>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/payload.bin", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let req_count = Arc::new(AtomicU64::new(0));
+        let req_count_w = Arc::clone(&req_count);
+        let worker = thread::spawn(move || {
+            let mut conns = Vec::new();
+            while !flag.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        req_count_w.fetch_add(1, Ordering::Relaxed);
+                        let body = body.clone();
+                        conns.push(thread::spawn(move || serve(stream, &body, chunk, delay)));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+            for handle in conns {
+                let _ = handle.join();
+            }
+        });
+        (
+            MirrorServer {
+                url,
+                stop,
+                worker: Some(worker),
+            },
+            req_count,
+        )
+    }
+
+    #[test]
+    fn concurrent_multi_mirror_striping_distributes_pieces_and_beats_single_mirror() {
+        let dir = temp_dir("stripe-speed");
+        let piece_len = 32 * 1024_u64;
+        let body: Vec<u8> = (0..(8 * piece_len as usize))
+            .map(|i| ((i * 17) ^ (i >> 4)) as u8)
+            .collect();
+        let map = piece_map_sized(&body, piece_len);
+
+        // Three shaped mirrors: each takes ~120 ms per 32 KiB piece.
+        // Single-mirror sequential would take ~960 ms; 3-way striping takes ~360-480 ms.
+        let (m1, c1) = concurrent_mirror(body.clone(), 8 * 1024, Some(Duration::from_millis(30)));
+        let (m2, c2) = concurrent_mirror(body.clone(), 8 * 1024, Some(Duration::from_millis(30)));
+        let (m3, c3) = concurrent_mirror(body.clone(), 8 * 1024, Some(Duration::from_millis(30)));
+
+        let single_start = Instant::now();
+        let single_dest = dir.join("single.bin");
+        let single = download_verified(VerifiedDownloadRequest {
+            expected_bytes: Some(body.len() as u64),
+            expected_sha256: Some(hex(&body)),
+            pieces: Some(map.clone()),
+            max_concurrent_mirrors: 1,
+            ..request(
+                vec![MirrorSource::with_priority(m1.url.clone(), 1)],
+                single_dest.clone(),
+                Duration::from_secs(10),
+            )
+        })
+        .unwrap();
+        let single_elapsed = single_start.elapsed();
+        assert_eq!(fs::read(&single_dest).unwrap(), body);
+        assert_eq!(single.bytes, body.len() as u64);
+
+        c1.store(0, Ordering::Relaxed);
+        let striped_start = Instant::now();
+        let striped_dest = dir.join("striped.bin");
+        let striped = download_verified(VerifiedDownloadRequest {
+            expected_bytes: Some(body.len() as u64),
+            expected_sha256: Some(hex(&body)),
+            pieces: Some(map),
+            max_concurrent_mirrors: 3,
+            ..request(
+                vec![
+                    MirrorSource::with_priority(m1.url.clone(), 1),
+                    MirrorSource::with_priority(m2.url.clone(), 1),
+                    MirrorSource::with_priority(m3.url.clone(), 1),
+                ],
+                striped_dest.clone(),
+                Duration::from_secs(10),
+            )
+        })
+        .unwrap();
+        let striped_elapsed = striped_start.elapsed();
+
+        assert_eq!(striped.verification, VerificationLevel::PieceHashes);
+        assert!(striped.repaired_pieces.is_empty());
+        assert_eq!(fs::read(&striped_dest).unwrap(), body);
+        assert!(
+            c1.load(Ordering::Relaxed) > 0
+                && c2.load(Ordering::Relaxed) > 0
+                && c3.load(Ordering::Relaxed) > 0,
+            "all three healthy mirrors should share the striped extents ({}, {}, {})",
+            c1.load(Ordering::Relaxed),
+            c2.load(Ordering::Relaxed),
+            c3.load(Ordering::Relaxed)
+        );
+        assert!(
+            striped_elapsed < single_elapsed,
+            "3-way striping ({striped_elapsed:?}) should beat single mirror ({single_elapsed:?})"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_striping_localizes_and_repairs_corrupt_pieces_and_skips_offline_mirrors() {
+        let dir = temp_dir("stripe-corrupt-offline");
+        let piece_len = 32 * 1024_u64;
+        let body: Vec<u8> = (0..(6 * piece_len as usize))
+            .map(|i| ((i * 29) ^ (i >> 3)) as u8)
+            .collect();
+        let map = piece_map_sized(&body, piece_len);
+
+        // Corrupt every piece on m_bad so whichever piece it grabs during
+        // striping is guaranteed to fail its trusted PieceMap hash.
+        let mut bad_body = body.clone();
+        for p in 0..6 {
+            bad_body[p * piece_len as usize + 5] ^= 0xff;
+        }
+        let (m_bad, _) = concurrent_mirror(bad_body, 16 * 1024, None);
+        let (m_good1, _) = concurrent_mirror(body.clone(), 16 * 1024, None);
+        let (m_good2, _) = concurrent_mirror(body.clone(), 16 * 1024, None);
+
+        let destination = dir.join("repaired.bin");
+        let done = download_verified(VerifiedDownloadRequest {
+            expected_bytes: Some(body.len() as u64),
+            expected_sha256: Some(hex(&body)),
+            pieces: Some(map),
+            max_concurrent_mirrors: 4,
+            ..request(
+                vec![
+                    MirrorSource::with_priority(offline_url(), 1),
+                    MirrorSource::with_priority(m_bad.url.clone(), 1),
+                    MirrorSource::with_priority(m_good1.url.clone(), 2),
+                    MirrorSource::with_priority(m_good2.url.clone(), 2),
+                ],
+                destination.clone(),
+                Duration::from_secs(10),
+            )
+        })
+        .unwrap();
+
+        assert_eq!(done.verification, VerificationLevel::PieceHashes);
+        assert_eq!(done.conservative_restarts, 0);
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        assert_eq!(done.mirrors[0].outcome, MirrorOutcome::Offline);
+        assert_eq!(done.mirrors[1].outcome, MirrorOutcome::Corrupt);
+        assert!(done.mirrors[1].corrupt_observations >= 1);
+        assert!(
+            !done.repaired_pieces.is_empty(),
+            "corrupt mirror's failed piece(s) must be selectively repaired"
+        );
+        assert!(
+            done.mirrors[2..=3]
+                .iter()
+                .any(|m| m.outcome == MirrorOutcome::Repaired),
+            "at least one healthy mirror must be recorded as Repaired: {:?}",
+            done.mirrors
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_final_hash_only_striping_restarts_conservatively_on_corrupt_mirror() {
+        let dir = temp_dir("stripe-final-hash");
+        let body: Vec<u8> = (0..(256 * 1024))
+            .map(|i| ((i * 13) ^ (i >> 2)) as u8)
+            .collect();
+        let mut bad_body = body.clone();
+        for offset in (0..bad_body.len()).step_by(32 * 1024) {
+            bad_body[offset] ^= 0xaa;
+        }
+        let (m_bad, _) = concurrent_mirror(bad_body, 16 * 1024, None);
+        let (m_good, _) = concurrent_mirror(body.clone(), 16 * 1024, None);
+
+        let destination = dir.join("final-only.bin");
+        let done = download_verified(VerifiedDownloadRequest {
+            expected_bytes: Some(body.len() as u64),
+            expected_sha256: Some(hex(&body)),
+            pieces: None,
+            max_concurrent_mirrors: 2,
+            ..request(
+                vec![
+                    MirrorSource::with_priority(m_bad.url.clone(), 1),
+                    MirrorSource::with_priority(m_good.url.clone(), 2),
+                ],
+                destination.clone(),
+                Duration::from_secs(10),
+            )
+        })
+        .unwrap();
+
+        assert_eq!(done.verification, VerificationLevel::FinalHashOnly);
+        assert!(
+            done.repaired_pieces.is_empty(),
+            "FinalHashOnly must never claim piece repair"
+        );
+        assert!(
+            done.conservative_restarts >= 1,
+            "corrupt mirror without PieceMap must trigger conservative whole-file restart"
+        );
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn multi_mirror_signed_contributor_marks_cache_entry_credentialed() {
+        let dir = temp_dir("stripe-signed-provenance");
+        let piece_len = 32 * 1024_u64;
+        let body: Vec<u8> = (0..(4 * piece_len as usize))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let map = piece_map_sized(&body, piece_len);
+        let (m_pub, _) = concurrent_mirror(body.clone(), 16 * 1024, None);
+        let (m_signed, _) = concurrent_mirror(body.clone(), 16 * 1024, None);
+        let mut cache = open_cache(&dir);
+
+        let done = download_verified_cached(
+            VerifiedDownloadRequest {
+                expected_bytes: Some(body.len() as u64),
+                expected_sha256: Some(hex(&body)),
+                pieces: Some(map.clone()),
+                max_concurrent_mirrors: 2,
+                ..request(
+                    vec![
+                        MirrorSource::with_priority(m_pub.url.clone(), 1),
+                        MirrorSource::with_priority(format!("{}?token=secret", m_signed.url), 1),
+                    ],
+                    dir.join("out.bin"),
+                    Duration::from_secs(10),
+                )
+            },
+            &mut cache,
+        )
+        .unwrap();
+
+        assert_eq!(done.source, DeliverySource::Network);
+        let id = fetchpath_cache::ContentId::from_piece_map(&map);
+        let entry = cache.lookup(&id).expect("cached");
+        if done.mirrors[1].bytes_delivered > 0 {
+            assert_eq!(entry.provenance, fetchpath_cache::Provenance::Credentialed);
+            assert!(!entry.is_shareable());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }
