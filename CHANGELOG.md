@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.5.0 candidate, not published)
+## 0.5.0 (28 November 2026)
 
 ### Added
 
