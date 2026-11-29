@@ -4,94 +4,124 @@
 
 # Fetchpath
 
-**One download engine for every frontend, built for people and AI agents.**
+**One download engine. Every way in. Built for people and their AI agents.**
 
-Fetchpath is a free, open source download manager for Windows 11. A single
-background engine owns your downloads; the desktop app, the terminal, your
-browser and AI agents are all just ways in to the same queue. It resumes,
-checks that what arrived is exactly what you asked for, and never overwrites a
-file. It also handles torrents, video and audio, and Hugging Face models.
+Fetchpath is a free, open source download manager for Windows 11. A small
+background engine keeps one queue of downloads. The desktop app, the terminal,
+your browser and your AI agents are all ways in to that same queue. Start a
+download in any of them, watch it in another, close them all, and it keeps
+going.
 
 **[Download Fetchpath](https://github.com/idcesares/fetchpath/releases/latest)**
-(Windows 11, x64), install it, then paste a link into the window.
-This page describes **0.4.1**; the release page lists
-the published versions. See [Installing](#installing) first: Fetchpath isn't
-code-signed. The
-[user guide](docs/user/GUIDE.md) covers everything else.
+(Windows 11, x64). Install it and paste a link into the window. Fetchpath isn't
+code-signed yet, so read [Installing](#installing) first.
 
-## Why it's different
+## One engine, many front doors
 
-| | |
+```mermaid
+flowchart LR
+  D[Desktop app] --> E
+  T[Terminal and CLI] --> E
+  B[Chrome or Edge] --> E
+  W[Web UI on this PC] --> E
+  A[AI agents over MCP] --> E
+  E((Fetchpath engine<br/>one queue, one set of rules)) --> F[Your folders]
+```
+
+Here is what that looks like on an ordinary afternoon:
+
+1. You ask Claude Code for a dataset from Hugging Face. It calls Fetchpath,
+   and because you granted it `D:\Models`, the download starts at once.
+2. The download shows up in the desktop window, with its progress and time
+   left, like any other.
+3. You open a terminal and type `fetchpath pause 3f2a`. The desktop shows it
+   paused. Tomorrow `fetchpath resume 3f2a` picks it up where it stopped.
+4. In Chrome you right-click a link and choose **Send link to Fetchpath**. It
+   joins the same list, under the same rules.
+5. The agent asks for a file outside `D:\Models`, or one over its size limit
+   (1 GiB unless you raise it). That one waits in **Needs attention** until
+   you approve or deny it.
+
+Every frontend is a client, and none of them owns your downloads. That is
+why closing the window, a terminal or an agent session never stops one.
+
+## Start in a minute
+
+**For you, in the desktop.** Install, open Fetchpath from the Start menu,
+press <kbd>Ctrl</kbd>+<kbd>V</kbd> anywhere in the window, then **Add to
+queue**. The [user guide](docs/user/GUIDE.md) takes it from there.
+
+**From a terminal.** Open a new terminal after installing:
+
+```powershell
+fetchpath https://example.com/file.zip     # add it to the queue
+fetchpath                                  # the live terminal view
+```
+
+**For your agent.** Connect the agent apps Fetchpath finds, then give an
+agent a folder:
+
+```powershell
+fetchpath agent-setup add --detected       # Codex, Claude Code, Cursor, VS Code and more
+fetchpath agents grant claude-code D:\Models   # Claude Code connects as claude-code
+fetchpath agents                           # who has access, where, and how much
+```
+
+Restart the agent app and approve Fetchpath's tools when it asks. Connecting
+grants nothing on its own: until you grant a folder, every download the agent
+asks for waits for you. The same controls live in **Settings → Agents and
+rules**. [More on agents](docs/user/CLI.md#ai-agents-mcp).
+
+## What you can give it
+
+| Source | What Fetchpath does |
 |---|---|
-| **One engine, every frontend** | Desktop, terminal UI, command line, browser extension and MCP all talk to the same engine. Start a download in one, watch it in another. Close any of them and it keeps going. |
-| **Agents are first-class** | Claude Code, Codex and other MCP clients download through `fetchpath mcp`, into folders you grant, with everything else waiting for your approval. Agents and people share one list and one set of rules. |
-| **Verified, never trusted** | Paste a publisher's SHA-256 and the file is saved only if it matches. Resumes only when the file is unchanged. Never replaces what is already on disk. |
-| **Honest speed** | Adaptive parallel connections beat single-connection curl, aria2 and wget2 where servers limit each connection (3.2 s against 8.2 s in our fixture), and lose where they don't. We publish both, with settings. [Measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026). |
-| **Small, local stack** | A Rust engine and a Tauri desktop. No model call anywhere in the download path. |
+| **HTTP and HTTPS links** | Adaptive parallel connections, HTTP/2 and HTTP/3 where the server offers them, and resumes that check the file hasn't changed. |
+| **Mirrors and Metalink** | One download from several mirrors, or from a `.meta4` file. With a SHA-256 or the Metalink's hashes, nothing is saved until it matches. |
+| **FTP, FTPS and SFTP** | FTPS checks the server certificate, SFTP uses your `known_hosts`. Passwords come from a hidden prompt, never a link. |
+| **Torrents and magnets** | Magnets, `.torrent` links and files, in the same list. Uploading stays off until you choose it. |
+| **Video and audio pages** | Pick a quality and save it, using `yt-dlp` and `ffmpeg`, which Fetchpath fetches from their official releases and checks. |
+| **Hugging Face models and datasets** | Every file from one pinned commit, checked against the checksums the Hub states. Public repositories. |
+| **A batch file** | One link per line, now or at a set time. |
 
-## What it does
+## Promises it keeps
 
-- **One list for everything.** Queue a single link or a whole batch, start
-  downloads now or at a set time, and search and filter what you have.
-- **Pause and resume.** A paused download carries on from where it stopped,
-  even after a restart. If the file changed on the website in the meantime,
-  Fetchpath starts again rather than joining two different files.
-- **Never overwrites.** A file that's already there is never replaced.
-- **Torrents and magnets.** Add a magnet, a `.torrent` link or a local
-  `.torrent` file to the same list. Fetchpath picks a new folder in your
-  Downloads folder. Peers can see your IP address; uploading is off until
-  you choose it. See [torrents](docs/user/GUIDE.md#torrents-and-magnets).
-- **Honest progress.** Percent and time left appear only when the website says
-  how big the file is. Otherwise you see how much has arrived, not a guess.
-- **Checksums.** Paste a publisher's SHA-256 and Fetchpath saves the file only
-  if it matches. Every finished download shows the SHA-256 of what arrived.
-- **Downloaded once, reused.** A file that matched its checksum is kept in a
-  bounded cache, so the same file again comes from this computer, checked
-  again, without the network.
-- **Models and datasets from Hugging Face.** Paste a repository link and
-  every file comes from one pinned commit, checked against the checksums
-  Hugging Face states. Public repositories only for now.
-- **Your own computers help each other.** Pair two PCs on the same network
-  and a download with a checksum is taken from the other one first. Sharing
-  is off until you turn it on.
-- **Video and audio.** Choose a quality and save it, using `yt-dlp` and
-  `ffmpeg`. Fetchpath sets both up for you from their official releases and
-  checks them first.
-- **From your browser.** Right-click a link in Chrome or Edge and choose
-  **Send link to Fetchpath**. Downloads that need you to be signed in keep
-  working.
-- **Your list in a browser.** Turn on the web UI and open the same list at
-  `fetchpath.localhost`, on this computer only: add, pause, resume, cancel,
-  retry and remove downloads, while approvals and settings stay in the
-  desktop. See [the guide](docs/user/GUIDE.md#your-downloads-in-a-browser).
-- **Keyboard and screen reader friendly.** Every control has a name, and
-  everything can be done from the keyboard.
-- **Downloads keep going.** A background engine keeps the one list, so
-  closing the window or a terminal never stops a download, and every way in
-  sees the same list. Closing the window hides it in the tray by default, and
-  quitting the desktop from the tray menu leaves active downloads running. The
-  tray belongs to the desktop client; the engine works without it and stops by
-  itself about a minute after the last download ends, unless **Always on**
-  or LAN sharing keeps it running. Always on also starts it when you sign in. See the
-  [background controls](docs/user/GUIDE.md#pause-resume-and-restarts).
-- **A command line and an interactive terminal.** `fetchpath download LINK`
-  for scripts, the whole queue from the command line, and `fetchpath` on its
-  own for a live terminal view with themes, keys and aliases of your own.
+- **It never overwrites a file.** If the name is taken, it stops and asks.
+- **It checks what arrived.** Paste a publisher's SHA-256 and the file is
+  saved only if it matches. Every finished download shows the SHA-256 of what
+  arrived. That hash proves which bytes you have, not who published them.
+- **Progress is honest.** Percent and time left appear only when the server
+  states the size. Otherwise you see how much has arrived, not a guess.
+- **Agents get only what you grant.** Folders, size and hourly limits per
+  agent. Agents can't use passwords or cookies, replace files or change
+  settings. No model call runs anywhere in the download path.
+- **Sharing is off until you turn it on.** That covers uploading torrents,
+  pairing your own PCs, public links to your files and the web UI.
+- **Speed claims come with numbers.** Fetchpath beats single-connection curl,
+  aria2 and wget2 where servers limit each connection (3.2 s against 8.2 s in
+  our fixture) and loses where they don't. Both results are
+  [published, with settings](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026).
+
+## And also
+
+- **Pause, resume, restart.** A paused download carries on after a reboot.
+  Priority, rate limit and a start time can be set per download.
 - **Rules.** Send downloads to a folder, pick a video quality or require a
-  checksum by site, file type or size.
-- **AI agents, on your terms.** Agents such as Claude Code can download
-  through `fetchpath mcp` into the folders you grant; anything else waits for
-  you to approve it. Setup can connect Codex and Claude Code, with no access
-  granted automatically. Optional automatic mode relaxes limits inside the
-  folders you grant. See [CLI.md](docs/user/CLI.md#ai-agents-mcp).
-- **Choose what to install.** Full includes the desktop, terminal, agent
-  support, browser integration and torrent helper; Custom lets you choose.
-  The desktop, terminal and extension share the new Fetchpath appearance.
+  checksum by site, file type or size, however the download was added.
+- **A cache you can trust.** A file that matched its checksum is reused from
+  this computer next time, checked again.
+- **Your PCs help each other.** Pair two computers on your network and a
+  download with a checksum comes from the other one first.
+- **Share a file by link.** Single-use links through a tunnel you run, or
+  through [your own relay on a VPS](docs/user/RELAY.md). The key stays in the
+  link, never on the server.
+- **Keyboard and screen reader friendly.** Every control has a name, and
+  everything works from the keyboard.
 
 ## Requirements
 
-Microsoft-serviced Windows 11 releases on a 64-bit Intel or AMD PC. ARM-based PCs aren't supported in
-0.4.1.
+A Microsoft-serviced Windows 11 release on a 64-bit Intel or AMD PC. ARM PCs
+aren't supported yet.
 
 ## Installing
 
@@ -101,39 +131,41 @@ using it lawfully and checking whether its sources and files are safe. Its
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, at your option,
 sets the terms for using Fetchpath.
 
-For 0.4.1, download `Fetchpath_0.4.1_x64-setup.exe` and `SHA256SUMS.txt` from the
-[release page](https://github.com/idcesares/fetchpath/releases/latest), check one against the other, and run the installer. It installs just for
-you and doesn't need administrator rights. Then open Fetchpath from the Start
-menu. The [user guide](docs/user/GUIDE.md#install) walks through each step.
+From the [release page](https://github.com/idcesares/fetchpath/releases/latest),
+download the installer (`Fetchpath_<version>_x64-setup.exe`) and
+`SHA256SUMS.txt`, check one against the other, and run the installer. It
+installs just for you, without administrator rights. **Full** gives you the
+desktop, terminal, agent support, browser integration and torrent helper;
+**Custom** lets you choose. The [user guide](docs/user/GUIDE.md#install) walks
+through each step.
 
-Fetchpath isn't code-signed, so **Windows SmartScreen warns when you run
-the installer**. Once the checksum matches, choose **More info → Run anyway**.
+Fetchpath isn't code-signed, so **Windows SmartScreen warns when you run the
+installer**. Once the checksum matches, choose **More info → Run anyway**.
 Where **Smart App Control** is on, Windows blocks unsigned programs outright
-and the unsigned installer can't be run; see the [user guide](docs/user/GUIDE.md#install).
+and the installer can't run; see the [user guide](docs/user/GUIDE.md#install).
+
+Coming from 0.4.x? The first start of 0.5.0 moves your queue into a new
+format that 0.4.x can't read. Keep a copy of the data folder if you may go
+back ([changelog](CHANGELOG.md)).
 
 ## Limitations
 
-- File links use HTTP and HTTPS. HTTP/2 is used where the server offers it.
-  HTTP/3, FTP and SFTP aren't available in the app yet.
+- Not code-signed, and x64 only.
 - Video and audio can't be paused, and no particular website is promised to
   work; that depends on `yt-dlp`.
 - The browser extension is added in developer mode for now. Firefox isn't
   supported yet.
 - Torrents have no pause, individual file selection or seeding after completion.
-- Always on starts after Windows sign-in; it is not a service. The web UI
-  is reachable from this computer only; there is no remote hub or remote
-  control in 0.4.1.
+- Hugging Face downloads use pinned HTTP; the Hub's live Xet format isn't read yet.
+- Always on starts after Windows sign-in; it is not a service. The web UI is
+  reachable from this computer only.
+- The share relay hasn't yet been tested on a real VPS with a phone on mobile data.
 - Fetchpath doesn't claim to download faster than your browser does.
-- Not code-signed, and x64 only.
 
-[Development speed measurements](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026) compare the full engine with curl, aria2, wget2 and Chrome, including settings, connection counts and verification time. They are local fixture results; the published installer and Internet performance are not promised by them.
-
-See the [changelog](CHANGELOG.md) for changes since 0.1.0 and the
-[release candidate record](docs/development/RELEASE-CANDIDATE.md) for the
-release verdict. Claude Code connection setup is checked; its current
-model-driven download test remains deferred. Guest sign-out/sign-in recovery
-was checked. A physical reboot remains untested. Sudden power loss will not
-be run; that limit is accepted and is not a demonstrated proof.
+The speed comparisons are local fixture results, not a promise for the
+installer or the Internet. The [changelog](CHANGELOG.md) lists changes since
+0.1.0, and the [release record](docs/development/RELEASE-CANDIDATE.md) has what
+was checked for each release and what wasn't.
 
 ## Licence
 
