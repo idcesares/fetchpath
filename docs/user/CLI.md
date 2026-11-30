@@ -3,6 +3,18 @@
 The installer adds `fetchpath` to your PATH. Open a **new** terminal after
 installing so it's found.
 
+Three commands cover most days:
+
+```powershell
+fetchpath https://example.com/file.zip   # add a link to the queue
+fetchpath                                # watch and steer it live
+fetchpath status                         # one line: engine and queue
+```
+
+The window, the browser extension and any connected agent see the same
+queue, so a download added here shows there, and the other way round. The
+full list of commands:
+
 ```powershell
 fetchpath [--plain]                      # the interactive terminal
 fetchpath LINK [OPTIONS]                 # shorthand for `fetchpath add LINK`
