@@ -97,10 +97,9 @@ rules**. [More on agents](docs/user/CLI.md#ai-agents-mcp).
   settings. No model call runs anywhere in the download path.
 - **Sharing is off until you turn it on.** That covers uploading torrents,
   pairing your own PCs, public links to your files and the web UI.
-- **Speed claims come with numbers.** Fetchpath beats single-connection curl,
-  aria2 and wget2 where servers limit each connection (3.2 s against 8.2 s in
-  our fixture) and loses where they don't. Both results are
-  [published, with settings](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-087-30-september-2026).
+- **Speed claims come with numbers.** In our loopback test with a per-connection
+  limit, Fetchpath took 2.9 s against curl's 8.3 s. Curl was faster on all three
+  files in our Internet test. [Measurements and settings](docs/development/ADAPTIVE-HTTP.md#tool-comparisons-fp-163-29-november-2026).
 
 ## And also
 
@@ -162,8 +161,7 @@ back ([changelog](CHANGELOG.md)).
 - The share relay hasn't yet been tested on a real VPS with a phone on mobile data.
 - Fetchpath doesn't claim to download faster than your browser does.
 
-The speed comparisons are local fixture results, not a promise for the
-installer or the Internet. The [changelog](CHANGELOG.md) lists changes since
+The speed comparisons cover loopback fixtures and three Internet downloads on one connection. The [changelog](CHANGELOG.md) lists changes since
 0.1.0, and the [release record](docs/development/RELEASE-CANDIDATE.md) has what
 was checked for each release and what wasn't.
 
