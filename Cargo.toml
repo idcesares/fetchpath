@@ -12,7 +12,7 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "al
 getrandom = "0.3.4"
 hkdf = "0.13.0"
 hmac = "0.13.0"
-qrcode = { version = "=0.14.1", default-features = false }
+qrcode = { version = "=0.15.0", default-features = false }
 schemars = "1.2.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"
