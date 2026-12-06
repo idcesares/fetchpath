@@ -16,6 +16,37 @@ going.
 (Windows 11, x64). Install it and paste a link into the window. Fetchpath isn't
 code-signed yet, so read [Installing](#installing) first.
 
+![Fetchpath desktop queue with an active, a paused, and a completed download](docs/assets/desktop-queue.webp)
+
+*Desktop queue with sample downloads.*
+
+## Start in a minute
+
+**For you, in the desktop.** Install, open Fetchpath from the Start menu,
+press <kbd>Ctrl</kbd>+<kbd>V</kbd> anywhere in the window, then **Add to
+queue**. The [user guide](docs/user/GUIDE.md) takes it from there.
+
+**From a terminal.** Open a new terminal after installing:
+
+```powershell
+fetchpath https://example.com/file.zip     # add it to the queue
+fetchpath                                  # the live terminal view
+```
+
+**For your agent.** Connect the agent apps Fetchpath finds, then give an
+agent a folder:
+
+```powershell
+fetchpath agent-setup add --detected       # Codex, Claude Code, Cursor, VS Code and more
+fetchpath agents grant claude-code D:\Models   # Claude Code connects as claude-code
+fetchpath agents                           # who has access, where, and how much
+```
+
+Restart the agent app and approve Fetchpath's tools when it asks. Connecting
+grants nothing on its own: until you grant a folder, every download the agent
+asks for waits for you. The same controls live in **Settings → Agents and
+rules**. [More on agents](docs/user/CLI.md#ai-agents-mcp).
+
 ## One engine, many front doors
 
 ```mermaid
@@ -44,33 +75,6 @@ Here is what that looks like on an ordinary afternoon:
 
 Every frontend is a client, and none of them owns your downloads. That is
 why closing the window, a terminal or an agent session never stops one.
-
-## Start in a minute
-
-**For you, in the desktop.** Install, open Fetchpath from the Start menu,
-press <kbd>Ctrl</kbd>+<kbd>V</kbd> anywhere in the window, then **Add to
-queue**. The [user guide](docs/user/GUIDE.md) takes it from there.
-
-**From a terminal.** Open a new terminal after installing:
-
-```powershell
-fetchpath https://example.com/file.zip     # add it to the queue
-fetchpath                                  # the live terminal view
-```
-
-**For your agent.** Connect the agent apps Fetchpath finds, then give an
-agent a folder:
-
-```powershell
-fetchpath agent-setup add --detected       # Codex, Claude Code, Cursor, VS Code and more
-fetchpath agents grant claude-code D:\Models   # Claude Code connects as claude-code
-fetchpath agents                           # who has access, where, and how much
-```
-
-Restart the agent app and approve Fetchpath's tools when it asks. Connecting
-grants nothing on its own: until you grant a folder, every download the agent
-asks for waits for you. The same controls live in **Settings → Agents and
-rules**. [More on agents](docs/user/CLI.md#ai-agents-mcp).
 
 ## What you can give it
 
