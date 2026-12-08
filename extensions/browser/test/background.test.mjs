@@ -193,6 +193,31 @@ test("sending a video element falls back to its page when the source is a stream
   assert.equal(app.nativeRequests[0].url, page.url);
 });
 
+test("sending an image element sends its image URL and falls back to the page for non-HTTP sources", async () => {
+  const app = automaticHarness();
+  const page = { url: "https://images.example.test/gallery" };
+  await app.menu(
+    { menuItemId: "fetchpath-send-image", srcUrl: "https://cdn.example.test/media/doodle?format=webp" },
+    page,
+  );
+  assert.equal(app.nativeRequests.at(-1).url, "https://cdn.example.test/media/doodle?format=webp");
+  assert.equal(app.nativeRequests.at(-1).suggested_filename, "doodle.webp");
+
+  await app.menu(
+    { menuItemId: "fetchpath-send-image", srcUrl: "data:image/png;base64,AAAA" },
+    page,
+  );
+  assert.equal(app.nativeRequests.at(-1).url, page.url);
+});
+
+test("sending a raw code page preserves its source filename", async () => {
+  const app = automaticHarness();
+  const tab = { url: "https://raw.githubusercontent.com/org/repo/main/src/main.rs", title: "" };
+  await app.menu({ menuItemId: "fetchpath-send-page" }, tab);
+  assert.equal(app.nativeRequests.at(-1).url, tab.url);
+  assert.equal(app.nativeRequests.at(-1).suggested_filename, "main.rs");
+});
+
 test("the page menu names an extensionless page from its title; link and media sends keep the URL's name", async () => {
   const app = automaticHarness();
   const tab = { url: "https://www.linkedin.com/in/alcinei-oliveira-42781750/", title: "Alcinei Oliveira" };
@@ -414,10 +439,10 @@ test("popup send_link works without site permission, startup sweeps legacy pendi
   assert.equal(nativeRequests.length, 1);
   assert.deepEqual(Array.from(nativeRequests[0].cookies), []);
 
-  // Turning off automatic capture revokes broad wildcard permissions.
+  // Turning off automatic capture revokes the optional downloads permission.
   await sendMessage({ type: "set_auto_capture", enabled: false, claimPending: true });
   assert.equal(localState.autoCapture, false);
   assert.equal(removedPermissions.length, 1);
   assert.deepEqual(Array.from(removedPermissions[0].permissions), ["downloads"]);
-  assert.deepEqual(Array.from(removedPermissions[0].origins), ["http://*/*", "https://*/*"]);
+  assert.equal(removedPermissions[0].origins, undefined);
 });

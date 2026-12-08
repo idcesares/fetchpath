@@ -11,6 +11,7 @@ import {
   formatDuration,
   joinPath,
   redactedSource,
+  resolveSuggestedFilename,
   sanitizeFilename,
   siblingDestination,
   suggestedFilename,
@@ -52,6 +53,14 @@ interface PageImageView {
   contentType: string | null;
 }
 
+interface LinkInspectionView {
+  kind: "file" | "media_page" | "web_page" | "unknown";
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  resumable: boolean;
+}
+
 export interface ComposerContext {
   engine: EngineApi;
   dialogs: DialogManager;
@@ -86,10 +95,13 @@ const MEDIA_HOSTS = [
   "mixcloud.com", "nicovideo.jp", "archive.org",
 ];
 const FILE_EXTENSIONS = new Set([
-  "7z", "aab", "apk", "appx", "bin", "bz2", "cab", "csv", "deb", "dmg", "doc", "docx", "epub", "exe", "flac",
-  "gz", "img", "iso", "jar", "json", "m4a", "mkv", "mobi", "mov", "mp3", "mp4", "msi", "msix", "ogg", "pdf",
-  "pkg", "ppt", "pptx", "rar", "rpm", "svg", "tar", "tgz", "txt", "wav", "webm", "xls", "xlsx",
-  "xml", "xz", "zip", "zst", "png", "jpg", "jpeg", "gif", "webp",
+  "7z", "aab", "apk", "appx", "avif", "bat", "bin", "bmp", "bz2", "c", "cab", "cc", "cfg", "cjs", "ckpt", "conf",
+  "cpp", "cs", "css", "csv", "deb", "diff", "dmg", "doc", "docx", "epub", "exe", "flac", "gguf", "gif", "go", "gz",
+  "h", "heic", "heif", "hpp", "htm", "html", "ico", "img", "ini", "iso", "jar", "java", "jpeg", "jpg", "js", "json",
+  "jsx", "log", "m4a", "md", "mjs", "mkv", "mobi", "mov", "mp3", "mp4", "msi", "msix", "ogg", "onnx", "parquet",
+  "patch", "pdf", "php", "pkg", "png", "ppt", "pptx", "ps1", "pt", "pth", "py", "rar", "rb", "rpm", "rs",
+  "safetensors", "scss", "sh", "sql", "svg", "tar", "tgz", "tif", "tiff", "toml", "ts", "tsx", "txt", "wasm", "wav",
+  "webm", "webp", "xls", "xlsx", "xml", "xz", "yaml", "yml", "zip", "zst",
 ]);
 
 type LinkKind = "file" | "media" | "torrent" | "unknown";
@@ -607,10 +619,6 @@ export function createComposer(ctx: ComposerContext): Composer {
       return;
     }
     const kind = classifyLink(url);
-    if (kind === "file") {
-      setKind("file");
-      return;
-    }
     if (kind === "torrent") {
       setKind("torrent");
       return;
@@ -623,16 +631,55 @@ export function createComposer(ctx: ComposerContext): Composer {
         await resolvePageImage(url);
         return;
       }
-    } else if (!ready) {
+      const inspection = await inspectMedia(url, true);
+      if (!inspection) {
+        await resolvePageImage(url);
+        return;
+      }
+      setKind("media");
+      applyInspection(url, inspection);
       return;
     }
+
+    // Automatically inspect HTTP(S) link headers so file type, format, and
+    // server-supplied filename are detected without manual selection.
+    const linkInfo = /^https?:\/\//i.test(url)
+      ? await invoke<LinkInspectionView>("inspect_link", { url }).catch(() => null)
+      : null;
+    if (parseUrls()[0] !== url) return;
+
+    if (linkInfo?.kind === "media_page") {
+      setKind("media");
+      if (ready) {
+        const inspection = await inspectMedia(url, true);
+        if (inspection) applyInspection(url, inspection);
+      }
+      return;
+    }
+
+    if (linkInfo) {
+      setKind("file");
+      const resolvedName = resolveSuggestedFilename(url, linkInfo.fileName, linkInfo.contentType);
+      if (destinationIsSuggested && resolvedName) {
+        destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), resolvedName);
+      }
+      const parts: string[] = [];
+      if (linkInfo.contentType) parts.push(linkInfo.contentType);
+      if (linkInfo.sizeBytes != null) parts.push(formatBytes(linkInfo.sizeBytes));
+      if (parts.length) {
+        showNotice(`Detected ${parts.join(" · ")}.`);
+      }
+      renderPreview();
+      // For direct files (images, raw code, archives, PDFs, etc.), stop here
+      // without invoking yt-dlp. For HTML pages, quietly check for embedded media.
+      if (linkInfo.kind === "file" || kind === "file" || !ready) return;
+    } else if (kind === "file" || !ready) {
+      if (kind === "file") setKind("file");
+      return;
+    }
+
     const inspection = await inspectMedia(url, true);
-    if (!inspection) {
-      // When yt-dlp finds no video/audio on a social/media post (for instance a
-      // photo post on X), fall back to resolving a public page image.
-      if (kind === "media") await resolvePageImage(url);
-      return;
-    }
+    if (!inspection) return;
     setKind("media");
     applyInspection(url, inspection);
   }

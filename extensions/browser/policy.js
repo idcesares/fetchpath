@@ -98,6 +98,12 @@
     return safe;
   }
 
+  const QUERY_FORMAT_EXTENSIONS = new Set([
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "tif", "tiff",
+    "mp4", "webm", "mkv", "mov", "mp3", "m4a", "ogg", "wav", "flac",
+    "pdf", "zip", "gz", "tar", "7z", "txt", "json", "xml", "csv", "html", "md",
+  ]);
+
   function suggestedFilename(rawUrl) {
     const url = parseHttpUrl(rawUrl);
     const candidate = url?.pathname.split("/").filter(Boolean).at(-1) ?? "download.bin";
@@ -107,7 +113,14 @@
     } catch {
       // Keep the encoded segment when it is not valid percent-encoding.
     }
-    return sanitizeFilename(decoded, "download.bin");
+    let name = sanitizeFilename(decoded, "download.bin");
+    if (url && !/[^.]\.[A-Za-z0-9]{1,10}$/.test(name)) {
+      const hint = (url.searchParams.get("format") ?? url.searchParams.get("fm") ?? "").trim().toLowerCase();
+      if (QUERY_FORMAT_EXTENSIONS.has(hint)) {
+        name = sanitizeFilename(`${name}.${hint}`, "download.bin");
+      }
+    }
+    return name;
   }
 
   function cleanPiece(text, maxChars) {

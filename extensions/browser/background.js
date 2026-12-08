@@ -7,6 +7,7 @@ const policy = globalThis.FetchpathPolicy;
 const HOST_NAME = "com.fetchpath.browser";
 const SCHEMA_VERSION = 1;
 const MENU_SEND_LINK = "fetchpath-send-link";
+const MENU_SEND_IMAGE = "fetchpath-send-image";
 const MENU_SEND_PAGE = "fetchpath-send-page";
 const MENU_SEND_MEDIA = "fetchpath-send-media";
 const MENU_EXCLUDE_SITE = "fetchpath-exclude-site";
@@ -14,7 +15,6 @@ const MENU_INCLUDE_SITE = "fetchpath-include-site";
 const PENDING_TTL_MS = 120000;
 const AUTO_CAPTURE_PERMISSIONS = {
   permissions: ["downloads"],
-  origins: ["http://*/*", "https://*/*"],
 };
 
 async function readState() {
@@ -50,8 +50,7 @@ async function setAutoCapture(enabled) {
   if (value) {
     await watchDownloads();
   } else if (typeof browserApi.permissions?.remove === "function") {
-    // Revoke the broad wildcard host access granted for automatic capture so
-    // per-site cookie sharing remains explicit and revocable.
+    // Revoke the optional downloads permission when automatic capture is turned off.
     await browserApi.permissions.remove(AUTO_CAPTURE_PERMISSIONS).catch(() => false);
   }
   return { autoCapture: value };
@@ -341,19 +340,31 @@ function createMenus() {
       ignoreLastError,
     );
     browserApi.contextMenus.create(
+      { id: MENU_SEND_IMAGE, title: "Send image to Fetchpath", contexts: ["image"] },
+      ignoreLastError,
+    );
+    browserApi.contextMenus.create(
       { id: MENU_SEND_MEDIA, title: "Send this video to Fetchpath", contexts: ["video", "audio"] },
       ignoreLastError,
     );
     browserApi.contextMenus.create(
-      { id: MENU_SEND_PAGE, title: "Send this page to Fetchpath", contexts: ["page"] },
+      { id: MENU_SEND_PAGE, title: "Send this page to Fetchpath", contexts: ["page", "frame", "selection"] },
       ignoreLastError,
     );
     browserApi.contextMenus.create(
-      { id: MENU_EXCLUDE_SITE, title: "Exclude this site from Fetchpath", contexts: ["page"] },
+      {
+        id: MENU_EXCLUDE_SITE,
+        title: "Block Fetchpath on this website",
+        contexts: ["page", "frame", "image", "link", "video", "audio", "selection"],
+      },
       ignoreLastError,
     );
     browserApi.contextMenus.create(
-      { id: MENU_INCLUDE_SITE, title: "Allow this site in Fetchpath", contexts: ["page"] },
+      {
+        id: MENU_INCLUDE_SITE,
+        title: "Allow Fetchpath on this website",
+        contexts: ["page", "frame", "image", "link", "video", "audio", "selection"],
+      },
       ignoreLastError,
     );
   };
@@ -419,27 +430,32 @@ void watchDownloads();
 browserApi.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === MENU_SEND_LINK && info.linkUrl) {
     void sendLink(info.linkUrl, tab).catch(() => {});
+  } else if (info.menuItemId === MENU_SEND_IMAGE) {
+    const source = policy.parseHttpUrl(info.srcUrl ?? "") ? info.srcUrl : tab?.url;
+    if (source) void sendLink(source, tab).catch(() => {});
   } else if (info.menuItemId === MENU_SEND_MEDIA) {
     // A video element's source is often a blob: stream the page builds; the
     // page itself is what Fetchpath's media engine understands.
     const source = policy.parseHttpUrl(info.srcUrl ?? "") ? info.srcUrl : tab?.url;
     if (source) void sendLink(source, tab).catch(() => {});
-  } else if (info.menuItemId === MENU_SEND_PAGE && tab?.url) {
-    void sendLink(tab.url, tab, { pageTitle: tab.title ?? "" }).catch(() => {});
-  } else if (info.menuItemId === MENU_EXCLUDE_SITE && tab?.url) {
-    void setOriginExcluded(tab.url, true).catch(() => {});
-  } else if (info.menuItemId === MENU_INCLUDE_SITE && tab?.url) {
-    void setOriginExcluded(tab.url, false).catch(() => {});
+  } else if (info.menuItemId === MENU_SEND_PAGE) {
+    const source = policy.parseHttpUrl(info.frameUrl ?? "") ? info.frameUrl : tab?.url;
+    if (source) {
+      const isFrame = source !== tab?.url;
+      void sendLink(source, tab, isFrame ? {} : { pageTitle: tab?.title ?? "" }).catch(() => {});
+    }
+  } else if (info.menuItemId === MENU_EXCLUDE_SITE) {
+    const siteUrl = tab?.url || info.pageUrl || info.frameUrl;
+    if (siteUrl) void setOriginExcluded(siteUrl, true).catch(() => {});
+  } else if (info.menuItemId === MENU_INCLUDE_SITE) {
+    const siteUrl = tab?.url || info.pageUrl || info.frameUrl;
+    if (siteUrl) void setOriginExcluded(siteUrl, false).catch(() => {});
   }
 });
 
 async function autoCaptureGranted(permissions) {
   const grantedPerms = Array.isArray(permissions?.permissions) ? permissions.permissions : [];
-  const grantedOrigins = Array.isArray(permissions?.origins) ? permissions.origins : [];
-  const relevant =
-    grantedPerms.includes("downloads") ||
-    grantedOrigins.some((pattern) => pattern === "http://*/*" || pattern === "https://*/*" || pattern === "<all_urls>");
-  if (!relevant) return false;
+  if (!grantedPerms.includes("downloads")) return false;
   return Boolean(await browserApi.permissions.contains(AUTO_CAPTURE_PERMISSIONS).catch(() => false));
 }
 
