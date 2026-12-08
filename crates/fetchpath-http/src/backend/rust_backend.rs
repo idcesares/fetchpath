@@ -47,6 +47,51 @@ const MAX_IDLE_H1_PER_ORIGIN: usize = 16;
 const MAX_POOL_ORIGINS: usize = 64;
 const MAX_REDIRECT_DRAIN_BYTES: usize = 64 * 1024;
 const DECOMPRESS_CHUNK_BYTES: usize = 32 * 1024;
+/// Fixed HTTP/2 flow-control window bounds for `hyper`/`h2` (FP-164).
+///
+/// In `hyper` 1.x, calling `initial_connection_window_size` or
+/// `initial_stream_window_size` disables `adaptive_window` (and `adaptive_window`
+/// alone starts at 64 KiB and ramps over many RTTs). Because `hyper`'s spawned
+/// `conn.await` driver can buffer incoming DATA frames in `h2`'s `pending_recv`
+/// up to the advertised window even while the lane task is backpressured, we
+/// cap the advertised windows to at most half of `max_buffered_bytes` across
+/// the active H2 connection budget (multiplexed: up to 16 MiB conn / 8 MiB
+/// stream; independent sockets: divided by `max_concurrency`, capped at 4 MiB).
+const H2_SPEC_MIN_WINDOW_BYTES: u32 = 65_535;
+const H2_MAX_MULTIPLEX_CONNECTION_WINDOW_BYTES: u32 = 16 * 1024 * 1024;
+const H2_MAX_MULTIPLEX_STREAM_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
+const H2_MAX_INDEPENDENT_WINDOW_BYTES: u32 = 4 * 1024 * 1024;
+const H1_MIN_BUF_BYTES: usize = 64 * 1024;
+const H1_MAX_BUF_BYTES: usize = 256 * 1024;
+
+fn h2_window_sizes(
+    max_buffered_bytes: usize,
+    max_concurrency: usize,
+    use_multiplex: bool,
+) -> (u32, u32) {
+    let half_budget = max_buffered_bytes / 2;
+    if use_multiplex {
+        let conn = half_budget.clamp(
+            H2_SPEC_MIN_WINDOW_BYTES as usize,
+            H2_MAX_MULTIPLEX_CONNECTION_WINDOW_BYTES as usize,
+        ) as u32;
+        let stream = (conn / 2).clamp(
+            H2_SPEC_MIN_WINDOW_BYTES,
+            H2_MAX_MULTIPLEX_STREAM_WINDOW_BYTES,
+        );
+        (conn, stream)
+    } else {
+        let per_conn = (half_budget / max_concurrency.max(1)).clamp(
+            H2_SPEC_MIN_WINDOW_BYTES as usize,
+            H2_MAX_INDEPENDENT_WINDOW_BYTES as usize,
+        ) as u32;
+        (per_conn, per_conn)
+    }
+}
+
+fn h1_max_buf_size(receive_buffer_bytes: usize) -> usize {
+    receive_buffer_bytes.clamp(H1_MIN_BUF_BYTES, H1_MAX_BUF_BYTES)
+}
 
 static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -765,6 +810,10 @@ impl<H: BackendLaneHandler> RustSession<H> {
     }
 }
 
+fn lane_channel_permits(receive_buffer_bytes: usize) -> usize {
+    (receive_buffer_bytes / 16_384).clamp(8, 64)
+}
+
 impl<H: BackendLaneHandler> HttpBackendSession<H> for RustSession<H> {
     fn add_lane(
         &mut self,
@@ -776,7 +825,7 @@ impl<H: BackendLaneHandler> HttpBackendSession<H> for RustSession<H> {
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let tx = self.event_tx.clone();
         let pool = Arc::clone(&self.pool);
-        let permits = (request.receive_buffer_bytes / 16_384).clamp(4, 64);
+        let permits = lane_channel_permits(request.receive_buffer_bytes);
         let sem = Arc::new(Semaphore::new(permits));
         let task = rt.spawn(async move {
             run_lane(id, request, pool, sem, tx, cancel_rx).await;
@@ -1292,6 +1341,10 @@ fn process_response_head(
 ) -> Result<Vec<String>, LaneFail> {
     if origin.scheme == "https"
         && protocol != Protocol::Http3
+        && !matches!(
+            pool.h3_hint(origin),
+            Some(H3Hint::Blocked { .. } | H3Hint::RaceLost { .. })
+        )
         && let Some(alt) = headers
             .get("alt-svc")
             .and_then(|v| v.to_str().ok())
@@ -1406,25 +1459,29 @@ async fn finish_hyper_body(
         return Ok(true);
     }
 
-    while let Some(frame) = body.frame().await {
+    loop {
+        // Acquire a channel permit before polling the next body frame so
+        // backpressure stops calling `Incoming::poll_frame` (which releases
+        // `h2` stream flow-control capacity immediately on yield).
+        let permit = Arc::clone(sem)
+            .acquire_owned()
+            .await
+            .map_err(|_| BackendError::WriteAborted)?;
+        let Some(frame) = body.frame().await else {
+            break;
+        };
         let frame = frame.map_err(|e| BackendError::Transport(e.to_string()))?;
         if let Ok(data) = frame.into_data()
             && !data.is_empty()
-        {
-            let permit = Arc::clone(sem)
-                .acquire_owned()
-                .await
-                .map_err(|_| BackendError::WriteAborted)?;
-            if tx
+            && tx
                 .send(LaneEvent::Data {
                     id,
                     chunk: data,
                     _permit: permit,
                 })
                 .is_err()
-            {
-                return Err(BackendError::WriteAborted);
-            }
+        {
+            return Err(BackendError::WriteAborted);
         }
     }
     Ok(true)
@@ -1904,7 +1961,12 @@ async fn acquire_connection(
     // Cleartext HTTP/1.1 or h2c prior knowledge.
     let stream = connect_happy_eyeballs(&origin.host, origin.port).await?;
     if origin.h2c {
-        let pooled = PooledH2::new(handshake_h2(stream).await?);
+        let (conn_win, stream_win) = h2_window_sizes(
+            request.max_buffered_bytes,
+            request.max_concurrency,
+            use_multiplex,
+        );
+        let pooled = PooledH2::new(handshake_h2(stream, conn_win, stream_win).await?);
         if use_multiplex && can_reuse {
             pool.put_h2_shared(pool.current_gen(), origin.clone(), pooled.clone());
         }
@@ -1914,7 +1976,7 @@ async fn acquire_connection(
             fallback_reason: None,
         })
     } else {
-        let sender = handshake_h1(stream).await?;
+        let sender = handshake_h1(stream, request.receive_buffer_bytes).await?;
         Ok(AcquiredConn {
             conn: TransportConn::H1 {
                 sender,
@@ -2144,13 +2206,18 @@ where
 
     let negotiated_h2 = tls_stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
     if negotiated_h2 {
-        let pooled = PooledH2::new(handshake_h2(tls_stream).await?);
+        let (conn_win, stream_win) = h2_window_sizes(
+            request.max_buffered_bytes,
+            request.max_concurrency,
+            use_multiplex,
+        );
+        let pooled = PooledH2::new(handshake_h2(tls_stream, conn_win, stream_win).await?);
         if use_multiplex && !request.forbid_reuse && !pool.tainted.load(Ordering::Acquire) {
             pool.put_h2_shared(pool.current_gen(), origin.clone(), pooled.clone());
         }
         Ok(TransportConn::H2 { pooled })
     } else {
-        let sender = handshake_h1(tls_stream).await?;
+        let sender = handshake_h1(tls_stream, request.receive_buffer_bytes).await?;
         Ok(TransportConn::H1 {
             sender,
             proxy_http: false,
@@ -2335,12 +2402,14 @@ async fn connect_happy_eyeballs(host: &str, port: u16) -> Result<TcpStream, Back
 
 async fn handshake_h1<S>(
     stream: S,
+    receive_buffer_bytes: usize,
 ) -> Result<hyper::client::conn::http1::SendRequest<Empty<Bytes>>, BackendError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (sender, conn) = hyper::client::conn::http1::Builder::new()
         .title_case_headers(true)
+        .max_buf_size(h1_max_buf_size(receive_buffer_bytes))
         .handshake(TokioIo::new(stream))
         .await
         .map_err(|e| BackendError::Transport(format!("HTTP/1.1 handshake failed: {e}")))?;
@@ -2352,14 +2421,15 @@ where
 
 async fn handshake_h2<S>(
     stream: S,
+    conn_window_bytes: u32,
+    stream_window_bytes: u32,
 ) -> Result<hyper::client::conn::http2::SendRequest<Empty<Bytes>>, BackendError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
-        .adaptive_window(true)
-        .initial_connection_window_size(4 * 1024 * 1024)
-        .initial_stream_window_size(2 * 1024 * 1024)
+        .initial_connection_window_size(conn_window_bytes)
+        .initial_stream_window_size(stream_window_bytes)
         .handshake(TokioIo::new(stream))
         .await
         .map_err(|e| BackendError::Transport(format!("HTTP/2 handshake failed: {e}")))?;
@@ -2412,12 +2482,14 @@ async fn connect_via_proxy(
             let conn = if origin.scheme == "https" {
                 upgrade_tls_and_handshake(tunneled, request, pool, origin, false).await?
             } else if origin.h2c {
+                let (conn_win, stream_win) =
+                    h2_window_sizes(request.max_buffered_bytes, request.max_concurrency, false);
                 TransportConn::H2 {
-                    pooled: PooledH2::new(handshake_h2(tunneled).await?),
+                    pooled: PooledH2::new(handshake_h2(tunneled, conn_win, stream_win).await?),
                 }
             } else {
                 TransportConn::H1 {
-                    sender: handshake_h1(tunneled).await?,
+                    sender: handshake_h1(tunneled, request.receive_buffer_bytes).await?,
                     proxy_http: false,
                 }
             };
@@ -2438,7 +2510,7 @@ async fn connect_via_proxy(
                     fallback_reason: None,
                 })
             } else {
-                let sender = handshake_h1(tcp).await?;
+                let sender = handshake_h1(tcp, request.receive_buffer_bytes).await?;
                 Ok(AcquiredConn {
                     conn: TransportConn::H1 {
                         sender,
@@ -2474,7 +2546,7 @@ async fn connect_via_proxy(
                     fallback_reason: None,
                 })
             } else {
-                let sender = handshake_h1(tls_stream).await?;
+                let sender = handshake_h1(tls_stream, request.receive_buffer_bytes).await?;
                 Ok(AcquiredConn {
                     conn: TransportConn::H1 {
                         sender,
@@ -2703,4 +2775,156 @@ fn base64_encode(input: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProtocolDecision;
+
+    fn sample_request(url: &str) -> BackendRequest {
+        BackendRequest {
+            url: Url::parse(url).expect("valid test url"),
+            range: None,
+            if_range: None,
+            allow_compression: false,
+            user_agent: None,
+            referer: None,
+            cookie_lines: Vec::new(),
+            custom_headers: Vec::new(),
+            proxy: None,
+            tls_ca_pem: None,
+            http2_prior_knowledge: false,
+            receive_buffer_bytes: 16_384,
+            max_buffered_bytes: 32 * 1024 * 1024,
+            max_concurrency: 8,
+            fresh_connect: false,
+            forbid_reuse: false,
+            pipewait: true,
+            decision: ProtocolDecision {
+                preferred: Protocol::Http3,
+                fallback_reasons: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn alt_svc_does_not_overwrite_active_h3_cooldown() {
+        let pool = SessionPool::new(None);
+        let request = sample_request("https://cdn.example.test/archive.tar.xz");
+        let origin = OriginKey::from_url(&request.url, false).expect("origin");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("alt-svc"),
+            HeaderValue::from_static("h3=\":443\"; ma=86400"),
+        );
+        let (tx, _rx) = mpsc::channel();
+
+        // Without an active cooldown, Alt-Svc records H3Hint::Available.
+        assert!(
+            process_response_head(
+                0,
+                &request,
+                &pool,
+                &origin,
+                Protocol::Http2,
+                200,
+                &headers,
+                1,
+                None,
+                &tx,
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            pool.h3_hint(&origin),
+            Some(H3Hint::Available { port: 443, .. })
+        ));
+
+        // Active RaceLost must not be overwritten by Alt-Svc.
+        pool.set_h3_hint(
+            origin.clone(),
+            H3Hint::RaceLost {
+                until: Instant::now() + H3_RACE_LOST_TTL,
+            },
+        );
+        assert!(
+            process_response_head(
+                1,
+                &request,
+                &pool,
+                &origin,
+                Protocol::Http2,
+                200,
+                &headers,
+                0,
+                Some("http3_race_fallback_to_tcp"),
+                &tx,
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            pool.h3_hint(&origin),
+            Some(H3Hint::RaceLost { .. })
+        ));
+
+        // Active Blocked must not be overwritten by Alt-Svc.
+        pool.set_h3_hint(
+            origin.clone(),
+            H3Hint::Blocked {
+                until: Instant::now() + H3_BLOCKED_TTL,
+            },
+        );
+        assert!(
+            process_response_head(
+                2,
+                &request,
+                &pool,
+                &origin,
+                Protocol::Http2,
+                200,
+                &headers,
+                0,
+                Some("http3_udp_blocked_fallback"),
+                &tx,
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            pool.h3_hint(&origin),
+            Some(H3Hint::Blocked { .. })
+        ));
+    }
+
+    #[test]
+    fn h2_windows_and_lane_permits_stay_bounded() {
+        // Default 32 MiB budget: multiplexed caps at 16 MiB conn / 8 MiB stream.
+        assert_eq!(
+            h2_window_sizes(32 * 1024 * 1024, 8, true),
+            (16 * 1024 * 1024, 8 * 1024 * 1024)
+        );
+        // Independent sockets divide half the buffer budget across max_concurrency.
+        let (ind_conn, ind_stream) = h2_window_sizes(32 * 1024 * 1024, 8, false);
+        assert_eq!((ind_conn, ind_stream), (2 * 1024 * 1024, 2 * 1024 * 1024));
+        assert!((ind_conn as usize) * 8 <= 16 * 1024 * 1024);
+
+        // Tight 1 MiB budget scales down proportionally without exceeding half_budget.
+        assert_eq!(
+            h2_window_sizes(1024 * 1024, 8, true),
+            (512 * 1024, 256 * 1024)
+        );
+        assert_eq!(
+            h2_window_sizes(1024 * 1024, 8, false),
+            (64 * 1024, 64 * 1024)
+        );
+        assert_eq!(
+            h2_window_sizes(256 * 1024, 8, false),
+            (H2_SPEC_MIN_WINDOW_BYTES, H2_SPEC_MIN_WINDOW_BYTES)
+        );
+
+        assert_eq!(h1_max_buf_size(16_384), 64 * 1024);
+        assert_eq!(h1_max_buf_size(1024 * 1024), 256 * 1024);
+        assert_eq!(lane_channel_permits(16_384), 8);
+        assert_eq!(lane_channel_permits(1024 * 1024), 64);
+    }
 }

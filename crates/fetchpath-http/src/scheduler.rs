@@ -1422,6 +1422,8 @@ impl<'a> Engine<'a> {
             tls_ca_pem: self.context.tls_ca_pem.clone(),
             http2_prior_knowledge: self.context.http2_prior_knowledge,
             receive_buffer_bytes: self.limits.receive_buffer_bytes,
+            max_buffered_bytes: self.limits.max_buffered_bytes,
+            max_concurrency: self.limits.max_concurrency,
             fresh_connect: request.fresh,
             forbid_reuse: false,
             pipewait: matches!(

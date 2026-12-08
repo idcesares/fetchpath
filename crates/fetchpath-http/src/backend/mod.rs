@@ -106,6 +106,8 @@ pub(crate) struct BackendRequest {
     pub tls_ca_pem: Option<Vec<u8>>,
     pub http2_prior_knowledge: bool,
     pub receive_buffer_bytes: usize,
+    pub max_buffered_bytes: usize,
+    pub max_concurrency: usize,
     pub fresh_connect: bool,
     pub forbid_reuse: bool,
     pub pipewait: bool,

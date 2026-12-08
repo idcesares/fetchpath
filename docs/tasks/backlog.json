@@ -5144,7 +5144,7 @@
       "dependsOn": [
         "FP-163"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P1",
       "review": "strong",
@@ -5160,7 +5160,11 @@
       ],
       "acceptance": "Find why the 0.5.0 transfer layer takes about 2.6x curl on the 440 MB Hugging Face file over HTTP/2 (FP-163 trace: 27.66 s against 10.54 s, about 15.5 MiB/s, peak 8 concurrent requests over 4 connections, no replacements or retries) when FP-145 reached 16.5 s, 1.13x curl, with peak 4 concurrent requests over 2 connections. Fix the cause and meet FP-145 acceptance again (<=1.15x curl median, paired) without regressing the FP-163 loopback per-connection-limit, delay or per-client-limit medians beyond their intervals.",
       "verification": "Bisect or trace between the FP-145 run's recorded commit 1fd6a45 and e462cd1; paired Hugging Face run with FETCHPATH_HTTP_TRACE=1 and three repetitions; FP-163 loopback profiles re-run; cargo fmt, strict clippy and cargo test -p fetchpath-http; independent strong review.",
-      "evidence": [],
+      "evidence": [
+        "docs/development/ADAPTIVE-HTTP.md",
+        "docs/development/evidence/http-adaptive/fp164-hf-internet.json",
+        "docs/development/evidence/http-adaptive/fp164-loopback.json"
+      ],
       "blockedReason": null
     }
   ]
