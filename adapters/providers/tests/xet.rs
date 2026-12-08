@@ -1,7 +1,12 @@
-//! Hugging Face Xet chunk-deduplication verification, tamper eviction,
-//! pinned-HTTP fallback, and paired version-update transfer benchmark (FP-155).
+//! Hugging Face Xet live CAS reconstruction, binary xorb decoding, keyed-BLAKE3
+//! Merkle verification, tamper rejection without cache poisoning, warm-cache
+//! reuse, and pinned-HTTP fallback (FP-161).
 
 use fetchpath_cache::{CacheConfig, ContentCache, ContentId, Provenance};
+use fetchpath_providers::xet_format::{
+    CompressionScheme, compute_chunk_hash, compute_file_hash, compute_xorb_hash, encode_xorb_chunk,
+    xet_hash_to_hex,
+};
 use fetchpath_providers::{
     XetAvailability, XetError, parse, parse_xet_reconstruction, reconstruct_xet_file_http,
     reconstruct_xet_file_with, resolve_with, resolve_xet_reconstruction_with,
@@ -12,52 +17,72 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn build_xet_json(
-    xorb_url: &str,
-    xorb_bytes: &[u8],
-    chunks: &[(usize, usize)],
-    expected_file_sha256: Option<&str>,
-) -> Vec<u8> {
-    let mut chunk_entries = Vec::with_capacity(chunks.len());
-    let mut unpacked_len = 0u64;
-    for &(offset, len) in chunks {
-        let slice = &xorb_bytes[offset..offset + len];
-        unpacked_len += len as u64;
-        chunk_entries.push(serde_json::json!({
-            "sha256": sha256_hex(slice),
-            "size": len as u64,
-            "byte_offset": offset as u64,
-        }));
+struct XorbFixture {
+    xorb_bytes: Vec<u8>,
+    xorb_hash: [u8; 32],
+    xorb_hash_hex: String,
+    file_hash_hex: String,
+    chunk_hashes: Vec<[u8; 32]>,
+    unpacked_bytes: Vec<u8>,
+    file_sha256: String,
+}
+
+fn build_xorb_fixture(chunks: &[(&[u8], CompressionScheme)]) -> XorbFixture {
+    let mut xorb_bytes = Vec::new();
+    let mut unpacked_bytes = Vec::new();
+    let mut entries = Vec::with_capacity(chunks.len());
+    let mut chunk_hashes = Vec::with_capacity(chunks.len());
+
+    for &(raw, scheme) in chunks {
+        let encoded = encode_xorb_chunk(raw, scheme).expect("encode xorb chunk");
+        xorb_bytes.extend_from_slice(&encoded);
+        unpacked_bytes.extend_from_slice(raw);
+        let h = compute_chunk_hash(raw);
+        chunk_hashes.push(h);
+        entries.push((h, raw.len() as u64));
     }
-    let xorb_hash = sha256_hex(xorb_bytes);
-    let file_hash = sha256_hex(xorb_hash.as_bytes());
-    let mut doc = serde_json::json!({
-        "file_hash": file_hash,
+
+    let xorb_hash = compute_xorb_hash(&entries);
+    let file_hash = compute_file_hash(&entries);
+    let file_sha256 = sha256_hex(&unpacked_bytes);
+
+    XorbFixture {
+        xorb_bytes,
+        xorb_hash,
+        xorb_hash_hex: xet_hash_to_hex(&xorb_hash),
+        file_hash_hex: xet_hash_to_hex(&file_hash),
+        chunk_hashes,
+        unpacked_bytes,
+        file_sha256,
+    }
+}
+
+fn build_cas_json(xorb_url: &str, fixture: &XorbFixture, chunk_count: usize) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "offset_into_first_range": 0,
         "terms": [{
-            "hash": xorb_hash,
-            "unpacked_length": unpacked_len,
-            "chunks": chunk_entries,
+            "hash": fixture.xorb_hash_hex,
+            "unpacked_length": fixture.unpacked_bytes.len(),
+            "range": { "start": 0, "end": chunk_count }
         }],
         "fetch_info": {
-            xorb_hash: [{
+            fixture.xorb_hash_hex.clone(): [{
+                "range": { "start": 0, "end": chunk_count },
                 "url": xorb_url,
                 "url_range": {
                     "start": 0,
-                    "end": (xorb_bytes.len().saturating_sub(1)) as u64
+                    "end": fixture.xorb_bytes.len().saturating_sub(1)
                 }
             }]
         }
-    });
-    if let Some(sha) = expected_file_sha256 {
-        doc["expected_sha256"] = serde_json::Value::String(sha.to_owned());
-    }
-    serde_json::to_vec(&doc).unwrap()
+    }))
+    .unwrap()
 }
 
 struct RangeHttpServer {
@@ -77,9 +102,7 @@ impl Drop for RangeHttpServer {
     }
 }
 
-/// Spawns a local HTTP/1.1 Range server optionally pacing responses at
-/// `bytes_per_sec` to simulate a realistic WAN / hub transfer link.
-fn spawn_range_server(body: Vec<u8>, bytes_per_sec: Option<u64>) -> RangeHttpServer {
+fn spawn_range_server(body: Vec<u8>) -> RangeHttpServer {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -119,35 +142,20 @@ fn spawn_range_server(body: Vec<u8>, bytes_per_sec: Option<u64>) -> RangeHttpSer
                     };
                     let header = match range {
                         Some((s, e)) => format!(
-                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {s}-{e}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
-                            body.len(),
-                            slice.len()
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {s}-{e}/{}\r\nConnection: close\r\n\r\n",
+                            slice.len(),
+                            body.len()
                         ),
                         None => format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             slice.len()
                         ),
                     };
-                    if stream.write_all(header.as_bytes()).is_err() {
-                        continue;
+                    if stream.write_all(header.as_bytes()).is_ok()
+                        && stream.write_all(slice).is_ok()
+                    {
+                        sent_bg.fetch_add(slice.len() as u64, Ordering::Relaxed);
                     }
-                    let started = Instant::now();
-                    let mut written = 0usize;
-                    for chunk in slice.chunks(64 * 1024) {
-                        if stream.write_all(chunk).is_err() {
-                            break;
-                        }
-                        written += chunk.len();
-                        sent_bg.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-                        if let Some(bps) = bytes_per_sec {
-                            let target = Duration::from_secs_f64(written as f64 / bps as f64);
-                            let elapsed = started.elapsed();
-                            if target > elapsed {
-                                thread::sleep(target - elapsed);
-                            }
-                        }
-                    }
-                    let _ = stream.flush();
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5));
@@ -167,53 +175,226 @@ fn spawn_range_server(body: Vec<u8>, bytes_per_sec: Option<u64>) -> RangeHttpSer
 }
 
 #[test]
-fn xet_hash_extracted_from_listing_and_falls_back_cleanly_when_unavailable() {
-    let xet_hex = "ab".repeat(32);
-    let sha_hex = "cd".repeat(32);
-    let listing_json = serde_json::json!({
-        "sha": "1".repeat(40),
-        "siblings": [
-            {
-                "rfilename": "weights.safetensors",
-                "size": 1024,
-                "lfs": { "sha256": sha_hex, "size": 1024 },
-                "xetHash": xet_hex.to_ascii_uppercase()
-            },
-            {
-                "rfilename": "README.md",
-                "size": 128
-            }
-        ]
-    });
-    let reference = parse("hf://org/model").unwrap();
-    let listing = resolve_with(&reference, |_| {
-        Ok((200, serde_json::to_vec(&listing_json).unwrap()))
-    })
+fn cas_sha256_never_overrides_listing_sha256() {
+    let fixture = build_xorb_fixture(&[(b"hello xet world", CompressionScheme::None)]);
+    let cas_json = serde_json::to_vec(&serde_json::json!({
+        "offset_into_first_range": 0,
+        "expected_sha256": "0".repeat(64),
+        "terms": [{
+            "hash": fixture.xorb_hash_hex,
+            "unpacked_length": fixture.unpacked_bytes.len(),
+            "range": { "start": 0, "end": 1 }
+        }],
+        "fetch_info": {
+            fixture.xorb_hash_hex.clone(): [{
+                "range": { "start": 0, "end": 1 },
+                "url": "https://cdn.example.test/xorb",
+                "url_range": { "start": 0, "end": fixture.xorb_bytes.len() - 1 }
+            }]
+        }
+    }))
     .unwrap();
 
-    assert_eq!(listing.files[0].xet_hash.as_deref(), Some(xet_hex.as_str()));
-    assert_eq!(listing.files[1].xet_hash, None);
+    let plan = parse_xet_reconstruction(
+        &cas_json,
+        &fixture.file_hash_hex,
+        Some(&fixture.file_sha256),
+    )
+    .expect("valid live CAS reconstruction");
+    assert_eq!(
+        plan.expected_file_sha256.as_deref(),
+        Some(fixture.file_sha256.as_str()),
+        "CAS-supplied expected_sha256 must never override the Hub listing SHA-256"
+    );
 
-    // File with no xet_hash falls back cleanly to pinned HTTP.
-    let no_xet =
-        resolve_xet_reconstruction_with(&reference, &listing.commit, &listing.files[1], |_, _| {
-            panic!("should not query CAS when xet_hash is absent")
-        });
-    assert!(matches!(no_xet, XetAvailability::FallbackPinnedHttp { .. }));
+    let plan_no_listing =
+        parse_xet_reconstruction(&cas_json, &fixture.file_hash_hex, None).unwrap();
+    assert_eq!(
+        plan_no_listing.expected_file_sha256, None,
+        "CAS-supplied expected_sha256 must be ignored even when listing SHA-256 is absent"
+    );
 
-    // File with xet_hash when xet-read-token returns 404 falls back cleanly to pinned HTTP.
-    let unavailable =
-        resolve_xet_reconstruction_with(&reference, &listing.commit, &listing.files[0], |_, _| {
-            Ok((404, Vec::new()))
-        });
+    // Non-zero offset_into_first_range must be rejected so file_hash cannot be bypassed.
+    let offset_json = serde_json::to_vec(&serde_json::json!({
+        "offset_into_first_range": 1,
+        "terms": [{
+            "hash": fixture.xorb_hash_hex,
+            "unpacked_length": fixture.unpacked_bytes.len(),
+            "range": { "start": 0, "end": 1 }
+        }],
+        "fetch_info": {
+            fixture.xorb_hash_hex.clone(): [{
+                "range": { "start": 0, "end": 1 },
+                "url": "https://cdn.example.test/xorb",
+                "url_range": { "start": 0, "end": fixture.xorb_bytes.len() - 1 }
+            }]
+        }
+    }))
+    .unwrap();
     assert!(matches!(
-        unavailable,
-        XetAvailability::FallbackPinnedHttp { .. }
+        parse_xet_reconstruction(&offset_json, &fixture.file_hash_hex, None),
+        Err(XetError::MalformedMetadata(_))
     ));
 }
 
 #[test]
-fn xet_chunk_verification_rejects_corrupt_chunks_and_recovers_from_tampered_cache() {
+fn xet_reconstructs_all_compression_schemes_evicts_tampered_cache_and_enforces_create_only() {
+    let c0 = b"raw-uncompressed-chunk-0001".to_vec();
+    let c1 = b"repeating-lz4-pattern-".repeat(200);
+    let c2: Vec<u8> = (0..4099).map(|i| ((i * 29 + 7) % 251) as u8).collect();
+    let fixture = build_xorb_fixture(&[
+        (&c0, CompressionScheme::None),
+        (&c1, CompressionScheme::Lz4),
+        (&c2, CompressionScheme::ByteGrouping4Lz4),
+    ]);
+
+    let cas_json = build_cas_json("https://xorb.example.test/obj", &fixture, 3);
+    let plan = parse_xet_reconstruction(
+        &cas_json,
+        &fixture.file_hash_hex,
+        Some(&fixture.file_sha256),
+    )
+    .expect("valid plan");
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    let mut cache = ContentCache::open(
+        &cache_dir,
+        CacheConfig::new(64 * 1024 * 1024, 16 * 1024 * 1024),
+    )
+    .unwrap();
+
+    // 1. Tampered xorb payload must fail with XorbDigestMismatch without poisoning cache.
+    let mut tampered = fixture.xorb_bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xff;
+    let tamper_dest = dir.path().join("tampered.bin");
+    let err = reconstruct_xet_file_with(
+        &plan,
+        &tamper_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, _, _| Ok(tampered.clone()),
+    );
+    assert!(
+        matches!(
+            err,
+            Err(XetError::FileHashMismatch { .. }
+                | XetError::FileDigestMismatch { .. }
+                | XetError::MalformedXorb(_))
+        ),
+        "expected xorb rejection, got {err:?}"
+    );
+    assert!(!tamper_dest.exists());
+    for h in &fixture.chunk_hashes {
+        assert!(
+            cache
+                .lookup(&ContentId::from_xet_chunk_blake3_bytes(*h))
+                .is_none(),
+            "tampered xorb must never poison chunk cache"
+        );
+    }
+    assert!(
+        cache
+            .lookup(&ContentId::from_xet_xorb_manifest_bytes(fixture.xorb_hash))
+            .is_none(),
+        "tampered xorb must never poison manifest cache"
+    );
+
+    // 2. Cold reconstruction fetches once, verifies xorb + file hash + SHA-256, caches all chunks.
+    let cold_dest = dir.path().join("cold.bin");
+    let rep1 = reconstruct_xet_file_with(
+        &plan,
+        &cold_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, start, end| Ok(fixture.xorb_bytes[start as usize..=end as usize].to_vec()),
+    )
+    .expect("cold reconstruction");
+    assert_eq!(rep1.total_bytes, fixture.unpacked_bytes.len() as u64);
+    assert_eq!(rep1.observed_sha256, fixture.file_sha256);
+    assert_eq!(rep1.total_chunks, 3);
+    assert_eq!(rep1.reused_chunks, 0);
+    assert_eq!(rep1.fetched_chunks, 3);
+    assert_eq!(rep1.range_requests, 1);
+    assert_eq!(std::fs::read(&cold_dest).unwrap(), fixture.unpacked_bytes);
+
+    // 3. Warm reconstruction reuses all 3 chunks with 0 network requests.
+    let warm_dest = dir.path().join("warm.bin");
+    let rep2 = reconstruct_xet_file_with(
+        &plan,
+        &warm_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, _, _| Err("network must not be called on warm cache hit".into()),
+    )
+    .expect("warm reconstruction");
+    assert_eq!(rep2.reused_chunks, 3);
+    assert_eq!(rep2.reused_bytes, fixture.unpacked_bytes.len() as u64);
+    assert_eq!(rep2.fetched_chunks, 0);
+    assert_eq!(rep2.fetched_bytes, 0);
+    assert_eq!(rep2.range_requests, 0);
+    assert_eq!(std::fs::read(&warm_dest).unwrap(), fixture.unpacked_bytes);
+
+    // 4. Tampering with a cached chunk on disk triggers keyed-BLAKE3 eviction and re-fetch.
+    let chunk1_id = ContentId::from_xet_chunk_blake3_bytes(fixture.chunk_hashes[1]);
+    let cached_path = cache.path_for(&chunk1_id);
+    let mut disk_bytes = std::fs::read(&cached_path).unwrap();
+    disk_bytes[0] ^= 0x55;
+    std::fs::write(&cached_path, &disk_bytes).unwrap();
+
+    let heal_dest = dir.path().join("healed.bin");
+    let rep3 = reconstruct_xet_file_with(
+        &plan,
+        &heal_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, start, end| Ok(fixture.xorb_bytes[start as usize..=end as usize].to_vec()),
+    )
+    .expect("healed reconstruction");
+    assert_eq!(rep3.reused_chunks, 1); // chunk 0 reused before miss on chunk 1
+    assert_eq!(rep3.fetched_chunks, 2); // chunks 1 and 2 served from fetched xorb
+    assert_eq!(rep3.range_requests, 1);
+    assert_eq!(std::fs::read(&heal_dest).unwrap(), fixture.unpacked_bytes);
+
+    // 5. Create-only publication refuses existing destination.
+    let conflict = reconstruct_xet_file_with(
+        &plan,
+        &warm_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, _, _| Ok(fixture.xorb_bytes.clone()),
+    );
+    assert!(matches!(conflict, Err(XetError::DestinationExists(_))));
+}
+
+#[test]
+fn xet_http_reconstruction_cold_and_warm_reuses_verified_chunks() {
+    let chunks_raw: Vec<Vec<u8>> = (0..6)
+        .map(|i| vec![(i as u8).wrapping_mul(37).wrapping_add(11); 65_536])
+        .collect();
+    let specs: Vec<(&[u8], CompressionScheme)> = chunks_raw
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let scheme = match i % 3 {
+                0 => CompressionScheme::None,
+                1 => CompressionScheme::Lz4,
+                _ => CompressionScheme::ByteGrouping4Lz4,
+            };
+            (c.as_slice(), scheme)
+        })
+        .collect();
+    let fixture = build_xorb_fixture(&specs);
+    let server = spawn_range_server(fixture.xorb_bytes.clone());
+    let cas_json = build_cas_json(&server.url, &fixture, specs.len());
+    let plan = parse_xet_reconstruction(
+        &cas_json,
+        &fixture.file_hash_hex,
+        Some(&fixture.file_sha256),
+    )
+    .unwrap();
+
     let dir = tempfile::tempdir().unwrap();
     let mut cache = ContentCache::open(
         &dir.path().join("cache"),
@@ -221,222 +402,111 @@ fn xet_chunk_verification_rejects_corrupt_chunks_and_recovers_from_tampered_cach
     )
     .unwrap();
 
-    let chunk0 = vec![0x11u8; 64 * 1024];
-    let chunk1 = vec![0x22u8; 64 * 1024];
-    let mut full = Vec::new();
-    full.extend_from_slice(&chunk0);
-    full.extend_from_slice(&chunk1);
-    let full_sha = sha256_hex(&full);
-
-    let json = build_xet_json(
-        "http://127.0.0.1:9/xorb",
-        &full,
-        &[(0, chunk0.len()), (chunk0.len(), chunk1.len())],
-        Some(&full_sha),
-    );
-    let plan = parse_xet_reconstruction(&json, None, None).unwrap();
-
-    // 1) Corrupt chunk bytes from network must fail closed without publishing or caching.
-    let bad_dest = dir.path().join("corrupt.bin");
-    let err = reconstruct_xet_file_with(
-        &plan,
-        &bad_dest,
-        &mut cache,
-        Provenance::Public,
-        |_, start, end| {
-            let mut slice = full[start as usize..=end as usize].to_vec();
-            slice[10] ^= 0xff;
-            Ok(slice)
-        },
-    )
-    .unwrap_err();
-    assert!(matches!(
-        err,
-        XetError::ChunkDigestMismatch { chunk_index: 0, .. }
-    ));
-    assert!(!bad_dest.exists());
-    assert_eq!(cache.total_bytes(), 0);
-
-    // 2) Clean download populates both chunks in cache.
-    let v1_dest = dir.path().join("v1.bin");
-    let rep1 = reconstruct_xet_file_with(
-        &plan,
-        &v1_dest,
-        &mut cache,
-        Provenance::Public,
-        |_, start, end| Ok(full[start as usize..=end as usize].to_vec()),
-    )
-    .unwrap();
-    assert_eq!(rep1.fetched_chunks, 2);
-    assert_eq!(rep1.reused_chunks, 0);
-    assert_eq!(rep1.observed_sha256, full_sha);
-    assert_eq!(std::fs::read(&v1_dest).unwrap(), full);
-
-    // 3) Tamper with chunk 0 inside cache on disk: next download MUST detect
-    //    tampering, evict it, re-fetch chunk 0 from network, and still reuse chunk 1!
-    let chunk0_id = ContentId::from_xet_chunk_bytes(plan.chunks[0].sha256);
-    let cached_chunk0_path = cache.path_for(&chunk0_id);
-    let mut tampered = std::fs::read(&cached_chunk0_path).unwrap();
-    tampered[0] ^= 0x55;
-    std::fs::write(&cached_chunk0_path, tampered).unwrap();
-
-    let v2_dest = dir.path().join("v2.bin");
-    let rep2 = reconstruct_xet_file_with(
-        &plan,
-        &v2_dest,
-        &mut cache,
-        Provenance::Public,
-        |_, start, end| Ok(full[start as usize..=end as usize].to_vec()),
-    )
-    .unwrap();
+    let cold_dest = dir.path().join("cold_http.bin");
+    let rep_cold =
+        reconstruct_xet_file_http(&plan, &cold_dest, &mut cache, Provenance::Public).unwrap();
+    assert_eq!(rep_cold.observed_sha256, fixture.file_sha256);
+    assert_eq!(rep_cold.reused_bytes, 0);
+    assert_eq!(rep_cold.fetched_bytes, fixture.unpacked_bytes.len() as u64);
+    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
     assert_eq!(
-        rep2.fetched_chunks, 1,
-        "tampered chunk 0 must be re-fetched"
+        server.bytes_sent.load(Ordering::Relaxed),
+        fixture.xorb_bytes.len() as u64
     );
-    assert_eq!(
-        rep2.reused_chunks, 1,
-        "healthy chunk 1 must still be reused"
-    );
-    assert_eq!(std::fs::read(&v2_dest).unwrap(), full);
 
-    // 4) Existing destination is never overwritten.
-    let conflict = reconstruct_xet_file_with(
-        &plan,
-        &v2_dest,
-        &mut cache,
-        Provenance::Public,
-        |_, start, end| Ok(full[start as usize..=end as usize].to_vec()),
-    )
-    .unwrap_err();
-    assert!(matches!(conflict, XetError::DestinationExists(_)));
+    let warm_dest = dir.path().join("warm_http.bin");
+    let rep_warm =
+        reconstruct_xet_file_http(&plan, &warm_dest, &mut cache, Provenance::Public).unwrap();
+    assert_eq!(rep_warm.observed_sha256, fixture.file_sha256);
+    assert_eq!(rep_warm.reused_bytes, fixture.unpacked_bytes.len() as u64);
+    assert_eq!(rep_warm.fetched_bytes, 0);
+    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
 }
 
 #[test]
-fn xet_version_update_reuses_shared_chunks_and_beats_full_pinned_http_redownload() {
+fn xet_falls_back_to_pinned_http_when_metadata_or_cas_is_unavailable() {
+    let reference =
+        parse("https://huggingface.co/org/model/resolve/main/weights.safetensors").unwrap();
+    let commit = "1111111111111111111111111111111111111111";
+    let listing_json = serde_json::json!({
+        "sha": commit,
+        "siblings": [{
+            "rfilename": "weights.safetensors",
+            "size": 1024,
+            "lfs": { "size": 1024, "sha256": "a".repeat(64) }
+        }]
+    });
+    let listing = resolve_with(&reference, |_| {
+        Ok((200, serde_json::to_vec(&listing_json).unwrap()))
+    })
+    .unwrap();
+
+    let avail =
+        resolve_xet_reconstruction_with(&reference, &listing.commit, &listing.files[0], |_, _| {
+            panic!("should not call network when xetHash is absent")
+        });
+    assert!(matches!(avail, XetAvailability::FallbackPinnedHttp { .. }));
+
+    // With xetHash present, CAS 404 still falls back cleanly.
+    let mut file = listing.files[0].clone();
+    file.xet_hash = Some("b".repeat(64));
+    let avail_404 =
+        resolve_xet_reconstruction_with(&reference, &listing.commit, &file, |_, bearer| {
+            if bearer.is_none() {
+                Ok((
+                    200,
+                    br#"{"casUrl":"https://cas.example.test","accessToken":"tok"}"#.to_vec(),
+                ))
+            } else {
+                Ok((404, Vec::new()))
+            }
+        });
+    assert!(matches!(
+        avail_404,
+        XetAvailability::FallbackPinnedHttp { .. }
+    ));
+}
+
+#[test]
+#[ignore = "live network check against public Hugging Face Hub"]
+fn live_hub_xet_smoke() {
+    let url = "https://huggingface.co/google/bert_uncased_L-2_H-128_A-2/resolve/30b0a37ccaaa32f332884b96992754e246e48c5f/model.safetensors";
+    let reference = parse(url).expect("parse url");
+    let listing = fetchpath_providers::resolve(&reference).expect("resolve listing");
+    let file = listing
+        .files
+        .iter()
+        .find(|f| f.url == url)
+        .expect("file in listing");
+    eprintln!(
+        "listing file: size={:?} sha256={:?} xet_hash={:?}",
+        file.size, file.sha256, file.xet_hash
+    );
+    let avail = fetchpath_providers::resolve_xet_reconstruction(&reference, &listing.commit, file);
+    let plan = match avail {
+        XetAvailability::Ready(plan) => plan,
+        XetAvailability::FallbackPinnedHttp { reason } => panic!("fallback: {reason}"),
+    };
+    eprintln!(
+        "plan: total_bytes={} terms={}",
+        plan.total_bytes,
+        plan.terms.len()
+    );
     let dir = tempfile::tempdir().unwrap();
     let mut cache = ContentCache::open(
         &dir.path().join("cache"),
         CacheConfig::new(128 * 1024 * 1024, 16 * 1024 * 1024),
     )
     .unwrap();
-
-    // 16 MiB model file = 256 chunks × 64 KiB.
-    // Model v2 keeps 85% of chunks identical to v1 (218 shared chunks) and updates 38 chunks (15%).
-    let chunk_size = 64 * 1024usize;
-    let total_chunks = 256usize;
-    let shared_chunks = 218usize;
-    let total_bytes = chunk_size * total_chunks;
-
-    let mut v1_bytes = vec![0u8; total_bytes];
-    for c in 0..total_chunks {
-        let base = c * chunk_size;
-        for (i, slot) in v1_bytes[base..base + chunk_size].iter_mut().enumerate() {
-            *slot = ((c.wrapping_mul(37) ^ i.wrapping_mul(13)) & 0xff) as u8;
-        }
-    }
-    let mut v2_bytes = v1_bytes.clone();
-    for c in shared_chunks..total_chunks {
-        let base = c * chunk_size;
-        for (i, slot) in v2_bytes[base..base + chunk_size].iter_mut().enumerate() {
-            *slot = ((c.wrapping_mul(91) ^ i.wrapping_mul(7) ^ 0xa5) & 0xff) as u8;
-        }
-    }
-    let v1_sha = sha256_hex(&v1_bytes);
-    let v2_sha = sha256_hex(&v2_bytes);
-
-    let chunk_ranges: Vec<(usize, usize)> = (0..total_chunks)
-        .map(|c| (c * chunk_size, chunk_size))
-        .collect();
-
-    // Realistic 16 MiB/s shaped hub server so network transfer time vs local chunk reuse is measurable.
-    let rate_bps = Some(16 * 1024 * 1024u64);
-    let srv_v1 = spawn_range_server(v1_bytes.clone(), rate_bps);
-    let srv_v2_xet = spawn_range_server(v2_bytes.clone(), rate_bps);
-    let srv_v2_http = spawn_range_server(v2_bytes.clone(), rate_bps);
-
-    // 1) Initial v1 download via Xet populates fetchpath-cache chunks.
-    let plan_v1 = parse_xet_reconstruction(
-        &build_xet_json(&srv_v1.url, &v1_bytes, &chunk_ranges, Some(&v1_sha)),
-        None,
-        None,
-    )
-    .unwrap();
-    let v1_dest = dir.path().join("model-v1.safetensors");
-    let rep_v1 =
-        reconstruct_xet_file_http(&plan_v1, &v1_dest, &mut cache, Provenance::Public).unwrap();
-    assert_eq!(rep_v1.observed_sha256, v1_sha);
-    assert_eq!(rep_v1.fetched_chunks, total_chunks);
-    assert_eq!(rep_v1.reused_chunks, 0);
-
-    // 2) Paired comparison on v2 update:
-    //    (A) Xet chunk-dedup reconstruction reusing shared chunks from fetchpath-cache
-    let plan_v2 = parse_xet_reconstruction(
-        &build_xet_json(&srv_v2_xet.url, &v2_bytes, &chunk_ranges, Some(&v2_sha)),
-        None,
-        None,
-    )
-    .unwrap();
-    let v2_xet_dest = dir.path().join("model-v2-xet.safetensors");
-    let rep_v2_xet =
-        reconstruct_xet_file_http(&plan_v2, &v2_xet_dest, &mut cache, Provenance::Public).unwrap();
-
-    //    (B) Full pinned HTTP re-download of v2 over the same 16 MiB/s shaped server
-    let http_started = Instant::now();
-    let mut http_buf = Vec::with_capacity(total_bytes);
-    fetchpath_http::fetch_single_request::<std::io::Error, _, _, _>(
-        &srv_v2_http.url,
-        &fetchpath_http::RequestContext::default(),
-        64 * 1024,
-        None,
-        Duration::from_secs(30),
-        |_| {},
-        |chunk| {
-            http_buf.extend_from_slice(chunk);
-            Ok(())
-        },
-        || false,
-    )
-    .unwrap();
-    let http_sha = sha256_hex(&http_buf);
-    let http_elapsed_ms = http_started.elapsed().as_millis() as u64;
-
-    assert_eq!(rep_v2_xet.observed_sha256, v2_sha);
-    assert_eq!(http_sha, v2_sha);
-    assert_eq!(rep_v2_xet.reused_chunks, shared_chunks);
-    assert_eq!(rep_v2_xet.fetched_chunks, total_chunks - shared_chunks);
-    assert_eq!(rep_v2_xet.reused_bytes, (shared_chunks * chunk_size) as u64);
-    assert_eq!(
-        rep_v2_xet.fetched_bytes,
-        ((total_chunks - shared_chunks) * chunk_size) as u64
-    );
-    assert_eq!(
-        srv_v2_xet.bytes_sent.load(Ordering::Relaxed),
-        rep_v2_xet.fetched_bytes
-    );
-    assert_eq!(
-        srv_v2_xet.requests.load(Ordering::Relaxed),
-        1,
-        "38 contiguous missing chunks (2.375 MiB <= 4 MiB) should coalesce into 1 Range request"
-    );
-    assert_eq!(
-        srv_v2_http.bytes_sent.load(Ordering::Relaxed),
-        total_bytes as u64
-    );
-    assert!(
-        rep_v2_xet.elapsed_ms < http_elapsed_ms,
-        "Xet v2 update ({} ms, {} fetched bytes) must beat full pinned HTTP ({} ms, {} bytes)",
-        rep_v2_xet.elapsed_ms,
-        rep_v2_xet.fetched_bytes,
-        http_elapsed_ms,
-        total_bytes
-    );
-    eprintln!(
-        "FP-155 paired 16 MiB v1->v2 update (85% shared, 16 MiB/s shaped): Xet={} ms (fetched={} B, reused={} B, range_reqs={}) vs PinnedHTTP={} ms (fetched={} B)",
-        rep_v2_xet.elapsed_ms,
-        rep_v2_xet.fetched_bytes,
-        rep_v2_xet.reused_bytes,
-        rep_v2_xet.range_requests,
-        http_elapsed_ms,
-        total_bytes
-    );
+    let cold_dest = dir.path().join("cold.safetensors");
+    let rep1 = reconstruct_xet_file_http(&plan, &cold_dest, &mut cache, Provenance::Public)
+        .expect("cold live xet reconstruction");
+    eprintln!("COLD: {rep1:?}");
+    let warm_dest = dir.path().join("warm.safetensors");
+    let rep2 = reconstruct_xet_file_http(&plan, &warm_dest, &mut cache, Provenance::Public)
+        .expect("warm live xet reconstruction");
+    eprintln!("WARM: {rep2:?}");
+    assert_eq!(rep1.observed_sha256, rep2.observed_sha256);
+    assert_eq!(rep2.fetched_bytes, 0);
+    assert_eq!(rep2.reused_bytes, rep1.total_bytes);
 }

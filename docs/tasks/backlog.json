@@ -5087,7 +5087,7 @@
       "dependsOn": [
         "FP-160"
       ],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
@@ -5103,7 +5103,11 @@
       ],
       "acceptance": "Parse the live Hub CAS reconstruction response (terms with xorb hash, unpacked length and chunk range; fetch_info URL ranges) and decode the binary xorb format, including its compression schemes, verifying chunks by the Xet keyed-BLAKE3 chunk and xorb Merkle hashes before caching or use, and the whole file by its Hub-published SHA-256 before publication; a CAS-supplied SHA-256 must never override the listing's (today `raw.expected_sha256.or(fallback)` in adapters/providers/src/xet.rs prefers it). Remove or replace the FP-155 fixture-only JSON chunk-digest schema. Any new dependency (LZ4, BLAKE3) needs owner approval first. Keep pinned HTTP fallback and create-only publication.",
       "verification": "Fixtures built from real xorb bytes, tamper rejection without cache poisoning, and a live pinned Hub job reporting hub_transfer=xet paired against hf_xet for cold and warm caches with fetched and reused bytes. Obtain independent strong review.",
-      "evidence": [],
+      "evidence": [
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/ENGINE-REDESIGN.md",
+        "docs/development/evidence/http-adaptive/fp161-hub-xet-paired.json"
+      ],
       "blockedReason": null
     },
     {

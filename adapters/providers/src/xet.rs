@@ -1,22 +1,28 @@
-//! Hugging Face Xet chunk-deduplication reconstruction and verified local chunk
-//! reuse through `fetchpath-cache` (FP-155).
+//! Hugging Face Xet live CAS reconstruction, binary xorb decoding, and verified
+//! local chunk reuse through `fetchpath-cache` (FP-161).
 //!
 //! Design & honesty invariants:
-//! - Every reused chunk from `fetchpath-cache` is re-verified against its
-//!   declared SHA-256 before a single byte is written to staging. Tampered
-//!   cache entries are evicted and transparently re-fetched.
-//! - Every fetched chunk is verified against its declared SHA-256 before being
-//!   written to staging or inserted into `fetchpath-cache`.
-//! - When whole-file `expected_file_sha256` is supplied, the reconstructed file
-//!   must also match it before create-only publication (`hard_link` + unlink).
+//! - Live Hub CAS reconstruction JSON (`terms` + `fetch_info`) is parsed under
+//!   strict size and range bounds; a CAS-supplied SHA-256 never overrides the
+//!   Hub listing's SHA-256.
+//! - Every binary xorb range is decoded (`None`, `LZ4`, `ByteGrouping4LZ4`) and
+//!   verified by Xet keyed-BLAKE3 (`DATA_KEY` chunk hashes + `INTERNAL_NODE_KEY`
+//!   xorb Merkle root) before chunks are cached or used. Partial xorb slices
+//!   defer caching until whole-file keyed-BLAKE3 `file_hash` and listing
+//!   SHA-256 pass.
+//! - Every reused xorb manifest and chunk from `fetchpath-cache` is re-verified
+//!   against its Xet keyed-BLAKE3 hash before a single byte is written to
+//!   staging. Tampered cache entries are evicted and transparently re-fetched.
+//! - When whole-file `expected_file_sha256` is supplied by the Hub listing, the
+//!   reconstructed file must match it before create-only publication
+//!   (`hard_link` + unlink).
 //! - Local chunk reuse is reported separately (`reused_bytes`, `reused_chunks`)
-//!   from network bytes transferred (`fetched_bytes`, `fetched_chunks`): reuse
-//!   is never reported as network throughput, and locally verified digests are
-//!   never presented as publisher authenticity.
-//! - Whenever Xet metadata or endpoints are absent or unavailable, callers
-//!   receive `XetAvailability::FallbackPinnedHttp` and fall back cleanly to
-//!   pinned commit HTTP downloads.
+//!   from network bytes transferred (`fetched_bytes`, `fetched_chunks`).
 
+use crate::xet_format::{
+    compute_chunk_hash, compute_file_hash, compute_xorb_hash, decode_xorb_chunks,
+    decode_xorb_manifest, encode_xorb_manifest, xet_hash_from_hex, xet_hash_to_hex,
+};
 use crate::{HOST, RepoFile, RepoRef, encode};
 use fetchpath_cache::{
     Acquired, CachedVerification, ContentCache, ContentId, Provenance, TrustedCheck,
@@ -35,31 +41,53 @@ use std::time::{Duration, Instant};
 pub const MAX_XET_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// Upper bound for chunks in a single reconstructed file.
 pub const MAX_XET_CHUNKS_PER_FILE: usize = 65_536;
-/// Upper bound for a single chunk payload (16 MiB).
+/// Upper bound for a single uncompressed chunk payload (16 MiB).
 pub const MAX_XET_CHUNK_BYTES: u64 = 16 * 1024 * 1024;
-/// Maximum contiguous byte span coalesced into a single xorb HTTP Range request.
-const MAX_COALESCED_RANGE_BYTES: u64 = 4 * 1024 * 1024;
+/// Upper bound for a single fetched xorb byte range (128 MiB).
+pub const MAX_XORB_FETCH_BYTES: u64 = 128 * 1024 * 1024;
+/// Upper bound for aggregate uncompressed bytes decoded from one xorb range (128 MiB).
+pub const MAX_XORB_UNPACKED_BYTES: usize = 128 * 1024 * 1024;
+/// Upper bound for deferred partial-xorb chunk bytes buffered awaiting whole-file verification.
+const MAX_DEFERRED_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Upper bound for a stored xorb/file manifest on disk.
+const MAX_MANIFEST_FILE_BYTES: u64 = 8 + (MAX_XET_CHUNKS_PER_FILE as u64) * 36;
 
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct XetChunkSpec {
-    pub sha256: [u8; 32],
-    pub size: u64,
-    /// Fetch URL for the backing xorb object. Redacted if ever formatted in errors.
-    pub url: String,
-    /// Inclusive start byte within the backing xorb URL.
-    pub range_start: u64,
-    /// Inclusive end byte within the backing xorb URL.
-    pub range_end: u64,
+pub struct XetTermSpec {
+    /// 32-byte Xet xorb Merkle hash (`INTERNAL_NODE_KEY` tree root).
+    pub xorb_hash: [u8; 32],
+    /// Expected uncompressed byte length of chunks `chunk_start..chunk_end`.
+    pub unpacked_length: u64,
+    /// Start chunk index within the xorb (inclusive).
+    pub chunk_start: usize,
+    /// End chunk index within the xorb (exclusive).
+    pub chunk_end: usize,
+    /// Signed fetch URL for the backing xorb byte range.
+    pub fetch_url: String,
+    /// Start chunk index covered by `fetch_url` + `url_range` (inclusive).
+    pub fetch_chunk_start: usize,
+    /// End chunk index covered by `fetch_url` + `url_range` (exclusive).
+    pub fetch_chunk_end: usize,
+    /// Inclusive start byte offset in `fetch_url` (enforced by CDN signature).
+    pub url_range_start: u64,
+    /// Inclusive end byte offset in `fetch_url` (enforced by CDN signature).
+    pub url_range_end: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct XetReconstruction {
-    pub file_hash: String,
+    /// 32-byte Xet file hash (`FILE_HASH_KEY` over file Merkle root).
+    pub file_hash: [u8; 32],
+    /// Byte offset to skip at the start of the first term (usually 0).
+    pub offset_into_first_range: u64,
+    /// Total expected reconstructed file bytes.
     pub total_bytes: u64,
+    /// Hub-listing-supplied SHA-256 (never overridden by CAS JSON).
     pub expected_file_sha256: Option<String>,
-    pub chunks: Vec<XetChunkSpec>,
+    /// Ordered xorb terms reconstructing the file.
+    pub terms: Vec<XetTermSpec>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -85,17 +113,11 @@ pub struct XetTransferReport {
 #[derive(Debug)]
 pub enum XetError {
     MalformedMetadata(String),
+    MalformedXorb(String),
     DestinationExists(PathBuf),
     Transport(String),
-    ChunkDigestMismatch {
-        chunk_index: usize,
-        expected: String,
-        observed: String,
-    },
-    FileDigestMismatch {
-        expected: String,
-        observed: String,
-    },
+    FileHashMismatch { expected: String, observed: String },
+    FileDigestMismatch { expected: String, observed: String },
     Storage(io::Error),
 }
 
@@ -103,6 +125,7 @@ impl fmt::Display for XetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MalformedMetadata(detail) => write!(f, "xet.malformed_metadata: {detail}"),
+            Self::MalformedXorb(detail) => write!(f, "xet.malformed_xorb: {detail}"),
             Self::DestinationExists(path) => {
                 write!(
                     f,
@@ -111,13 +134,9 @@ impl fmt::Display for XetError {
                 )
             }
             Self::Transport(detail) => write!(f, "source.transfer_failed: {detail}"),
-            Self::ChunkDigestMismatch {
-                chunk_index,
-                expected,
-                observed,
-            } => write!(
+            Self::FileHashMismatch { expected, observed } => write!(
                 f,
-                "integrity.checksum_mismatch: Xet chunk {chunk_index} expected sha256 {expected}, received {observed}"
+                "integrity.checksum_mismatch: reconstructed Xet file expected xet hash {expected}, received {observed}"
             ),
             Self::FileDigestMismatch { expected, observed } => write!(
                 f,
@@ -141,9 +160,7 @@ struct RawTokenResponse {
 #[derive(Deserialize)]
 struct RawReconstruction {
     #[serde(default)]
-    file_hash: Option<String>,
-    #[serde(default)]
-    expected_sha256: Option<String>,
+    offset_into_first_range: u64,
     #[serde(default)]
     terms: Vec<RawTerm>,
     #[serde(default)]
@@ -154,19 +171,18 @@ struct RawReconstruction {
 struct RawTerm {
     hash: String,
     unpacked_length: u64,
-    #[serde(default)]
-    chunks: Vec<RawChunk>,
+    range: RawChunkRange,
 }
 
 #[derive(Deserialize)]
-struct RawChunk {
-    sha256: String,
-    size: u64,
-    byte_offset: u64,
+struct RawChunkRange {
+    start: u64,
+    end: u64,
 }
 
 #[derive(Deserialize)]
 struct RawFetchInfo {
+    range: RawChunkRange,
     url: String,
     url_range: RawByteRange,
 }
@@ -177,7 +193,7 @@ struct RawByteRange {
     end: u64,
 }
 
-fn decode_hex32(text: &str) -> Option<[u8; 32]> {
+fn decode_hex32_standard(text: &str) -> Option<[u8; 32]> {
     let trimmed = text.trim();
     if trimmed.len() != 64 {
         return None;
@@ -192,7 +208,7 @@ fn decode_hex32(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn hex_string(bytes: &[u8; 32]) -> String {
+fn standard_hex(bytes: &[u8; 32]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(64);
     for b in bytes {
@@ -212,11 +228,16 @@ fn is_safe_http_url(raw: &str) -> bool {
     !authority.is_empty() && !authority.contains('@') && !raw.chars().any(char::is_control)
 }
 
-/// Parses and validates Xet reconstruction metadata JSON under strict bounds.
+/// Parses and validates a live Hub CAS Xet reconstruction response under strict
+/// bounds.
+///
+/// `listing_file_hash` is the 64-hex Xet file hash from the pinned Hub tree
+/// listing. `listing_expected_sha256` is the Hub listing's SHA-256 and is NEVER
+/// overridden by anything inside the CAS response JSON.
 pub fn parse_xet_reconstruction(
     json: &[u8],
-    fallback_file_hash: Option<&str>,
-    fallback_expected_sha256: Option<&str>,
+    listing_file_hash: &str,
+    listing_expected_sha256: Option<&str>,
 ) -> Result<XetReconstruction, XetError> {
     if json.len() > MAX_XET_METADATA_BYTES {
         return Err(XetError::MalformedMetadata(format!(
@@ -225,27 +246,21 @@ pub fn parse_xet_reconstruction(
             MAX_XET_METADATA_BYTES
         )));
     }
-    let raw: RawReconstruction =
-        serde_json::from_slice(json).map_err(|err| XetError::MalformedMetadata(err.to_string()))?;
-
-    let file_hash_raw = raw
-        .file_hash
-        .as_deref()
-        .or(fallback_file_hash)
-        .ok_or_else(|| XetError::MalformedMetadata("missing file_hash".into()))?;
-    let file_hash_bytes = decode_hex32(file_hash_raw)
+    let file_hash = xet_hash_from_hex(listing_file_hash)
         .ok_or_else(|| XetError::MalformedMetadata("file_hash is not 64 hex characters".into()))?;
-    let file_hash = hex_string(&file_hash_bytes);
 
-    let expected_file_sha256 = match raw.expected_sha256.as_deref().or(fallback_expected_sha256) {
+    let expected_file_sha256 = match listing_expected_sha256 {
         Some(hex) => {
-            let decoded = decode_hex32(hex).ok_or_else(|| {
+            let decoded = decode_hex32_standard(hex).ok_or_else(|| {
                 XetError::MalformedMetadata("expected_sha256 is not 64 hex characters".into())
             })?;
-            Some(hex_string(&decoded))
+            Some(standard_hex(&decoded))
         }
         None => None,
     };
+
+    let raw: RawReconstruction =
+        serde_json::from_slice(json).map_err(|err| XetError::MalformedMetadata(err.to_string()))?;
 
     if raw.terms.is_empty() {
         return Err(XetError::MalformedMetadata(
@@ -253,10 +268,39 @@ pub fn parse_xet_reconstruction(
         ));
     }
 
-    let mut chunks = Vec::new();
-    let mut total_bytes: u64 = 0;
+    let mut terms = Vec::with_capacity(raw.terms.len());
+    let mut total_chunks: usize = 0;
+    let mut unpacked_total: u64 = 0;
 
     for term in raw.terms {
+        let xorb_hash = xet_hash_from_hex(&term.hash).ok_or_else(|| {
+            XetError::MalformedMetadata(format!("xorb hash '{}' is not 64 hex chars", term.hash))
+        })?;
+        if term.unpacked_length == 0 {
+            return Err(XetError::MalformedMetadata(
+                "term unpacked_length must be non-zero".into(),
+            ));
+        }
+        if term.range.start >= term.range.end {
+            return Err(XetError::MalformedMetadata(format!(
+                "invalid term chunk range {}..{}",
+                term.range.start, term.range.end
+            )));
+        }
+        let chunk_start = usize::try_from(term.range.start)
+            .map_err(|_| XetError::MalformedMetadata("term chunk start overflow".into()))?;
+        let chunk_end = usize::try_from(term.range.end)
+            .map_err(|_| XetError::MalformedMetadata("term chunk end overflow".into()))?;
+        let term_chunks = chunk_end - chunk_start;
+        total_chunks = total_chunks
+            .checked_add(term_chunks)
+            .ok_or_else(|| XetError::MalformedMetadata("total chunk count overflow".into()))?;
+        if total_chunks > MAX_XET_CHUNKS_PER_FILE {
+            return Err(XetError::MalformedMetadata(format!(
+                "chunk count {total_chunks} exceeds {MAX_XET_CHUNKS_PER_FILE}"
+            )));
+        }
+
         let entries = raw.fetch_info.get(&term.hash).ok_or_else(|| {
             XetError::MalformedMetadata(format!("missing fetch_info for xorb {}", term.hash))
         })?;
@@ -266,74 +310,84 @@ pub fn parse_xet_reconstruction(
                 term.hash
             )));
         }
-        if term.chunks.is_empty() {
-            return Err(XetError::MalformedMetadata(format!(
-                "xorb term {} carries no verifiable chunk digests",
-                term.hash
-            )));
-        }
-        let mut term_sum: u64 = 0;
-        for chunk in term.chunks {
-            if chunks.len() >= MAX_XET_CHUNKS_PER_FILE {
-                return Err(XetError::MalformedMetadata(format!(
-                    "chunk count exceeds {MAX_XET_CHUNKS_PER_FILE}"
-                )));
-            }
-            if chunk.size == 0 || chunk.size > MAX_XET_CHUNK_BYTES {
-                return Err(XetError::MalformedMetadata(format!(
-                    "chunk size {} out of bounds (1..={MAX_XET_CHUNK_BYTES})",
-                    chunk.size
-                )));
-            }
-            let sha256 = decode_hex32(&chunk.sha256).ok_or_else(|| {
-                XetError::MalformedMetadata("chunk sha256 is not 64 hex characters".into())
+
+        let fetch_entry = entries
+            .iter()
+            .find(|info| {
+                info.range.start <= term.range.start
+                    && term.range.end <= info.range.end
+                    && info.range.start < info.range.end
+            })
+            .ok_or_else(|| {
+                XetError::MalformedMetadata(format!(
+                    "no fetch_info entry covers chunk range {}..{} for xorb {}",
+                    term.range.start, term.range.end, term.hash
+                ))
             })?;
-            let range_start = chunk.byte_offset;
-            let range_end = chunk
-                .byte_offset
-                .checked_add(chunk.size - 1)
-                .ok_or_else(|| XetError::MalformedMetadata("chunk byte range overflow".into()))?;
-            let fetch_entry = entries
-                .iter()
-                .find(|info| range_start >= info.url_range.start && range_end <= info.url_range.end)
-                .ok_or_else(|| {
-                    XetError::MalformedMetadata(format!(
-                        "chunk byte range {range_start}..={range_end} outside fetch_info bounds"
-                    ))
-                })?;
-            if !is_safe_http_url(&fetch_entry.url) {
-                return Err(XetError::MalformedMetadata(
-                    "xorb fetch URL must be a safe http:// or https:// address without userinfo"
-                        .into(),
-                ));
-            }
-            term_sum = term_sum
-                .checked_add(chunk.size)
-                .ok_or_else(|| XetError::MalformedMetadata("term byte length overflow".into()))?;
-            total_bytes = total_bytes
-                .checked_add(chunk.size)
-                .ok_or_else(|| XetError::MalformedMetadata("total file size overflow".into()))?;
-            chunks.push(XetChunkSpec {
-                sha256,
-                size: chunk.size,
-                url: fetch_entry.url.clone(),
-                range_start,
-                range_end,
-            });
+
+        if !is_safe_http_url(&fetch_entry.url) {
+            return Err(XetError::MalformedMetadata(
+                "xorb fetch URL must be a safe http:// or https:// address without userinfo".into(),
+            ));
         }
-        if term_sum != term.unpacked_length {
+        if fetch_entry.url_range.start > fetch_entry.url_range.end {
+            return Err(XetError::MalformedMetadata(
+                "fetch_info url_range start > end".into(),
+            ));
+        }
+        let span = fetch_entry
+            .url_range
+            .end
+            .checked_sub(fetch_entry.url_range.start)
+            .and_then(|d| d.checked_add(1))
+            .ok_or_else(|| XetError::MalformedMetadata("fetch_info url_range overflow".into()))?;
+        if span > MAX_XORB_FETCH_BYTES {
             return Err(XetError::MalformedMetadata(format!(
-                "term chunk sum ({term_sum}) does not match unpacked_length ({})",
-                term.unpacked_length
+                "fetch_info byte range ({span} bytes) exceeds {MAX_XORB_FETCH_BYTES} byte limit"
             )));
         }
+
+        let fetch_chunk_start = usize::try_from(fetch_entry.range.start)
+            .map_err(|_| XetError::MalformedMetadata("fetch_info chunk start overflow".into()))?;
+        let fetch_chunk_end = usize::try_from(fetch_entry.range.end)
+            .map_err(|_| XetError::MalformedMetadata("fetch_info chunk end overflow".into()))?;
+        if fetch_chunk_end - fetch_chunk_start > MAX_XET_CHUNKS_PER_FILE {
+            return Err(XetError::MalformedMetadata(
+                "fetch_info chunk range exceeds per-file limit".into(),
+            ));
+        }
+
+        unpacked_total = unpacked_total
+            .checked_add(term.unpacked_length)
+            .ok_or_else(|| XetError::MalformedMetadata("total file size overflow".into()))?;
+
+        terms.push(XetTermSpec {
+            xorb_hash,
+            unpacked_length: term.unpacked_length,
+            chunk_start,
+            chunk_end,
+            fetch_url: fetch_entry.url.clone(),
+            fetch_chunk_start,
+            fetch_chunk_end,
+            url_range_start: fetch_entry.url_range.start,
+            url_range_end: fetch_entry.url_range.end,
+        });
     }
+
+    if raw.offset_into_first_range != 0 {
+        return Err(XetError::MalformedMetadata(format!(
+            "non-zero offset_into_first_range ({}) is unsupported for whole-file reconstruction",
+            raw.offset_into_first_range
+        )));
+    }
+    let total_bytes = unpacked_total;
 
     Ok(XetReconstruction {
         file_hash,
+        offset_into_first_range: 0,
         total_bytes,
         expected_file_sha256,
-        chunks,
+        terms,
     })
 }
 
@@ -354,6 +408,12 @@ where
             reason: "file listing contains no Xet hash metadata".into(),
         };
     };
+    let Some(parsed_xet_hash) = xet_hash_from_hex(xet_hash) else {
+        return XetAvailability::FallbackPinnedHttp {
+            reason: "file listing contains malformed Xet hash metadata".into(),
+        };
+    };
+    let normalized_xet_hash = xet_hash_to_hex(&parsed_xet_hash);
     let token_url = format!(
         "{HOST}/api/{}/{}/xet-read-token/{}",
         reference.kind.api(),
@@ -387,7 +447,7 @@ where
         };
     }
     let recon_url = format!(
-        "{}/v1/reconstructions/{xet_hash}",
+        "{}/v1/reconstructions/{normalized_xet_hash}",
         token.cas_url.trim_end_matches('/')
     );
     let (recon_status, recon_body) = match fetch_json(&recon_url, Some(token.access_token.trim())) {
@@ -403,7 +463,7 @@ where
             reason: format!("xet reconstruction returned HTTP {recon_status}"),
         };
     }
-    match parse_xet_reconstruction(&recon_body, Some(xet_hash), file.sha256.as_deref()) {
+    match parse_xet_reconstruction(&recon_body, &normalized_xet_hash, file.sha256.as_deref()) {
         Ok(plan) => XetAvailability::Ready(plan),
         Err(err) => XetAvailability::FallbackPinnedHttp {
             reason: format!("xet reconstruction fell back to pinned HTTP ({err})"),
@@ -492,19 +552,19 @@ pub(crate) fn fetch_metadata(
     Ok((status, body))
 }
 
-struct ChunkDigestCheck {
+struct ChunkBlake3Check {
     expected: [u8; 32],
     expected_len: u64,
 }
 
-impl TrustedCheck for ChunkDigestCheck {
+impl TrustedCheck for ChunkBlake3Check {
     fn verify(&self, path: &Path) -> io::Result<bool> {
         let meta = fs::metadata(path)?;
         if meta.len() != self.expected_len {
             return Ok(false);
         }
         let mut file = File::open(path)?;
-        let mut hasher = Sha256::new();
+        let mut hasher = blake3::Hasher::new_keyed(&crate::xet_format::DATA_KEY);
         let mut buf = [0u8; 64 * 1024];
         loop {
             let n = file.read(&mut buf)?;
@@ -513,8 +573,42 @@ impl TrustedCheck for ChunkDigestCheck {
             }
             hasher.update(&buf[..n]);
         }
-        let digest: [u8; 32] = hasher.finalize().into();
+        let digest: [u8; 32] = *hasher.finalize().as_bytes();
         Ok(digest == self.expected)
+    }
+}
+
+struct XorbManifestCheck {
+    expected_xorb_hash: [u8; 32],
+}
+
+impl TrustedCheck for XorbManifestCheck {
+    fn verify(&self, path: &Path) -> io::Result<bool> {
+        if fs::metadata(path)?.len() > MAX_MANIFEST_FILE_BYTES {
+            return Ok(false);
+        }
+        let bytes = fs::read(path)?;
+        let Some(entries) = decode_xorb_manifest(&bytes, MAX_XET_CHUNKS_PER_FILE) else {
+            return Ok(false);
+        };
+        Ok(compute_xorb_hash(&entries) == self.expected_xorb_hash)
+    }
+}
+
+struct FileManifestCheck {
+    expected_file_hash: [u8; 32],
+}
+
+impl TrustedCheck for FileManifestCheck {
+    fn verify(&self, path: &Path) -> io::Result<bool> {
+        if fs::metadata(path)?.len() > MAX_MANIFEST_FILE_BYTES {
+            return Ok(false);
+        }
+        let bytes = fs::read(path)?;
+        let Some(entries) = decode_xorb_manifest(&bytes, MAX_XET_CHUNKS_PER_FILE) else {
+            return Ok(false);
+        };
+        Ok(compute_file_hash(&entries) == self.expected_file_hash)
     }
 }
 
@@ -560,9 +654,39 @@ fn staging_path_for(destination: &Path) -> Result<PathBuf, XetError> {
     )))
 }
 
+struct DecodedXorbRange {
+    fetch_chunk_start: usize,
+    chunks: Vec<Vec<u8>>,
+    entries: Vec<([u8; 32], u64)>,
+    xorb_verified: bool,
+}
+
+#[derive(Clone, Hash, Eq, PartialEq)]
+struct FetchRangeKey {
+    xorb_hash: [u8; 32],
+    fetch_url: String,
+    fetch_chunk_start: usize,
+    fetch_chunk_end: usize,
+    url_range_start: u64,
+    url_range_end: u64,
+}
+
+impl FetchRangeKey {
+    fn from_term(term: &XetTermSpec) -> Self {
+        Self {
+            xorb_hash: term.xorb_hash,
+            fetch_url: term.fetch_url.clone(),
+            fetch_chunk_start: term.fetch_chunk_start,
+            fetch_chunk_end: term.fetch_chunk_end,
+            url_range_start: term.url_range_start,
+            url_range_end: term.url_range_end,
+        }
+    }
+}
+
 /// Reconstructs a file from a validated [`XetReconstruction`] plan, reusing
-/// verified chunks from `cache`, coalescing missing contiguous xorb byte ranges
-/// into bounded range requests, verifying every chunk and whole-file SHA-256,
+/// verified chunks from `cache`, fetching and decoding binary xorb ranges on
+/// cache misses, verifying keyed-BLAKE3 xorb/file hashes and whole-file SHA-256,
 /// and publishing create-only to `destination`.
 pub fn reconstruct_xet_file_with<F>(
     plan: &XetReconstruction,
@@ -584,7 +708,6 @@ where
         path: &staging,
         keep: false,
     };
-    // Create-only publication fence: hard_link never overwrites a destination.
     match fs::hard_link(&staging, destination) {
         Ok(()) => {}
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
@@ -610,15 +733,142 @@ pub fn reconstruct_xet_staging_with<F>(
 where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
 {
-    // One index fsync per file instead of one per chunk; flushed on every exit.
     cache.begin_deferred_index();
-    let result = reconstruct_chunks(plan, staging, cache, provenance, fetch_range, on_progress);
-    // The index is rebuildable from the store.
+    let result = reconstruct_terms(plan, staging, cache, provenance, fetch_range, on_progress);
     let _ = cache.flush_index();
     result
 }
 
-fn reconstruct_chunks<F>(
+type ChunkEntry = ([u8; 32], u64);
+
+fn load_verified_manifest(
+    cache: &mut ContentCache,
+    xorb_hash: [u8; 32],
+) -> Result<Option<Vec<ChunkEntry>>, XetError> {
+    let manifest_id = ContentId::from_xet_xorb_manifest_bytes(xorb_hash);
+    let check = XorbManifestCheck {
+        expected_xorb_hash: xorb_hash,
+    };
+    match cache
+        .acquire_verified(&manifest_id, &check)
+        .map_err(XetError::Storage)?
+    {
+        Acquired::Hit(path) => {
+            let bytes = fs::read(&path).map_err(XetError::Storage)?;
+            cache.release(&manifest_id);
+            Ok(decode_xorb_manifest(&bytes, MAX_XET_CHUNKS_PER_FILE))
+        }
+        Acquired::Miss | Acquired::FailedCheck => Ok(None),
+    }
+}
+
+fn load_verified_file_manifest(
+    cache: &mut ContentCache,
+    file_hash: [u8; 32],
+) -> Result<Option<Vec<ChunkEntry>>, XetError> {
+    let manifest_id = ContentId::from_xet_file_manifest_bytes(file_hash);
+    let check = FileManifestCheck {
+        expected_file_hash: file_hash,
+    };
+    match cache
+        .acquire_verified(&manifest_id, &check)
+        .map_err(XetError::Storage)?
+    {
+        Acquired::Hit(path) => {
+            let bytes = fs::read(&path).map_err(XetError::Storage)?;
+            cache.release(&manifest_id);
+            Ok(decode_xorb_manifest(&bytes, MAX_XET_CHUNKS_PER_FILE))
+        }
+        Acquired::Miss | Acquired::FailedCheck => Ok(None),
+    }
+}
+
+fn fetch_and_decode_range<F>(
+    term: &XetTermSpec,
+    fetch_range: &mut F,
+    range_requests: &mut usize,
+) -> Result<DecodedXorbRange, XetError>
+where
+    F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
+{
+    let range_span = term
+        .url_range_end
+        .checked_sub(term.url_range_start)
+        .and_then(|d| d.checked_add(1))
+        .filter(|&span| span <= MAX_XORB_FETCH_BYTES)
+        .ok_or_else(|| {
+            XetError::MalformedMetadata("xorb url_range invalid or exceeds fetch limit".into())
+        })?;
+    let expected_span = usize::try_from(range_span)
+        .map_err(|_| XetError::MalformedMetadata("xorb url_range span overflow".into()))?;
+    let payload = fetch_range(&term.fetch_url, term.url_range_start, term.url_range_end)
+        .map_err(XetError::Transport)?;
+    *range_requests += 1;
+    if payload.len() != expected_span {
+        return Err(XetError::Transport(format!(
+            "xorb range {}..={} returned {} bytes, expected {expected_span}",
+            term.url_range_start,
+            term.url_range_end,
+            payload.len()
+        )));
+    }
+
+    let expected_chunks = term
+        .fetch_chunk_end
+        .checked_sub(term.fetch_chunk_start)
+        .filter(|&n| n > 0 && n <= MAX_XET_CHUNKS_PER_FILE)
+        .ok_or_else(|| XetError::MalformedMetadata("invalid fetch chunk range".into()))?;
+    let chunks = decode_xorb_chunks(
+        &payload,
+        expected_chunks,
+        MAX_XET_CHUNK_BYTES as usize,
+        MAX_XORB_UNPACKED_BYTES,
+    )
+    .map_err(XetError::MalformedXorb)?;
+
+    let entries: Vec<([u8; 32], u64)> = chunks
+        .iter()
+        .map(|chunk| (compute_chunk_hash(chunk), chunk.len() as u64))
+        .collect();
+
+    // If the fetched range begins at chunk 0 and its Merkle root matches
+    // `term.xorb_hash`, the xorb is cryptographically verified immediately.
+    // Otherwise (partial xorb slice or prefix of a multi-file xorb), caching is
+    // deferred until the whole-file keyed-BLAKE3 `file_hash` and listing SHA-256
+    // pass before publication.
+    let xorb_verified =
+        term.fetch_chunk_start == 0 && compute_xorb_hash(&entries) == term.xorb_hash;
+
+    Ok(DecodedXorbRange {
+        fetch_chunk_start: term.fetch_chunk_start,
+        chunks,
+        entries,
+        xorb_verified,
+    })
+}
+
+fn write_chunk_bytes(
+    bytes: &[u8],
+    skip_remaining: &mut u64,
+    staging: &mut File,
+    file_hasher: &mut Sha256,
+    written_bytes: &mut u64,
+) -> Result<u64, XetError> {
+    let len = bytes.len() as u64;
+    if *skip_remaining >= len {
+        *skip_remaining -= len;
+        return Ok(0);
+    }
+    let slice = &bytes[*skip_remaining as usize..];
+    *skip_remaining = 0;
+    staging.write_all(slice).map_err(XetError::Storage)?;
+    file_hasher.update(slice);
+    let wrote = slice.len() as u64;
+    *written_bytes += wrote;
+    Ok(wrote)
+}
+
+fn reconstruct_terms<F>(
     plan: &XetReconstruction,
     staging_path: &Path,
     cache: &mut ContentCache,
@@ -630,6 +880,11 @@ where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
 {
     let started = Instant::now();
+    if plan.offset_into_first_range != 0 {
+        return Err(XetError::MalformedMetadata(
+            "non-zero offset_into_first_range is unsupported for whole-file reconstruction".into(),
+        ));
+    }
     if let Some(parent) = staging_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -651,123 +906,194 @@ where
 
     let mut file_hasher = Sha256::new();
     let mut written_bytes: u64 = 0;
+    let mut skip_remaining = plan.offset_into_first_range;
+    let mut total_chunks: usize = 0;
     let mut reused_chunks: usize = 0;
     let mut reused_bytes: u64 = 0;
     let mut fetched_chunks: usize = 0;
     let mut fetched_bytes: u64 = 0;
     let mut range_requests: usize = 0;
-
-    // First classify each chunk as cache hit vs miss without holding locks across I/O.
-    // To preserve sequential writes and coalesce adjacent missing ranges, walk in order.
-    let mut idx = 0usize;
+    let mut file_chunk_entries: Vec<([u8; 32], u64)> = Vec::new();
+    let mut deferred_cache_chunks: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    let mut deferred_cache_bytes: usize = 0;
+    let mut fetched_ranges: HashMap<FetchRangeKey, DecodedXorbRange> = HashMap::new();
+    let mut last_term_for_key: HashMap<FetchRangeKey, usize> = HashMap::new();
+    for (idx, term) in plan.terms.iter().enumerate() {
+        last_term_for_key.insert(FetchRangeKey::from_term(term), idx);
+    }
     let mut copy_buf = vec![0u8; 64 * 1024];
-    while idx < plan.chunks.len() {
-        let chunk = &plan.chunks[idx];
-        let id = ContentId::from_xet_chunk_bytes(chunk.sha256);
-        let check = ChunkDigestCheck {
-            expected: chunk.sha256,
-            expected_len: chunk.size,
-        };
-        match cache
-            .acquire_verified(&id, &check)
-            .map_err(XetError::Storage)?
-        {
-            Acquired::Hit(cached_path) => {
-                let mut src = File::open(&cached_path).map_err(XetError::Storage)?;
-                let mut copied: u64 = 0;
-                loop {
-                    let n = src.read(&mut copy_buf).map_err(XetError::Storage)?;
-                    if n == 0 {
-                        break;
-                    }
-                    staging
-                        .write_all(&copy_buf[..n])
-                        .map_err(XetError::Storage)?;
-                    file_hasher.update(&copy_buf[..n]);
-                    copied += n as u64;
-                }
-                cache.release(&id);
-                if copied != chunk.size {
-                    return Err(XetError::Storage(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "cached Xet chunk changed size during read",
-                    )));
-                }
-                written_bytes += copied;
-                on_progress(written_bytes).map_err(XetError::Storage)?;
-                reused_chunks += 1;
-                reused_bytes += copied;
-                idx += 1;
-            }
-            Acquired::Miss | Acquired::FailedCheck => {
-                // Coalesce consecutive missing chunks that live contiguously in the
-                // same backing xorb URL up to MAX_COALESCED_RANGE_BYTES.
-                let batch_start = idx;
-                let batch_url = chunk.url.as_str();
-                let range_start = chunk.range_start;
-                let mut range_end = chunk.range_end;
-                let mut batch_end = idx + 1;
+    let expected_total_chunks: usize = plan.terms.iter().map(|t| t.chunk_end - t.chunk_start).sum();
+    let file_manifest = load_verified_file_manifest(cache, plan.file_hash)?
+        .filter(|entries| entries.len() == expected_total_chunks);
+    let mut file_chunk_cursor: usize = 0;
 
-                while batch_end < plan.chunks.len() {
-                    let next = &plan.chunks[batch_end];
-                    if next.url != batch_url || next.range_start != range_end + 1 {
-                        break;
-                    }
-                    let proposed_len = next.range_end - range_start + 1;
-                    if proposed_len > MAX_COALESCED_RANGE_BYTES {
-                        break;
-                    }
-                    let next_id = ContentId::from_xet_chunk_bytes(next.sha256);
-                    if cache.lookup(&next_id).is_some() {
-                        // Stop coalescing before a potential cache hit so we reuse it.
-                        break;
-                    }
-                    range_end = next.range_end;
-                    batch_end += 1;
-                }
+    for (term_index, term) in plan.terms.iter().enumerate() {
+        let term_chunk_count = term.chunk_end - term.chunk_start;
+        total_chunks += term_chunk_count;
 
-                let expected_span = (range_end - range_start + 1) as usize;
-                let payload =
-                    fetch_range(batch_url, range_start, range_end).map_err(XetError::Transport)?;
-                range_requests += 1;
-                if payload.len() != expected_span {
-                    return Err(XetError::Transport(format!(
-                        "xorb range {range_start}..={range_end} returned {} bytes, expected {expected_span}",
-                        payload.len()
-                    )));
-                }
+        let manifest = load_verified_manifest(cache, term.xorb_hash)?;
+        let manifest_usable = manifest.as_ref().is_some_and(|entries| {
+            term.chunk_end <= entries.len()
+                && entries[term.chunk_start..term.chunk_end]
+                    .iter()
+                    .map(|(_, len)| *len)
+                    .sum::<u64>()
+                    == term.unpacked_length
+        });
 
-                let mut cursor = 0usize;
-                for (offset_in_batch, spec) in
-                    plan.chunks[batch_start..batch_end].iter().enumerate()
+        let mut term_unpacked_seen: u64 = 0;
+        let range_key = FetchRangeKey::from_term(term);
+
+        for chunk_idx in term.chunk_start..term.chunk_end {
+            let expected_entry = if manifest_usable {
+                manifest.as_ref().map(|entries| entries[chunk_idx])
+            } else {
+                file_manifest
+                    .as_ref()
+                    .and_then(|entries| entries.get(file_chunk_cursor).copied())
+            };
+            file_chunk_cursor += 1;
+
+            // Try verified local cache reuse when a verified xorb or file manifest
+            // supplies the expected keyed-BLAKE3 chunk identity.
+            if let Some((chunk_hash, chunk_len)) = expected_entry
+                && !fetched_ranges.contains_key(&range_key)
+            {
+                let chunk_id = ContentId::from_xet_chunk_blake3_bytes(chunk_hash);
+                let check = ChunkBlake3Check {
+                    expected: chunk_hash,
+                    expected_len: chunk_len,
+                };
+                if let Acquired::Hit(cached_path) = cache
+                    .acquire_verified(&chunk_id, &check)
+                    .map_err(XetError::Storage)?
                 {
-                    let len = spec.size as usize;
-                    let slice = &payload[cursor..cursor + len];
-                    cursor += len;
-                    let observed: [u8; 32] = Sha256::digest(slice).into();
-                    if observed != spec.sha256 {
-                        return Err(XetError::ChunkDigestMismatch {
-                            chunk_index: batch_start + offset_in_batch,
-                            expected: hex_string(&spec.sha256),
-                            observed: hex_string(&observed),
-                        });
+                    let mut src = File::open(&cached_path).map_err(XetError::Storage)?;
+                    let mut copied: u64 = 0;
+                    loop {
+                        let n = src.read(&mut copy_buf).map_err(XetError::Storage)?;
+                        if n == 0 {
+                            break;
+                        }
+                        write_chunk_bytes(
+                            &copy_buf[..n],
+                            &mut skip_remaining,
+                            &mut staging,
+                            &mut file_hasher,
+                            &mut written_bytes,
+                        )?;
+                        copied += n as u64;
                     }
-                    staging.write_all(slice).map_err(XetError::Storage)?;
-                    file_hasher.update(slice);
-                    let chunk_id = ContentId::from_xet_chunk_bytes(spec.sha256);
+                    cache.release(&chunk_id);
+                    if copied != chunk_len {
+                        return Err(XetError::Storage(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "cached Xet chunk changed size during read",
+                        )));
+                    }
+                    term_unpacked_seen += chunk_len;
+                    file_chunk_entries.push((chunk_hash, chunk_len));
+                    reused_chunks += 1;
+                    reused_bytes += chunk_len;
+                    on_progress(written_bytes).map_err(XetError::Storage)?;
+                    continue;
+                }
+            }
+
+            // Cache miss or no verified manifest: fetch & decode the xorb range once.
+            if !fetched_ranges.contains_key(&range_key) {
+                let decoded = fetch_and_decode_range(term, &mut fetch_range, &mut range_requests)?;
+                let rel_start = term
+                    .chunk_start
+                    .checked_sub(decoded.fetch_chunk_start)
+                    .ok_or_else(|| {
+                        XetError::MalformedXorb(
+                            "term chunk_start precedes fetched xorb range".into(),
+                        )
+                    })?;
+                let rel_end = term
+                    .chunk_end
+                    .checked_sub(decoded.fetch_chunk_start)
+                    .filter(|&end| end <= decoded.entries.len() && rel_start <= end)
+                    .ok_or_else(|| {
+                        XetError::MalformedXorb("term chunk_end exceeds fetched xorb range".into())
+                    })?;
+                let decoded_term_sum: u64 = decoded.entries[rel_start..rel_end]
+                    .iter()
+                    .map(|(_, len)| *len)
+                    .sum();
+                if decoded_term_sum != term.unpacked_length {
+                    return Err(XetError::MalformedXorb(format!(
+                        "term {term_index} decoded {decoded_term_sum} bytes, expected unpacked_length {}",
+                        term.unpacked_length
+                    )));
+                }
+                if decoded.xorb_verified
+                    && let Some(manifest_bytes) = encode_xorb_manifest(&decoded.entries)
+                {
+                    let manifest_id = ContentId::from_xet_xorb_manifest_bytes(term.xorb_hash);
                     let _ = cache.insert_bytes(
-                        &chunk_id,
-                        slice,
+                        &manifest_id,
+                        &manifest_bytes,
                         CachedVerification::PieceHashes,
                         provenance,
                     );
-                    written_bytes += spec.size;
-                    on_progress(written_bytes).map_err(XetError::Storage)?;
-                    fetched_chunks += 1;
-                    fetched_bytes += spec.size;
                 }
-                idx = batch_end;
+                fetched_ranges.insert(range_key.clone(), decoded);
             }
+
+            let decoded = fetched_ranges
+                .get(&range_key)
+                .expect("decoded xorb range inserted above");
+            let rel_idx = chunk_idx
+                .checked_sub(decoded.fetch_chunk_start)
+                .filter(|&idx| idx < decoded.chunks.len())
+                .ok_or_else(|| {
+                    XetError::MalformedXorb("chunk index outside decoded xorb range".into())
+                })?;
+            let chunk_bytes = &decoded.chunks[rel_idx];
+            let (chunk_hash, chunk_len) = decoded.entries[rel_idx];
+
+            write_chunk_bytes(
+                chunk_bytes,
+                &mut skip_remaining,
+                &mut staging,
+                &mut file_hasher,
+                &mut written_bytes,
+            )?;
+            term_unpacked_seen += chunk_len;
+            file_chunk_entries.push((chunk_hash, chunk_len));
+
+            if decoded.xorb_verified {
+                let chunk_id = ContentId::from_xet_chunk_blake3_bytes(chunk_hash);
+                let _ = cache.insert_bytes(
+                    &chunk_id,
+                    chunk_bytes,
+                    CachedVerification::PieceHashes,
+                    provenance,
+                );
+            } else if deferred_cache_bytes.saturating_add(chunk_bytes.len())
+                <= MAX_DEFERRED_CACHE_BYTES
+            {
+                deferred_cache_bytes += chunk_bytes.len();
+                deferred_cache_chunks.push((chunk_hash, chunk_bytes.clone()));
+            }
+
+            fetched_chunks += 1;
+            fetched_bytes += chunk_len;
+            on_progress(written_bytes).map_err(XetError::Storage)?;
+        }
+
+        // Release decoded xorb memory as soon as no later term references it.
+        if last_term_for_key.get(&range_key) == Some(&term_index) {
+            fetched_ranges.remove(&range_key);
+        }
+
+        if term_unpacked_seen != term.unpacked_length {
+            return Err(XetError::MalformedXorb(format!(
+                "term {term_index} produced {term_unpacked_seen} bytes, expected {}",
+                term.unpacked_length
+            )));
         }
     }
 
@@ -778,8 +1104,19 @@ where
         )));
     }
 
+    // Unconditionally verify whole-file Xet keyed-BLAKE3 Merkle file hash
+    // before publication.
+    let observed_file_hash = compute_file_hash(&file_chunk_entries);
+    if observed_file_hash != plan.file_hash {
+        return Err(XetError::FileHashMismatch {
+            expected: xet_hash_to_hex(&plan.file_hash),
+            observed: xet_hash_to_hex(&observed_file_hash),
+        });
+    }
+
+    // Verify Hub-listing SHA-256 before publication.
     let observed_bytes: [u8; 32] = file_hasher.finalize().into();
-    let observed_sha256 = hex_string(&observed_bytes);
+    let observed_sha256 = standard_hex(&observed_bytes);
     if let Some(expected) = plan.expected_file_sha256.as_deref()
         && observed_sha256 != expected
     {
@@ -789,6 +1126,27 @@ where
         });
     }
 
+    // Only cache partial-xorb chunks and the whole-file manifest after all
+    // file-level integrity checks pass.
+    for (chunk_hash, chunk_bytes) in deferred_cache_chunks {
+        let chunk_id = ContentId::from_xet_chunk_blake3_bytes(chunk_hash);
+        let _ = cache.insert_bytes(
+            &chunk_id,
+            &chunk_bytes,
+            CachedVerification::PieceHashes,
+            provenance,
+        );
+    }
+    if let Some(manifest_bytes) = encode_xorb_manifest(&file_chunk_entries) {
+        let manifest_id = ContentId::from_xet_file_manifest_bytes(plan.file_hash);
+        let _ = cache.insert_bytes(
+            &manifest_id,
+            &manifest_bytes,
+            CachedVerification::PieceHashes,
+            provenance,
+        );
+    }
+
     staging.sync_all().map_err(XetError::Storage)?;
     staging_guard.preserve();
 
@@ -796,7 +1154,7 @@ where
         destination: staging_path.to_path_buf(),
         total_bytes: written_bytes,
         observed_sha256,
-        total_chunks: plan.chunks.len(),
+        total_chunks,
         reused_chunks,
         reused_bytes,
         fetched_chunks,
@@ -819,8 +1177,13 @@ pub fn reconstruct_xet_file_http(
         cache,
         provenance,
         |url, range_start, range_end| {
-            let range_len = range_end - range_start + 1;
-            let expected_len = range_len as usize;
+            let range_len = range_end
+                .checked_sub(range_start)
+                .and_then(|d| d.checked_add(1))
+                .filter(|&len| len <= MAX_XORB_FETCH_BYTES)
+                .ok_or_else(|| "xorb range invalid or exceeds fetch limit".to_owned())?;
+            let expected_len =
+                usize::try_from(range_len).map_err(|_| "xorb range length overflow".to_owned())?;
             let context = fetchpath_http::RequestContext::default();
             let mut status: u32 = 0;
             let mut body = Vec::with_capacity(expected_len);
@@ -829,7 +1192,7 @@ pub fn reconstruct_xet_file_http(
                 &context,
                 64 * 1024,
                 Some((range_start, range_len)),
-                Duration::from_secs(30),
+                Duration::from_secs(60),
                 |hdr| {
                     if let Some(code) = parse_http_status(hdr) {
                         status = code;
