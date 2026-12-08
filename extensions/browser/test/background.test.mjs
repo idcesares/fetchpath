@@ -259,6 +259,7 @@ test("context menu sends immediately without prompting for site permission and r
   let onInstalledListener;
   let onAddedListener;
   let removeAllCalls = 0;
+  const createdMenus = [];
   let failOnce = true;
   const chrome = {
     storage: {
@@ -306,8 +307,8 @@ test("context menu sends immediately without prompting for site permission and r
       },
     },
     contextMenus: {
-      async removeAll() { removeAllCalls += 1; },
-      create() {},
+      async removeAll() { removeAllCalls += 1; createdMenus.length = 0; },
+      create(item) { createdMenus.push(item); },
       onClicked: { addListener(fn) { menuListener = fn; } },
     },
     action: {
@@ -334,6 +335,10 @@ test("context menu sends immediately without prompting for site permission and r
   onInstalledListener();
   for (let i = 0; i < 10; i++) await settle();
   assert.equal(removeAllCalls, 1);
+  assert.deepEqual(
+    createdMenus.map((item) => item.id),
+    ["fetchpath-send-link", "fetchpath-send-image", "fetchpath-send-media", "fetchpath-send-page"],
+  );
 
   menuListener({ menuItemId: "fetchpath-send-link", linkUrl: "https://cdn.example.test/release.zip" }, { url: "https://example.test/" });
   for (let i = 0; i < 20; i++) await settle();

@@ -6,6 +6,7 @@ import type { JobDraft, JobSnapshot } from "../engine/types";
 import { type DialogManager, errorMessage } from "./dialogs";
 import { required } from "./dom";
 import {
+  describeContentType,
   filename,
   formatBytes,
   formatDuration,
@@ -664,7 +665,8 @@ export function createComposer(ctx: ComposerContext): Composer {
         destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), resolvedName);
       }
       const parts: string[] = [];
-      if (linkInfo.contentType) parts.push(linkInfo.contentType);
+      const typeLabel = describeContentType(linkInfo.contentType);
+      if (typeLabel) parts.push(typeLabel);
       if (linkInfo.sizeBytes != null) parts.push(formatBytes(linkInfo.sizeBytes));
       if (parts.length) {
         showNotice(`Detected ${parts.join(" · ")}.`);

@@ -2,6 +2,7 @@ const api = globalThis.browser ?? globalThis.chrome;
 
 const statusText = document.getElementById("status");
 const statusHelp = document.getElementById("status-help");
+const versionBadge = document.getElementById("version");
 const sendPage = document.getElementById("send-page");
 const siteCookiesRow = document.getElementById("site-cookies-row");
 const siteCookies = document.getElementById("site-cookies");
@@ -71,11 +72,17 @@ async function render() {
   currentOriginPattern = tabUrl ? `${tabUrl.protocol}//${tabUrl.hostname}/*` : null;
   const excludedOrigins = Array.isArray(state?.excludedOrigins) ? state.excludedOrigins : [];
   const siteAllowed = tabUrl ? !excludedOrigins.includes(tabUrl.origin) : false;
+  const manifestVersion = api.runtime.getManifest?.()?.version;
+  if (manifestVersion && versionBadge) {
+    versionBadge.textContent = `v${manifestVersion}`;
+    versionBadge.hidden = false;
+  }
   const connected = connection?.connected === true;
   statusText.dataset.state = connected ? "ok" : "bad";
   statusText.textContent = connected ? "Connected to Fetchpath" : "Fetchpath isn't answering";
   statusHelp.hidden = connected;
-  sendPage.disabled = !tabUrl;
+  sendPage.disabled = !tabUrl || !siteAllowed;
+  sendPage.textContent = tabUrl && !siteAllowed ? "Blocked on this website" : "Send this page to Fetchpath";
   siteCookiesRow.hidden = !tabUrl;
   siteCookiesHelp.hidden = !tabUrl;
   if (tabUrl) {

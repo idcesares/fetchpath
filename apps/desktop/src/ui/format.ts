@@ -222,6 +222,74 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "audio/webm": "webm",
 };
 
+const MIME_LABELS: Record<string, string> = {
+  "image/png": "PNG image",
+  "image/jpeg": "JPEG image",
+  "image/jpg": "JPEG image",
+  "image/webp": "WebP image",
+  "image/gif": "GIF image",
+  "image/svg+xml": "SVG image",
+  "image/avif": "AVIF image",
+  "image/bmp": "BMP image",
+  "image/x-icon": "ICO icon",
+  "image/vnd.microsoft.icon": "ICO icon",
+  "image/tiff": "TIFF image",
+  "image/heic": "HEIC image",
+  "image/heif": "HEIF image",
+  "text/plain": "Plain text",
+  "text/html": "Web page (HTML)",
+  "application/xhtml+xml": "Web page (XHTML)",
+  "text/css": "CSS stylesheet",
+  "text/javascript": "JavaScript",
+  "application/javascript": "JavaScript",
+  "application/x-javascript": "JavaScript",
+  "text/typescript": "TypeScript",
+  "application/typescript": "TypeScript",
+  "application/json": "JSON",
+  "text/json": "JSON",
+  "text/markdown": "Markdown",
+  "text/csv": "CSV table",
+  "text/xml": "XML",
+  "application/xml": "XML",
+  "text/yaml": "YAML",
+  "application/x-yaml": "YAML",
+  "application/toml": "TOML",
+  "text/x-python": "Python source",
+  "text/x-rust": "Rust source",
+  "text/x-c": "C source",
+  "text/x-c++": "C++ source",
+  "text/x-shellscript": "Shell script",
+  "application/x-sh": "Shell script",
+  "application/pdf": "PDF document",
+  "application/zip": "ZIP archive",
+  "application/gzip": "Gzip archive",
+  "application/x-gzip": "Gzip archive",
+  "application/x-tar": "TAR archive",
+  "application/x-7z-compressed": "7z archive",
+  "application/x-rar-compressed": "RAR archive",
+  "application/vnd.rar": "RAR archive",
+  "application/x-xz": "XZ archive",
+  "application/zstd": "Zstd archive",
+  "application/wasm": "WebAssembly",
+  "application/octet-stream": "Binary file",
+  "video/mp4": "MP4 video",
+  "video/webm": "WebM video",
+  "video/x-matroska": "MKV video",
+  "video/quicktime": "MOV video",
+  "audio/mpeg": "MP3 audio",
+  "audio/mp4": "M4A audio",
+  "audio/ogg": "OGG audio",
+  "audio/wav": "WAV audio",
+  "audio/flac": "FLAC audio",
+};
+
+export function describeContentType(contentType: string | null | undefined): string | null {
+  if (!contentType) return null;
+  const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!mediaType) return null;
+  return MIME_LABELS[mediaType] ?? mediaType;
+}
+
 export function extensionFromContentType(contentType: string | null | undefined): string | null {
   if (!contentType) return null;
   const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";

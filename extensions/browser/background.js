@@ -10,8 +10,6 @@ const MENU_SEND_LINK = "fetchpath-send-link";
 const MENU_SEND_IMAGE = "fetchpath-send-image";
 const MENU_SEND_PAGE = "fetchpath-send-page";
 const MENU_SEND_MEDIA = "fetchpath-send-media";
-const MENU_EXCLUDE_SITE = "fetchpath-exclude-site";
-const MENU_INCLUDE_SITE = "fetchpath-include-site";
 const PENDING_TTL_MS = 120000;
 const AUTO_CAPTURE_PERMISSIONS = {
   permissions: ["downloads"],
@@ -351,22 +349,6 @@ function createMenus() {
       { id: MENU_SEND_PAGE, title: "Send this page to Fetchpath", contexts: ["page", "frame", "selection"] },
       ignoreLastError,
     );
-    browserApi.contextMenus.create(
-      {
-        id: MENU_EXCLUDE_SITE,
-        title: "Block Fetchpath on this website",
-        contexts: ["page", "frame", "image", "link", "video", "audio", "selection"],
-      },
-      ignoreLastError,
-    );
-    browserApi.contextMenus.create(
-      {
-        id: MENU_INCLUDE_SITE,
-        title: "Allow Fetchpath on this website",
-        contexts: ["page", "frame", "image", "link", "video", "audio", "selection"],
-      },
-      ignoreLastError,
-    );
   };
   menuSetupQueue = menuSetupQueue.then(run, run);
   return menuSetupQueue;
@@ -444,12 +426,6 @@ browserApi.contextMenus.onClicked.addListener((info, tab) => {
       const isFrame = source !== tab?.url;
       void sendLink(source, tab, isFrame ? {} : { pageTitle: tab?.title ?? "" }).catch(() => {});
     }
-  } else if (info.menuItemId === MENU_EXCLUDE_SITE) {
-    const siteUrl = tab?.url || info.pageUrl || info.frameUrl;
-    if (siteUrl) void setOriginExcluded(siteUrl, true).catch(() => {});
-  } else if (info.menuItemId === MENU_INCLUDE_SITE) {
-    const siteUrl = tab?.url || info.pageUrl || info.frameUrl;
-    if (siteUrl) void setOriginExcluded(siteUrl, false).catch(() => {});
   }
 });
 
