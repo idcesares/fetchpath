@@ -155,14 +155,179 @@ export function formatDurationLong(seconds: number): string {
   return minutes ? `${hours} hr ${minutes} min` : `${hours} hr`;
 }
 
+const QUERY_FORMAT_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "tif", "tiff",
+  "mp4", "webm", "mkv", "mov", "mp3", "m4a", "ogg", "wav", "flac",
+  "pdf", "zip", "gz", "tar", "7z", "txt", "json", "xml", "csv", "html", "md",
+]);
+
+const MIME_EXTENSIONS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+  "image/avif": "avif",
+  "image/bmp": "bmp",
+  "image/x-icon": "ico",
+  "image/vnd.microsoft.icon": "ico",
+  "image/tiff": "tiff",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "text/plain": "txt",
+  "text/html": "html",
+  "application/xhtml+xml": "html",
+  "text/css": "css",
+  "text/javascript": "js",
+  "application/javascript": "js",
+  "application/x-javascript": "js",
+  "text/typescript": "ts",
+  "application/typescript": "ts",
+  "application/json": "json",
+  "text/json": "json",
+  "text/markdown": "md",
+  "text/csv": "csv",
+  "text/xml": "xml",
+  "application/xml": "xml",
+  "text/yaml": "yaml",
+  "application/x-yaml": "yaml",
+  "application/toml": "toml",
+  "text/x-python": "py",
+  "text/x-rust": "rs",
+  "text/x-c": "c",
+  "text/x-c++": "cpp",
+  "text/x-shellscript": "sh",
+  "application/x-sh": "sh",
+  "application/pdf": "pdf",
+  "application/zip": "zip",
+  "application/gzip": "gz",
+  "application/x-gzip": "gz",
+  "application/x-tar": "tar",
+  "application/x-7z-compressed": "7z",
+  "application/x-rar-compressed": "rar",
+  "application/vnd.rar": "rar",
+  "application/x-xz": "xz",
+  "application/zstd": "zst",
+  "application/wasm": "wasm",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/x-matroska": "mkv",
+  "video/quicktime": "mov",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/flac": "flac",
+  "audio/webm": "webm",
+};
+
+const MIME_LABELS: Record<string, string> = {
+  "image/png": "PNG image",
+  "image/jpeg": "JPEG image",
+  "image/jpg": "JPEG image",
+  "image/webp": "WebP image",
+  "image/gif": "GIF image",
+  "image/svg+xml": "SVG image",
+  "image/avif": "AVIF image",
+  "image/bmp": "BMP image",
+  "image/x-icon": "ICO icon",
+  "image/vnd.microsoft.icon": "ICO icon",
+  "image/tiff": "TIFF image",
+  "image/heic": "HEIC image",
+  "image/heif": "HEIF image",
+  "text/plain": "Plain text",
+  "text/html": "Web page (HTML)",
+  "application/xhtml+xml": "Web page (XHTML)",
+  "text/css": "CSS stylesheet",
+  "text/javascript": "JavaScript",
+  "application/javascript": "JavaScript",
+  "application/x-javascript": "JavaScript",
+  "text/typescript": "TypeScript",
+  "application/typescript": "TypeScript",
+  "application/json": "JSON",
+  "text/json": "JSON",
+  "text/markdown": "Markdown",
+  "text/csv": "CSV table",
+  "text/xml": "XML",
+  "application/xml": "XML",
+  "text/yaml": "YAML",
+  "application/x-yaml": "YAML",
+  "application/toml": "TOML",
+  "text/x-python": "Python source",
+  "text/x-rust": "Rust source",
+  "text/x-c": "C source",
+  "text/x-c++": "C++ source",
+  "text/x-shellscript": "Shell script",
+  "application/x-sh": "Shell script",
+  "application/pdf": "PDF document",
+  "application/zip": "ZIP archive",
+  "application/gzip": "Gzip archive",
+  "application/x-gzip": "Gzip archive",
+  "application/x-tar": "TAR archive",
+  "application/x-7z-compressed": "7z archive",
+  "application/x-rar-compressed": "RAR archive",
+  "application/vnd.rar": "RAR archive",
+  "application/x-xz": "XZ archive",
+  "application/zstd": "Zstd archive",
+  "application/wasm": "WebAssembly",
+  "application/octet-stream": "Binary file",
+  "video/mp4": "MP4 video",
+  "video/webm": "WebM video",
+  "video/x-matroska": "MKV video",
+  "video/quicktime": "MOV video",
+  "audio/mpeg": "MP3 audio",
+  "audio/mp4": "M4A audio",
+  "audio/ogg": "OGG audio",
+  "audio/wav": "WAV audio",
+  "audio/flac": "FLAC audio",
+};
+
+export function describeContentType(contentType: string | null | undefined): string | null {
+  if (!contentType) return null;
+  const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!mediaType) return null;
+  return MIME_LABELS[mediaType] ?? mediaType;
+}
+
+export function extensionFromContentType(contentType: string | null | undefined): string | null {
+  if (!contentType) return null;
+  const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return MIME_EXTENSIONS[mediaType] ?? null;
+}
+
 export function suggestedFilename(value: string): string {
   try {
-    const segments = new URL(value).pathname.split("/").filter(Boolean);
+    const parsed = new URL(value);
+    const segments = parsed.pathname.split("/").filter(Boolean);
     const segment = segments[segments.length - 1];
-    return sanitizeFilename(segment ? decodeURIComponent(segment) : "download.bin");
+    let name = sanitizeFilename(segment ? decodeURIComponent(segment) : "download.bin");
+    if (!/[^.]\.[A-Za-z0-9]{1,10}$/.test(name)) {
+      const hint = (parsed.searchParams.get("format") ?? parsed.searchParams.get("fm") ?? "").trim().toLowerCase();
+      if (QUERY_FORMAT_EXTENSIONS.has(hint)) {
+        name = sanitizeFilename(`${name}.${hint}`);
+      }
+    }
+    return name;
   } catch {
     return "download.bin";
   }
+}
+
+export function resolveSuggestedFilename(
+  url: string,
+  serverFileName: string | null | undefined,
+  contentType: string | null | undefined,
+): string {
+  const fromHeader = serverFileName?.trim() ? sanitizeFilename(serverFileName.trim()) : "";
+  const base = fromHeader || suggestedFilename(url);
+  if (/[^.]\.[A-Za-z0-9]{1,10}$/.test(base) && base !== "download.bin") {
+    return base;
+  }
+  const ext = extensionFromContentType(contentType);
+  if (!ext) return base;
+  const stem = base === "download.bin" ? "download" : base;
+  return sanitizeFilename(`${stem}.${ext}`);
 }
 
 export function formatDuration(seconds: number): string {
@@ -192,8 +357,13 @@ export type FileCategory = "video" | "audio" | "archive" | "image" | "doc" | "pk
 const VIDEO_EXT = new Set(["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "ts"]);
 const AUDIO_EXT = new Set(["mp3", "flac", "wav", "m4a", "ogg", "opus", "aac", "wma"]);
 const ARCHIVE_EXT = new Set(["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "cab"]);
-const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "ico"]);
-const DOC_EXT = new Set(["pdf", "doc", "docx", "txt", "md", "epub", "mobi", "csv", "json", "xml", "xls", "xlsx", "ppt", "pptx"]);
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "ico", "tif", "tiff", "heic", "heif"]);
+const DOC_EXT = new Set([
+  "pdf", "doc", "docx", "txt", "md", "epub", "mobi", "csv", "json", "xml", "xls", "xlsx", "ppt", "pptx",
+  "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rs", "py", "go", "java", "c", "cc", "cpp",
+  "h", "hpp", "cs", "rb", "php", "sh", "ps1", "bat", "sql", "yaml", "yml", "toml", "ini", "cfg", "conf",
+  "log", "diff", "patch",
+]);
 const PKG_EXT = new Set(["exe", "msi", "msix", "appx", "iso", "img", "dmg", "deb", "rpm", "apk", "aab", "pkg", "jar"]);
 
 /** Semantic file-type category and icon id for a download row or details header. */

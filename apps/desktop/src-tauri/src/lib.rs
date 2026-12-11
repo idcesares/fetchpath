@@ -250,6 +250,39 @@ async fn add_repository(
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct LinkInspectionView {
+    kind: fetchpath_protocol::model::LinkKind,
+    file_name: Option<String>,
+    content_type: Option<String>,
+    size_bytes: Option<u64>,
+    resumable: bool,
+}
+
+#[tauri::command]
+async fn inspect_link(url: String, engine: Engine<'_>) -> Result<LinkInspectionView, String> {
+    let engine = Arc::clone(&engine);
+    off_thread(move || {
+        match engine
+            .send(Command::InspectLink {
+                url: view::link(&url)?,
+            })
+            .map_err(text)?
+        {
+            CommandResult::LinkInspection { inspection } => Ok(LinkInspectionView {
+                kind: inspection.kind,
+                file_name: inspection.file_name,
+                content_type: inspection.content_type,
+                size_bytes: inspection.size_bytes,
+                resumable: inspection.resumable,
+            }),
+            other => Err(unexpected(&other)),
+        }
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PageImageView {
     url: String,
     filename: String,
@@ -928,6 +961,7 @@ pub fn run() {
             stop_engine,
             close_window,
             start_batch,
+            inspect_link,
             inspect_page_image,
             inspect_media,
             start_media_download,

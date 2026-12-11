@@ -11,6 +11,7 @@
     <header>
       <span class="mark" aria-hidden="true"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M5 18c5 0 3-12 8-12h6"/><circle cx="5" cy="18" r="1.6"/><path d="m16 3 3 3-3 3"/></svg></span>
       <h1>Fetchpath</h1>
+      <span id="version" class="version" hidden></span>
     </header>
 
     <p id="status" class="status" role="status" data-state="checking">Checking the connection to Fetchpath…</p>
@@ -19,13 +20,13 @@
     </p>
 
     <button id="send-page" type="button" disabled>Send this page to Fetchpath</button>
-    <p class="help" id="send-help">Use it on a video page, or right-click any link and choose <strong>Send link to Fetchpath</strong>.</p>
+    <p class="help" id="send-help">Use it on any page, raw code, or video, or right-click any link, image, or video to send it to Fetchpath.</p>
 
     <label class="switch" id="site-cookies-row" hidden>
       <input id="site-cookies" type="checkbox" />
-      <span id="site-cookies-label">Share sign-in cookies for this site</span>
+      <span id="site-cookies-label">Allow Fetchpath on this website</span>
     </label>
-    <p class="help" id="site-cookies-help" hidden>Only needed for downloads behind a login on this site. Public links and videos work without it.</p>
+    <p class="help" id="site-cookies-help" hidden>On by default so Fetchpath can download files, images, media, and signed-in pages here. Turn off to block Fetchpath on this website.</p>
 
     <label class="switch">
       <input id="auto-capture" type="checkbox" />

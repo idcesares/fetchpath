@@ -2,6 +2,7 @@ const api = globalThis.browser ?? globalThis.chrome;
 
 const statusText = document.getElementById("status");
 const statusHelp = document.getElementById("status-help");
+const versionBadge = document.getElementById("version");
 const sendPage = document.getElementById("send-page");
 const siteCookiesRow = document.getElementById("site-cookies-row");
 const siteCookies = document.getElementById("site-cookies");
@@ -17,7 +18,7 @@ const REASONS = {
   native_host_timeout: "Fetchpath took too long to answer. Try again once it is running.",
   capture_failed: "Fetchpath couldn't take this download.",
   site_permission_denied: "Fetchpath needs permission for this site to pass on your sign-in.",
-  site_excluded: "This site is excluded. Right-click the page and choose Allow this site in Fetchpath.",
+  site_excluded: "Fetchpath is blocked on this website. Turn on 'Allow Fetchpath on this website' below to enable it.",
   unsupported_scheme: "Only http and https pages can be sent.",
   "bridge.invalid_filename": "This page's file name could not be saved safely on Windows.",
   "bridge.invalid_cookie": "One of the site's cookies could not be passed to Fetchpath.",
@@ -69,19 +70,24 @@ async function render() {
   currentTab = tab ?? null;
   const tabUrl = httpUrl(tab?.url ?? "");
   currentOriginPattern = tabUrl ? `${tabUrl.protocol}//${tabUrl.hostname}/*` : null;
-  const hasSiteCookies = currentOriginPattern
-    ? Boolean(await api.permissions.contains({ origins: [currentOriginPattern] }).catch(() => false))
-    : false;
+  const excludedOrigins = Array.isArray(state?.excludedOrigins) ? state.excludedOrigins : [];
+  const siteAllowed = tabUrl ? !excludedOrigins.includes(tabUrl.origin) : false;
+  const manifestVersion = api.runtime.getManifest?.()?.version;
+  if (manifestVersion && versionBadge) {
+    versionBadge.textContent = `v${manifestVersion}`;
+    versionBadge.hidden = false;
+  }
   const connected = connection?.connected === true;
   statusText.dataset.state = connected ? "ok" : "bad";
   statusText.textContent = connected ? "Connected to Fetchpath" : "Fetchpath isn't answering";
   statusHelp.hidden = connected;
-  sendPage.disabled = !tabUrl;
+  sendPage.disabled = !tabUrl || !siteAllowed;
+  sendPage.textContent = tabUrl && !siteAllowed ? "Blocked on this website" : "Send this page to Fetchpath";
   siteCookiesRow.hidden = !tabUrl;
   siteCookiesHelp.hidden = !tabUrl;
   if (tabUrl) {
-    siteCookiesLabel.textContent = `Share sign-in cookies for ${tabUrl.hostname}`;
-    siteCookies.checked = hasSiteCookies;
+    siteCookiesLabel.textContent = `Allow Fetchpath on ${tabUrl.hostname}`;
+    siteCookies.checked = siteAllowed;
   }
   autoCapture.checked = state?.autoCapture === true;
 
@@ -123,31 +129,22 @@ sendPage.addEventListener("click", async () => {
 });
 
 siteCookies.addEventListener("change", async () => {
-  if (!currentOriginPattern) return;
-  const origins = [currentOriginPattern];
-  if (siteCookies.checked) {
-    const granted = await api.permissions.request({ origins }).catch(() => false);
-    if (!granted) {
-      siteCookies.checked = false;
-      show("Sign-in cookies were not shared for this site. Public links still work.", false);
-      return;
-    }
-    show("Fetchpath can now include your sign-in cookies for this site.", true);
-  } else {
-    await api.permissions.remove({ origins }).catch(() => false);
-    const stillGranted = Boolean(await api.permissions.contains({ origins }).catch(() => false));
-    if (stillGranted) {
-      siteCookies.checked = true;
-      show(
-        autoCapture.checked
-          ? "Automatic download sending already grants access to all sites. Turn it off first to revoke one site."
-          : "All-sites access is still granted in your browser's extension settings.",
-        false,
-      );
-      return;
-    }
-    show("Sign-in cookies will no longer be shared for this site.", true);
-  }
+  const tab = (await activeTab()) ?? currentTab;
+  const url = httpUrl(tab?.url ?? "");
+  if (!url) return;
+  const allow = siteCookies.checked;
+  await api.runtime.sendMessage({
+    type: "set_excluded",
+    url: url.href,
+    excluded: !allow,
+  });
+  await render().catch(() => {});
+  show(
+    allow
+      ? `Fetchpath is allowed on ${url.hostname}.`
+      : `Fetchpath is blocked on ${url.hostname}.`,
+    true,
+  );
 });
 
 autoCapture.addEventListener("change", async () => {
@@ -159,14 +156,13 @@ autoCapture.addEventListener("change", async () => {
     const granted = await api.permissions
       .request({
         permissions: ["downloads"],
-        origins: ["http://*/*", "https://*/*"],
       })
       .catch(() => false);
     await pendingWrite.catch(() => {});
     if (!granted) {
       await pendingStorage().remove("pendingAutoCapture").catch(() => {});
       autoCapture.checked = false;
-      show("Automatic sending needs permission to see downloads and read sign-ins for the sites they come from.", false);
+      show("Automatic sending needs permission to watch downloads in this browser.", false);
       return;
     }
   }

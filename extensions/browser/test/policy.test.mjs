@@ -33,6 +33,10 @@ test("redaction and filename derivation never expose URL secrets or path separat
   // Trailing non-ASCII whitespace before a dot must not leave "." or "..".
   assert.equal(policy.suggestedFilename("https://files.example.test/.%C2%A0."), "download.bin");
   assert.equal(policy.suggestedFilename("https://files.example.test/..%C2%A0."), "download.bin");
+  // Query format hints supply an extension for extensionless CDN image URLs.
+  assert.equal(policy.suggestedFilename("https://pbs.twimg.com/media/abc123?format=jpg&name=large"), "abc123.jpg");
+  assert.equal(policy.suggestedFilename("https://images.example.test/photo?fm=webp"), "photo.webp");
+  assert.equal(policy.suggestedFilename("https://files.example.test/already.png?format=jpg"), "already.png");
 });
 
 test("a page send without a file extension is named from the title, always as a safe .html leaf", () => {
