@@ -580,10 +580,13 @@ fn perform_scheduled_attempt(
         // Every lane has stopped by now. Quiesce the disk writer BEFORE closing
         // or finishing the hasher/commit worker so CommitQueue never reads
         // bytes that have not reached the OS file handle.
-        let remove_cancel = request.cancellation.is_cancelled()
-            && request.cancel_cleanup == CancelCleanup::RemoveStaging;
+        let cleanup = request
+            .cancellation
+            .effective_cleanup(request.cancel_cleanup);
+        let remove_cancel =
+            request.cancellation.is_cancelled() && cleanup == CancelCleanup::RemoveStaging;
         let retain_cancel = request.cancellation.is_cancelled()
-            && request.cancel_cleanup == CancelCleanup::RetainStaging
+            && cleanup == CancelCleanup::RetainStaging
             && !write_queue.failed()
             && !commit_queue.failed();
         if remove_cancel {
@@ -649,8 +652,10 @@ fn perform_scheduled_attempt(
 
     // All handles, the async disk writer, and the commit worker are quiescent.
     // Removal takes precedence over a concurrent storage error on cancel.
-    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RemoveStaging
-    {
+    let cleanup = request
+        .cancellation
+        .effective_cleanup(request.cancel_cleanup);
+    if request.cancellation.is_cancelled() && cleanup == CancelCleanup::RemoveStaging {
         return Err(CallbackFailure::Cancelled);
     }
     if let Some(error) = write_queue.take_error() {
@@ -659,8 +664,7 @@ fn perform_scheduled_attempt(
     if let Some(error) = commit_queue.take_error() {
         return Err(CallbackFailure::Storage(error));
     }
-    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RetainStaging
-    {
+    if request.cancellation.is_cancelled() && cleanup == CancelCleanup::RetainStaging {
         return Err(CallbackFailure::Cancelled);
     }
     match result {
@@ -794,7 +798,10 @@ fn completed(
 }
 
 pub(crate) fn cancelled(request: &DownloadRequest, store: &CheckpointStore) -> DownloadError {
-    let staging = match request.cancel_cleanup {
+    let staging = match request
+        .cancellation
+        .effective_cleanup(request.cancel_cleanup)
+    {
         CancelCleanup::RetainStaging => store
             .staging()
             .exists()
@@ -959,10 +966,13 @@ fn perform_compatibility_attempt(
         );
 
         let final_written = written_len.get();
-        let remove_cancel = request.cancellation.is_cancelled()
-            && request.cancel_cleanup == CancelCleanup::RemoveStaging;
+        let cleanup = request
+            .cancellation
+            .effective_cleanup(request.cancel_cleanup);
+        let remove_cancel =
+            request.cancellation.is_cancelled() && cleanup == CancelCleanup::RemoveStaging;
         let retain_cancel = request.cancellation.is_cancelled()
-            && request.cancel_cleanup == CancelCleanup::RetainStaging
+            && cleanup == CancelCleanup::RetainStaging
             && !commit_queue.failed();
         if remove_cancel || size_changed.get() {
             commit_queue.abort();
@@ -1005,8 +1015,10 @@ fn perform_compatibility_attempt(
         transfer_result
     });
 
-    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RemoveStaging
-    {
+    let cleanup = request
+        .cancellation
+        .effective_cleanup(request.cancel_cleanup);
+    if request.cancellation.is_cancelled() && cleanup == CancelCleanup::RemoveStaging {
         return Err(CallbackFailure::Cancelled);
     }
     if size_changed.get() {
@@ -1018,8 +1030,7 @@ fn perform_compatibility_attempt(
     if let Some(error) = commit_queue.take_error() {
         return Err(CallbackFailure::Storage(error));
     }
-    if request.cancellation.is_cancelled() && request.cancel_cleanup == CancelCleanup::RetainStaging
-    {
+    if request.cancellation.is_cancelled() && cleanup == CancelCleanup::RetainStaging {
         return Err(CallbackFailure::Cancelled);
     }
 

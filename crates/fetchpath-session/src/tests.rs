@@ -250,6 +250,7 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
     let paused = new_job();
     let (first_written, at_second_range) = mpsc::channel();
     let (release, continue_range) = mpsc::channel();
+    let continue_range = std::sync::Mutex::new(continue_range);
     let first_plan = plan.clone();
     let first_cache_root = cache_root.clone();
     let first_xorb_a = xorb_a.clone();
@@ -265,8 +266,20 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
                     if url.ends_with("/a") {
                         return Ok(first_xorb_a.clone());
                     }
+                    // Ranges are fetched in parallel: wait until the first
+                    // range's byte is written before pausing in this one.
+                    for _ in 0..500 {
+                        if fs::read(staging).is_ok_and(|bytes| bytes == b"a") {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                     first_written.send(staging.to_path_buf()).unwrap();
-                    continue_range.recv_timeout(Duration::from_secs(5)).unwrap();
+                    continue_range
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
                     assert!(request.cancellation.is_cancelled());
                     Err("paused".into())
                 },
@@ -2591,4 +2604,81 @@ fn missing_browser_secret_is_quarantined_without_poisoning_list() {
             .unwrap_or_default()
             .ends_with("good.bin")
     );
+}
+
+#[test]
+fn cancelling_a_paused_job_removes_staging_while_pause_retains_it() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("paused-cancel.bin");
+    let dest_hash = format!("{:x}", Sha256::digest(b"paused-cancel.bin"));
+    let base = format!(".fetchpath-{}-{}", &dest_hash[..24], "a".repeat(24));
+    let staging = dir.path().join(format!("{base}.part"));
+    let checkpoint = dir.path().join(format!("{base}.checkpoint.1"));
+    std::fs::write(&staging, b"partial-bytes").unwrap();
+    std::fs::write(&checkpoint, b"checkpoint-meta").unwrap();
+    assert!(staging.exists() && checkpoint.exists());
+
+    let session = Session::in_memory(1);
+    let jobs = session
+        .enqueue(vec![JobDraft {
+            url: "https://example.com/paused-cancel.bin".into(),
+            destination: destination.display().to_string(),
+            checksum: None,
+            not_before_ms: Some(u64::MAX / 2),
+        }])
+        .unwrap();
+    let id = &jobs[0].job_id;
+    let paused = session.pause(id).unwrap();
+    assert_eq!(paused.state, "paused");
+    assert!(staging.exists(), "pause must retain staging");
+    assert!(checkpoint.exists(), "pause must retain checkpoint");
+
+    let cancelled = session.cancel(id).unwrap();
+    assert_eq!(cancelled.outcome, "accepted");
+    assert_eq!(cancelled.job.state, "cancelled");
+    assert!(
+        !staging.exists(),
+        "cancel with retain_partial=false must remove staging"
+    );
+    assert!(
+        !checkpoint.exists(),
+        "cancel with retain_partial=false must remove checkpoint"
+    );
+}
+
+#[test]
+fn cancel_keeps_staging_shared_with_another_live_job_on_the_destination() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("shared.bin");
+    let dest_hash = format!("{:x}", Sha256::digest(b"shared.bin"));
+    let base = format!(".fetchpath-{}-{}", &dest_hash[..24], "b".repeat(24));
+    let staging = dir.path().join(format!("{base}.part"));
+    std::fs::write(&staging, b"partial-bytes").unwrap();
+
+    let session = Session::in_memory(1);
+    let draft = |name: &str| JobDraft {
+        url: format!("https://example.com/{name}"),
+        destination: destination.display().to_string(),
+        checksum: None,
+        not_before_ms: Some(u64::MAX / 2),
+    };
+    let mut jobs = session.enqueue(vec![draft("a.bin")]).unwrap();
+    jobs.extend(session.enqueue(vec![draft("b.bin")]).unwrap());
+    for job in &jobs {
+        session.pause(&job.job_id).unwrap();
+    }
+    let first = session.cancel(&jobs[0].job_id).unwrap();
+    assert_eq!(first.job.state, "cancelled");
+    assert!(
+        staging.exists(),
+        "another live job still targets this destination"
+    );
+
+    let second = session.cancel(&jobs[1].job_id).unwrap();
+    assert_eq!(second.job.state, "cancelled");
+    assert!(!staging.exists(), "the last cancel removes the staging");
 }

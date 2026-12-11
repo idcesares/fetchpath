@@ -69,6 +69,7 @@ pub const BUFFER_BYTES: usize = 16 * 1024;
 
 struct CancelState {
     cancelled: AtomicBool,
+    remove_staging: AtomicBool,
     received: AtomicU64,
     /// Engine-confirmed total size, or 0 while the source has not stated one.
     /// A download manager that guesses a total reports a percentage that walks
@@ -85,6 +86,7 @@ impl Default for CancellationToken {
     fn default() -> Self {
         Self(Arc::new(CancelState {
             cancelled: AtomicBool::new(false),
+            remove_staging: AtomicBool::new(false),
             received: AtomicU64::new(0),
             total: AtomicU64::new(0),
             published: AtomicBool::new(false),
@@ -106,6 +108,29 @@ impl CancellationToken {
         }
         self.0.cancelled.store(true, Ordering::Release);
         true
+    }
+    /// Cancels the transfer and marks staging/checkpoint files for removal
+    /// once worker I/O quiesces. Returns true when cancellation won the
+    /// publication race.
+    pub fn cancel_removing_staging(&self) -> bool {
+        let _gate = self
+            .0
+            .publication_gate
+            .lock()
+            .expect("publication gate poisoned");
+        if self.0.published.load(Ordering::Acquire) {
+            return false;
+        }
+        self.0.remove_staging.store(true, Ordering::Release);
+        self.0.cancelled.store(true, Ordering::Release);
+        true
+    }
+    pub fn effective_cleanup(&self, configured: CancelCleanup) -> CancelCleanup {
+        if self.0.remove_staging.load(Ordering::Acquire) {
+            CancelCleanup::RemoveStaging
+        } else {
+            configured
+        }
     }
     pub fn is_cancelled(&self) -> bool {
         self.0.cancelled.load(Ordering::Acquire)
@@ -510,6 +535,12 @@ fn cancelled(staging: PathBuf, cleanup: CancelCleanup) -> DownloadError {
         CancelCleanup::RemoveStaging => cleanup_staging(&staging),
     };
     DownloadError::Cancelled { staging }
+}
+
+/// Removes any staging (`.part`) and checkpoint files belonging to
+/// `destination`, without touching `destination` itself.
+pub fn remove_staging_for_destination(destination: &std::path::Path) -> std::io::Result<()> {
+    fetchpath_storage::remove_staging_for_destination(destination)
 }
 
 /// Streams one HTTP representation through recoverable same-volume checkpoints,
@@ -962,6 +993,21 @@ impl FileJob {
                     transition(&mut state, FileJobState::Completed);
                 }
                 Err(DownloadError::Cancelled { staging }) => {
+                    // A remove request that arrived after the transfer made its
+                    // own cleanup decision (the job was already cancelling with
+                    // retain) is honoured here, under the job lock that
+                    // `cancel_removing_staging` also takes.
+                    let staging = match staging {
+                        Some(path)
+                            if token.effective_cleanup(CancelCleanup::RetainStaging)
+                                == CancelCleanup::RemoveStaging =>
+                        {
+                            fetchpath_storage::remove_staging_file(&path)
+                                .err()
+                                .map(|_| path)
+                        }
+                        other => other,
+                    };
                     state.snapshot.staging_cleanup_pending = staging;
                     transition(&mut state, FileJobState::Cancelled);
                 }
@@ -980,19 +1026,36 @@ impl FileJob {
         Ok(())
     }
     pub fn cancel(&self) -> CancelResult {
+        self.cancel_inner(false)
+    }
+
+    pub fn cancel_removing_staging(&self) -> CancelResult {
+        self.cancel_inner(true)
+    }
+
+    fn cancel_inner(&self, remove_staging: bool) -> CancelResult {
         let mut state = self.inner.lock().unwrap();
         match state.snapshot.state {
             FileJobState::Completed | FileJobState::Cancelled | FileJobState::Failed => {
                 CancelResult::AlreadyTerminal
             }
             FileJobState::Queued => {
-                self.cancellation.cancel();
+                if remove_staging {
+                    self.cancellation.cancel_removing_staging();
+                } else {
+                    self.cancellation.cancel();
+                }
                 transition(&mut state, FileJobState::Cancelled);
                 CancelResult::Accepted
             }
             FileJobState::Running => {
                 drop(state);
-                if !self.cancellation.cancel() {
+                let won = if remove_staging {
+                    self.cancellation.cancel_removing_staging()
+                } else {
+                    self.cancellation.cancel()
+                };
+                if !won {
                     return CancelResult::TooLate;
                 }
                 let mut state = self.inner.lock().unwrap();
@@ -1001,7 +1064,16 @@ impl FileJob {
                 }
                 CancelResult::Accepted
             }
-            FileJobState::Cancelling => CancelResult::Accepted,
+            FileJobState::Cancelling => {
+                // Set while holding the job lock, so the worker's terminal
+                // transition either sees the request or has already ended the
+                // job (and the caller then cleans up the inactive staging).
+                if remove_staging {
+                    let _ = self.cancellation.cancel_removing_staging();
+                }
+                drop(state);
+                CancelResult::Accepted
+            }
         }
     }
     /// The byte ranges this download has in flight right now, received but
@@ -1802,6 +1874,45 @@ Connection: close
         assert!(!destination.exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remove_request_overrides_retained_staging_even_when_late() {
+        for late in [false, true] {
+            let dir = temp_dir(if late {
+                "late-remove"
+            } else {
+                "remove-override"
+            });
+            let (url, server) = server(vec![9; 1024 * 1024], true);
+            let destination = dir.join("partial.bin");
+            let job = FileJob::create_recoverable(url, destination.clone());
+            job.start().unwrap();
+            for _ in 0..100 {
+                if job.snapshot().bytes_received > 0 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            if late {
+                // A retaining stop (pause, disk reserve) is already under way.
+                assert_eq!(job.cancel(), CancelResult::Accepted);
+            }
+            let outcome = job.cancel_removing_staging();
+            job.join();
+            server.join().unwrap();
+            if outcome == CancelResult::AlreadyTerminal {
+                // The worker ended first: the session cleans the inactive job.
+                remove_staging_for_destination(&destination).unwrap();
+            } else {
+                assert_eq!(outcome, CancelResult::Accepted);
+                assert_eq!(job.snapshot().staging_cleanup_pending, None);
+            }
+            assert_eq!(job.snapshot().state, FileJobState::Cancelled);
+            assert!(!destination.exists());
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "late={late}");
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

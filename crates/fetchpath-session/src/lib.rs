@@ -846,19 +846,58 @@ impl Session {
                 record.view.finished_at_ms = record.finished_at_ms;
             }
         }
+        let was_paused = record.view.state == "paused";
+        if was_paused {
+            record.view.state = "cancelled".into();
+            record.view.error = None;
+            record.view.action = None;
+            record.view.retryable = false;
+            record.finished_at_ms = Some(now_ms());
+            record.view.finished_at_ms = record.finished_at_ms;
+        }
         let outcome = if let Some(job) = record.job.as_ref() {
-            match job.cancel() {
+            match job.cancel_removing_staging() {
                 // A size stop already cancelled it; this cancel is the one
                 // that counts.
-                "already_terminal" if awaiting => "accepted",
+                "already_terminal" if awaiting || was_paused => "accepted",
                 outcome => outcome,
             }
-        } else if awaiting || held_for_space {
+        } else if awaiting || held_for_space || was_paused {
             "accepted"
         } else {
             "already_terminal"
         };
         refresh_record(record);
+        // Clean up retained staging/checkpoint files for inactive (e.g. paused,
+        // queued, or already-stopped) file jobs when no other non-terminal job
+        // targets the same destination. Running jobs clean up their own staging
+        // after worker I/O quiesces via `cancel_removing_staging()`.
+        // Only a job that has actually ended cancelled loses its partial data:
+        // a `needs_source` or retryable `failed` job keeps what it has.
+        let cleanup_destination = if outcome != "too_late"
+            && record.view.state == "cancelled"
+            && record.view.kind == "file"
+        {
+            Some(record.destination.clone())
+        } else {
+            None
+        };
+        if let Some(destination) = cleanup_destination {
+            // A retryable `failed` or `needs_source` sibling still owns resumable
+            // staging under this destination, so only cancelled or completed
+            // siblings let the scan run.
+            let shared_active = state.records.iter().any(|other| {
+                other.id != job_id
+                    && other.destination == destination
+                    && !matches!(other.view.state.as_str(), "cancelled" | "completed")
+            });
+            if !shared_active
+                && fetchpath_core::remove_staging_for_destination(&destination).is_err()
+                && let Some(record) = state.records.iter_mut().find(|r| r.id == job_id)
+            {
+                record.view.cleanup_pending = true;
+            }
+        }
         self.save_locked(&mut state)?;
         Ok(CancelResponse {
             outcome,

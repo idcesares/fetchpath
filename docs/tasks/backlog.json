@@ -2834,7 +2834,7 @@
       ],
       "status": "blocked",
       "owner": "Isaac",
-      "priority": "P2",
+      "priority": "P3",
       "review": "strong",
       "files": [
         "docs/architecture/specs",
@@ -3783,32 +3783,6 @@
       "blockedReason": "Deferred to the future roadmap. Isaac has no VPS right now, so checklist A (DNS, Let's Encrypt, the phone on mobile data, and the desktop click) is not running. Next action: when he has a VPS and a domain, follow docs/plan/linux-vps-validation.md checklist A and record the result in SHARE-RELAY.md with no key and no link."
     },
     {
-      "owner": "Isaac",
-      "id": "FP-119",
-      "title": "Add Direct mode: certificate, share-port firewall rule and exposure warning",
-      "milestone": "M18",
-      "dependsOn": [
-        "FP-117"
-      ],
-      "status": "blocked",
-      "priority": "P3",
-      "review": "strong",
-      "files": [
-        "apps/cli",
-        "apps/desktop",
-        "crates",
-        "docs/user"
-      ],
-      "acceptanceIds": [
-        "A07",
-        "A10"
-      ],
-      "acceptance": "Direct mode of docs/architecture/specs/2026-10-31-file-transfer-and-sharing-design.md: ACME certificate for the person's domain, a Windows Firewall rule for the share port only, an explicit exposure warning, no automatic router port opening, and any DNS API token handled as a secret and not the default path.",
-      "verification": "Gate X7 for this mode on a real home connection with a phone on mobile data; only the share port answers from outside; secret handling reviewed independently because it opens the home PC to the internet.",
-      "evidence": [],
-      "blockedReason": "Waits on Isaac's decision to expose the home PC. Direct mode is not started. Next action: he accepts that exposure, or the task stays blocked. It does not use the VPS relay."
-    },
-    {
       "owner": "agent",
       "id": "FP-120",
       "title": "Send to paired devices on the LAN",
@@ -4125,7 +4099,7 @@
       "title": "Seal the relay enrollment key on Linux with the Secret Service",
       "milestone": "M19",
       "dependsOn": [],
-      "status": "proposed",
+      "status": "todo",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
@@ -4151,7 +4125,7 @@
       "dependsOn": [
         "FP-132"
       ],
-      "status": "proposed",
+      "status": "todo",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
@@ -4181,7 +4155,7 @@
       ],
       "status": "blocked",
       "owner": "Isaac",
-      "priority": "P2",
+      "priority": "P3",
       "review": "strong",
       "files": [
         "apps/cli/src/share",
@@ -5170,6 +5144,67 @@
         "docs/development/evidence/http-adaptive/fp164-loopback.json"
       ],
       "blockedReason": null
+    },
+    {
+      "id": "FP-165",
+      "milestone": "M23",
+      "priority": "P1",
+      "status": "done",
+      "owner": "agent",
+      "review": "strong",
+      "title": "Clean up staging and checkpoint files when cancelling with retain_partial: false",
+      "dependsOn": [
+        "FP-156",
+        "FP-157"
+      ],
+      "acceptanceIds": [
+        "A03",
+        "A04"
+      ],
+      "files": [
+        "crates/fetchpath-storage/src/lib.rs",
+        "crates/fetchpath-core/src/lib.rs",
+        "crates/fetchpath-core/src/transfer.rs",
+        "crates/fetchpath-session/src/lib.rs",
+        "crates/fetchpath-session/src/record.rs",
+        "crates/fetchpath-session/src/tests.rs",
+        "docs/development/RELEASE-CANDIDATE.md"
+      ],
+      "acceptance": "Cancelling a file or multi-source job with retain_partial: false removes its staging (.fetchpath-*.part) and checkpoint files once transfer work has quiesced, never deletes a published destination, and still preserves staging when pausing or cancelling with retain_partial: true.",
+      "verification": "Unit and session tests covering cancel(retain_partial=false) removing staging+checkpoint while leaving published files untouched, and pause/cancel(retain_partial=true) retaining recoverable staging; strict clippy and fmt clean.",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md"
+      ]
+    },
+    {
+      "id": "FP-166",
+      "milestone": "M23",
+      "priority": "P1",
+      "status": "done",
+      "owner": "agent",
+      "review": "strong",
+      "title": "Parallelize Hugging Face Xet xorb range fetches with bounded concurrency and memory",
+      "dependsOn": [
+        "FP-161"
+      ],
+      "acceptanceIds": [
+        "A02",
+        "A05",
+        "A09"
+      ],
+      "files": [
+        "adapters/providers/src/xet.rs",
+        "adapters/providers/src/lib.rs",
+        "adapters/providers/tests/xet.rs",
+        "crates/fetchpath-session/src/xet.rs",
+        "crates/fetchpath-session/src/tests.rs",
+        "docs/development/ENGINE-REDESIGN.md"
+      ],
+      "acceptance": "Xet reconstruction fetches distinct xorb byte ranges concurrently up to a bounded concurrency limit while preserving the 128 MiB aggregate decompression cap, 64 MiB deferred cache cap, keyed-BLAKE3 chunk/xorb/file verification, listing SHA-256 non-override, and fail-closed tamper rejection.",
+      "verification": "Controlled multi-xorb fixture tests proving concurrent fetch speedup, bounded concurrency/memory, cancellation/error cleanup, and tamper rejection without cache poisoning; strict clippy and fmt clean.",
+      "evidence": [
+        "docs/development/ENGINE-REDESIGN.md"
+      ]
     }
   ]
 }

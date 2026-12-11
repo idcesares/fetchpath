@@ -100,19 +100,21 @@ pub(crate) fn materialize_xet_file(
     })
 }
 
+/// The production (parallel) reconstruction with the range fetch injected, so
+/// session tests run the same path as `materialize_xet_file`.
 pub(crate) fn materialize_xet_file_with(
     plan: &XetReconstruction,
     staging: &Path,
     cache: &mut ContentCache,
     request: &DownloadRequest,
-    fetch_range: impl FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
+    fetch_range: impl Fn(&str, u64, u64) -> Result<Vec<u8>, String> + Send + Sync,
 ) -> Result<Option<(u64, String)>, DownloadError> {
     let cancellation = &request.cancellation;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
     cancellation.set_total(Some(plan.total_bytes));
-    let report = fetchpath_providers::reconstruct_xet_staging_with(
+    let report = fetchpath_providers::reconstruct_xet_staging_parallel(
         plan,
         staging,
         cache,
@@ -126,6 +128,13 @@ pub(crate) fn materialize_xet_file_with(
             Ok(())
         },
     );
+    finish_xet_staging(staging, report)
+}
+
+fn finish_xet_staging(
+    staging: &Path,
+    report: Result<fetchpath_providers::XetTransferReport, XetError>,
+) -> Result<Option<(u64, String)>, DownloadError> {
     let retained = || staging.exists().then(|| staging.to_path_buf());
     match report {
         Ok(report) => Ok(Some((report.total_bytes, report.observed_sha256))),

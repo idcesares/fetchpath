@@ -29,13 +29,16 @@ use fetchpath_cache::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// Upper bound on concurrent xorb range fetches per file (FP-166).
+pub const MAX_CONCURRENT_XORB_FETCHES: usize = 4;
 
 /// Upper bound for Xet reconstruction metadata JSON (8 MiB).
 pub const MAX_XET_METADATA_BYTES: usize = 8 * 1024 * 1024;
@@ -704,19 +707,49 @@ where
     let staging = staging_path_for(destination)?;
     let mut report =
         reconstruct_xet_staging_with(plan, &staging, cache, provenance, fetch_range, |_| Ok(()))?;
-    let _staging_guard = StagingGuard {
-        path: &staging,
-        keep: false,
-    };
-    match fs::hard_link(&staging, destination) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(XetError::DestinationExists(destination.to_path_buf()));
-        }
-        Err(err) => return Err(XetError::Storage(err)),
-    }
+    publish_staging_create_only(&staging, destination)?;
     report.destination = destination.to_path_buf();
     Ok(report)
+}
+
+/// Parallel variant of [`reconstruct_xet_file_with`] that prefetches up to
+/// [`MAX_CONCURRENT_XORB_FETCHES`] distinct xorb ranges concurrently within the
+/// 128 MiB aggregate decoded memory cap (FP-166).
+pub fn reconstruct_xet_file_parallel<F>(
+    plan: &XetReconstruction,
+    destination: &Path,
+    cache: &mut ContentCache,
+    provenance: Provenance,
+    fetch_range: F,
+) -> Result<XetTransferReport, XetError>
+where
+    F: Fn(&str, u64, u64) -> Result<Vec<u8>, String> + Send + Sync,
+{
+    if destination.exists() {
+        return Err(XetError::DestinationExists(destination.to_path_buf()));
+    }
+    let staging = staging_path_for(destination)?;
+    let mut report =
+        reconstruct_xet_staging_parallel(plan, &staging, cache, provenance, fetch_range, |_| {
+            Ok(())
+        })?;
+    publish_staging_create_only(&staging, destination)?;
+    report.destination = destination.to_path_buf();
+    Ok(report)
+}
+
+fn publish_staging_create_only(staging: &Path, destination: &Path) -> Result<(), XetError> {
+    let _staging_guard = StagingGuard {
+        path: staging,
+        keep: false,
+    };
+    match fs::hard_link(staging, destination) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            Err(XetError::DestinationExists(destination.to_path_buf()))
+        }
+        Err(err) => Err(XetError::Storage(err)),
+    }
 }
 
 /// Reconstructs verified bytes into a caller-owned staging path, without
@@ -734,12 +767,118 @@ where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
 {
     cache.begin_deferred_index();
-    let result = reconstruct_terms(plan, staging, cache, provenance, fetch_range, on_progress);
+    let mut source = SequentialRangeSource { fetch_range };
+    let result = reconstruct_terms(plan, staging, cache, provenance, &mut source, on_progress);
+    let _ = cache.flush_index();
+    result
+}
+
+/// Parallel variant of [`reconstruct_xet_staging_with`] that prefetches distinct
+/// xorb ranges concurrently up to [`MAX_CONCURRENT_XORB_FETCHES`] while
+/// preserving the 128 MiB decoded memory cap and zero-network warm cache path.
+pub fn reconstruct_xet_staging_parallel<F>(
+    plan: &XetReconstruction,
+    staging: &Path,
+    cache: &mut ContentCache,
+    provenance: Provenance,
+    fetch_range: F,
+    on_progress: impl FnMut(u64) -> io::Result<()>,
+) -> Result<XetTransferReport, XetError>
+where
+    F: Fn(&str, u64, u64) -> Result<Vec<u8>, String> + Send + Sync,
+{
+    cache.begin_deferred_index();
+    let predicted = match predict_fetch_misses(plan, cache) {
+        Ok(predicted) => predicted,
+        Err(error) => {
+            let _ = cache.flush_index();
+            return Err(error);
+        }
+    };
+    let abort = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        let mut source = ParallelRangeSource::new(scope, plan, &predicted, &fetch_range, &abort);
+        let outcome = reconstruct_terms(plan, staging, cache, provenance, &mut source, on_progress);
+        if outcome.is_err() {
+            source.abort();
+        }
+        source.drain();
+        outcome
+    });
     let _ = cache.flush_index();
     result
 }
 
 type ChunkEntry = ([u8; 32], u64);
+
+fn xorb_manifest_usable(term: &XetTermSpec, manifest: Option<&[ChunkEntry]>) -> bool {
+    manifest.is_some_and(|entries| {
+        term.chunk_end <= entries.len()
+            && entries[term.chunk_start..term.chunk_end]
+                .iter()
+                .map(|(_, len)| *len)
+                .sum::<u64>()
+                == term.unpacked_length
+    })
+}
+
+/// The verified identity a chunk is expected to have, from the xorb manifest
+/// when it covers the term, otherwise from the whole-file manifest.
+fn expected_chunk_entry(
+    manifest_usable: bool,
+    manifest: Option<&[ChunkEntry]>,
+    file_manifest: Option<&[ChunkEntry]>,
+    chunk_idx: usize,
+    file_chunk_cursor: usize,
+) -> Option<ChunkEntry> {
+    if manifest_usable {
+        manifest.map(|entries| entries[chunk_idx])
+    } else {
+        file_manifest.and_then(|entries| entries.get(file_chunk_cursor).copied())
+    }
+}
+
+/// Ranges the reconstruction will have to fetch: any range with a term chunk
+/// that has no verified identity or no cache entry. Uses the same identity
+/// logic as `reconstruct_terms` and the cache index only (no re-hashing).
+fn predict_fetch_misses(
+    plan: &XetReconstruction,
+    cache: &mut ContentCache,
+) -> Result<HashSet<FetchRangeKey>, XetError> {
+    let expected_total_chunks: usize = plan.terms.iter().map(|t| t.chunk_end - t.chunk_start).sum();
+    let file_manifest = load_verified_file_manifest(cache, plan.file_hash)?
+        .filter(|entries| entries.len() == expected_total_chunks);
+    let mut manifests: HashMap<[u8; 32], Option<Vec<ChunkEntry>>> = HashMap::new();
+    let mut misses = HashSet::new();
+    let mut cursor = 0usize;
+    for term in &plan.terms {
+        if let std::collections::hash_map::Entry::Vacant(slot) = manifests.entry(term.xorb_hash) {
+            slot.insert(load_verified_manifest(cache, term.xorb_hash)?);
+        }
+        let manifest = manifests[&term.xorb_hash].as_deref();
+        let usable = xorb_manifest_usable(term, manifest);
+        let mut miss = false;
+        for chunk_idx in term.chunk_start..term.chunk_end {
+            let entry = expected_chunk_entry(
+                usable,
+                manifest,
+                file_manifest.as_deref(),
+                chunk_idx,
+                cursor,
+            );
+            cursor += 1;
+            miss |= entry.is_none_or(|(hash, _)| {
+                cache
+                    .lookup(&ContentId::from_xet_chunk_blake3_bytes(hash))
+                    .is_none()
+            });
+        }
+        if miss {
+            misses.insert(FetchRangeKey::from_term(term));
+        }
+    }
+    Ok(misses)
+}
 
 fn load_verified_manifest(
     cache: &mut ContentCache,
@@ -787,6 +926,7 @@ fn fetch_and_decode_range<F>(
     term: &XetTermSpec,
     fetch_range: &mut F,
     range_requests: &mut usize,
+    max_unpacked: usize,
 ) -> Result<DecodedXorbRange, XetError>
 where
     F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
@@ -822,7 +962,7 @@ where
         &payload,
         expected_chunks,
         MAX_XET_CHUNK_BYTES as usize,
-        MAX_XORB_UNPACKED_BYTES,
+        max_unpacked.min(MAX_XORB_UNPACKED_BYTES),
     )
     .map_err(XetError::MalformedXorb)?;
 
@@ -868,17 +1008,306 @@ fn write_chunk_bytes(
     Ok(wrote)
 }
 
-fn reconstruct_terms<F>(
+trait RangeSource {
+    fn prefetch(&mut self, held_decoded_bytes: usize);
+    fn fetch(
+        &mut self,
+        key: &FetchRangeKey,
+        term: &XetTermSpec,
+        held_decoded_bytes: usize,
+        range_requests: &mut usize,
+    ) -> Result<DecodedXorbRange, XetError>;
+    /// True when this range is already being fetched (or has been): the main
+    /// loop then consumes it instead of re-reading the cache.
+    fn has_prefetched(&self, _key: &FetchRangeKey) -> bool {
+        false
+    }
+    fn abort(&mut self) {}
+}
+
+struct SequentialRangeSource<F> {
+    fetch_range: F,
+}
+
+impl<F> RangeSource for SequentialRangeSource<F>
+where
+    F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
+{
+    fn prefetch(&mut self, _held_decoded_bytes: usize) {}
+
+    fn fetch(
+        &mut self,
+        _key: &FetchRangeKey,
+        term: &XetTermSpec,
+        _held_decoded_bytes: usize,
+        range_requests: &mut usize,
+    ) -> Result<DecodedXorbRange, XetError> {
+        fetch_and_decode_range(
+            term,
+            &mut self.fetch_range,
+            range_requests,
+            MAX_XORB_UNPACKED_BYTES,
+        )
+    }
+}
+
+/// Peak working-set budget for parallel admission: the sequential worst case
+/// (one 128 MiB compressed range being decoded into 128 MiB, plus the 64 MiB
+/// deferred cache). Ranges beyond the first in flight are admitted only while
+/// held + deferred + in-flight estimates stay within it.
+const PARALLEL_MEMORY_BUDGET: usize =
+    MAX_XORB_FETCH_BYTES as usize + MAX_XORB_UNPACKED_BYTES + MAX_DEFERRED_CACHE_BYTES;
+
+type RangeHandle<'scope> =
+    std::thread::ScopedJoinHandle<'scope, Result<DecodedXorbRange, XetError>>;
+
+struct PlannedRange {
+    key: FetchRangeKey,
+    term: XetTermSpec,
+    /// Enforced decode limit: this file's term bytes for the range plus
+    /// `MAX_XET_CHUNK_BYTES` for every fetched chunk no term uses.
+    max_unpacked: usize,
+    /// `max_unpacked` plus the compressed span held while decoding.
+    est_bytes: usize,
+}
+
+struct ParallelRangeSource<'scope, 'env, F> {
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    fetch_range: &'env F,
+    abort: &'env AtomicBool,
+    /// Predicted cache misses in first-use order.
+    pending: VecDeque<PlannedRange>,
+    /// Every distinct range of the plan, for misses the prediction missed.
+    planned: HashMap<FetchRangeKey, (usize, usize)>,
+    /// Live worker threads, oldest first; never more than the fetch limit.
+    in_flight: Vec<(FetchRangeKey, RangeHandle<'scope>, usize)>,
+    /// Joined early to free a thread slot, not yet consumed.
+    ready: Vec<(FetchRangeKey, Result<DecodedXorbRange, XetError>, usize)>,
+    outstanding_bytes: usize,
+}
+
+impl<'scope, 'env, F> ParallelRangeSource<'scope, 'env, F>
+where
+    F: Fn(&str, u64, u64) -> Result<Vec<u8>, String> + Send + Sync,
+{
+    fn new(
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+        plan: &XetReconstruction,
+        predicted_misses: &HashSet<FetchRangeKey>,
+        fetch_range: &'env F,
+        abort: &'env AtomicBool,
+    ) -> Self {
+        let mut order: Vec<(FetchRangeKey, XetTermSpec)> = Vec::new();
+        // Covered chunk indices are bounded by the plan's own term chunks, so
+        // hostile fetch spans cannot inflate this bookkeeping.
+        let mut known: HashMap<FetchRangeKey, (u64, HashSet<usize>)> = HashMap::new();
+        for term in &plan.terms {
+            let key = FetchRangeKey::from_term(term);
+            let entry = known.entry(key.clone()).or_insert_with(|| {
+                order.push((key.clone(), term.clone()));
+                (0, HashSet::new())
+            });
+            entry.0 = entry.0.saturating_add(term.unpacked_length);
+            entry.1.extend(
+                (term.chunk_start.max(term.fetch_chunk_start)
+                    ..term.chunk_end.min(term.fetch_chunk_end))
+                    .take(MAX_XET_CHUNKS_PER_FILE),
+            );
+        }
+        let mut pending = VecDeque::new();
+        let mut planned = HashMap::new();
+        for (key, term) in order {
+            let (term_bytes, covered) = &known[&key];
+            let span = key.fetch_chunk_end.saturating_sub(key.fetch_chunk_start);
+            let uncovered = span.saturating_sub(covered.len()) as u64;
+            let max_unpacked = usize::try_from(
+                term_bytes.saturating_add(uncovered.saturating_mul(MAX_XET_CHUNK_BYTES)),
+            )
+            .unwrap_or(usize::MAX)
+            .min(MAX_XORB_UNPACKED_BYTES);
+            let compressed = usize::try_from(
+                key.url_range_end
+                    .saturating_sub(key.url_range_start)
+                    .saturating_add(1)
+                    .min(MAX_XORB_FETCH_BYTES),
+            )
+            .unwrap_or(MAX_XORB_FETCH_BYTES as usize);
+            let est_bytes = max_unpacked.saturating_add(compressed);
+            planned.insert(key.clone(), (max_unpacked, est_bytes));
+            if predicted_misses.contains(&key) {
+                pending.push_back(PlannedRange {
+                    key,
+                    term,
+                    max_unpacked,
+                    est_bytes,
+                });
+            }
+        }
+        Self {
+            scope,
+            fetch_range,
+            abort,
+            pending,
+            planned,
+            in_flight: Vec::new(),
+            ready: Vec::new(),
+            outstanding_bytes: 0,
+        }
+    }
+
+    fn spawn_range(&mut self, range: PlannedRange) {
+        let fetch_range = self.fetch_range;
+        let abort = self.abort;
+        let PlannedRange {
+            key,
+            term,
+            max_unpacked,
+            est_bytes,
+        } = range;
+        let handle = self.scope.spawn(move || {
+            let mut local_reqs = 0;
+            let mut f = |url: &str, start: u64, end: u64| {
+                if abort.load(Ordering::Acquire) {
+                    return Err("xet reconstruction aborted".to_string());
+                }
+                fetch_range(url, start, end)
+            };
+            fetch_and_decode_range(&term, &mut f, &mut local_reqs, max_unpacked)
+        });
+        self.outstanding_bytes = self.outstanding_bytes.saturating_add(est_bytes);
+        self.in_flight.push((key, handle, est_bytes));
+    }
+
+    /// Joins the oldest worker into `ready` so a thread slot frees up.
+    fn park_oldest(&mut self) {
+        if self.in_flight.is_empty() {
+            return;
+        }
+        let (key, handle, est) = self.in_flight.remove(0);
+        let result = join_range(handle);
+        self.ready.push((key, result, est));
+    }
+
+    fn take_result(
+        &mut self,
+        key: &FetchRangeKey,
+    ) -> Option<(Result<DecodedXorbRange, XetError>, usize)> {
+        if let Some(pos) = self.ready.iter().position(|(k, _, _)| k == key) {
+            let (_, result, est) = self.ready.remove(pos);
+            return Some((result, est));
+        }
+        let pos = self.in_flight.iter().position(|(k, _, _)| k == key)?;
+        let (_, handle, est) = self.in_flight.remove(pos);
+        Some((join_range(handle), est))
+    }
+
+    /// Joins every remaining worker so none outlives the reconstruction and a
+    /// worker panic surfaces as an error, not a re-panic at scope exit.
+    fn drain(&mut self) {
+        for (_, handle, _) in self.in_flight.drain(..) {
+            let _ = join_range(handle);
+        }
+        self.ready.clear();
+        self.pending.clear();
+        self.outstanding_bytes = 0;
+    }
+}
+
+fn join_range(handle: RangeHandle<'_>) -> Result<DecodedXorbRange, XetError> {
+    handle
+        .join()
+        .unwrap_or_else(|_| Err(XetError::Transport("xet fetch worker panicked".into())))
+}
+
+impl<'scope, 'env, F> RangeSource for ParallelRangeSource<'scope, 'env, F>
+where
+    F: Fn(&str, u64, u64) -> Result<Vec<u8>, String> + Send + Sync,
+{
+    fn prefetch(&mut self, held_bytes: usize) {
+        if self.abort.load(Ordering::Acquire) {
+            return;
+        }
+        while self.in_flight.len() < MAX_CONCURRENT_XORB_FETCHES {
+            let Some(next) = self.pending.front() else {
+                break;
+            };
+            let nothing_outstanding = self.in_flight.is_empty() && self.ready.is_empty();
+            if !nothing_outstanding
+                && held_bytes
+                    .saturating_add(self.outstanding_bytes)
+                    .saturating_add(next.est_bytes)
+                    > PARALLEL_MEMORY_BUDGET
+            {
+                break;
+            }
+            let next = self.pending.pop_front().expect("front checked");
+            self.spawn_range(next);
+        }
+    }
+
+    fn has_prefetched(&self, key: &FetchRangeKey) -> bool {
+        self.in_flight.iter().any(|(k, _, _)| k == key)
+            || self.ready.iter().any(|(k, _, _)| k == key)
+    }
+
+    fn fetch(
+        &mut self,
+        key: &FetchRangeKey,
+        term: &XetTermSpec,
+        held_bytes: usize,
+        range_requests: &mut usize,
+    ) -> Result<DecodedXorbRange, XetError> {
+        if !self.has_prefetched(key) {
+            // Not started yet (memory-deferred, or a predicted cache hit that
+            // failed its check): run it on a worker so the main thread never
+            // adds a fetch beyond the thread limit.
+            let range = match self.pending.iter().position(|r| &r.key == key) {
+                Some(pos) => self.pending.remove(pos).expect("position checked"),
+                None => {
+                    let (max_unpacked, est_bytes) = self
+                        .planned
+                        .get(key)
+                        .copied()
+                        .unwrap_or((MAX_XORB_UNPACKED_BYTES, PARALLEL_MEMORY_BUDGET));
+                    PlannedRange {
+                        key: key.clone(),
+                        term: term.clone(),
+                        max_unpacked,
+                        est_bytes,
+                    }
+                }
+            };
+            while self.in_flight.len() >= MAX_CONCURRENT_XORB_FETCHES {
+                self.park_oldest();
+            }
+            self.spawn_range(range);
+        }
+        let (result, est) = self.take_result(key).expect("range is in flight or ready");
+        self.outstanding_bytes = self.outstanding_bytes.saturating_sub(est);
+        let decoded = result?;
+        *range_requests += 1;
+        self.prefetch(held_bytes.saturating_add(decoded_range_bytes(&decoded)));
+        Ok(decoded)
+    }
+
+    fn abort(&mut self) {
+        self.abort.store(true, Ordering::Release);
+        self.pending.clear();
+    }
+}
+
+fn decoded_range_bytes(decoded: &DecodedXorbRange) -> usize {
+    decoded.chunks.iter().map(Vec::len).sum()
+}
+
+fn reconstruct_terms<S: RangeSource>(
     plan: &XetReconstruction,
     staging_path: &Path,
     cache: &mut ContentCache,
     provenance: Provenance,
-    mut fetch_range: F,
+    range_source: &mut S,
     mut on_progress: impl FnMut(u64) -> io::Result<()>,
-) -> Result<XetTransferReport, XetError>
-where
-    F: FnMut(&str, u64, u64) -> Result<Vec<u8>, String>,
-{
+) -> Result<XetTransferReport, XetError> {
     let started = Instant::now();
     if plan.offset_into_first_range != 0 {
         return Err(XetError::MalformedMetadata(
@@ -917,6 +1346,7 @@ where
     let mut deferred_cache_chunks: Vec<([u8; 32], Vec<u8>)> = Vec::new();
     let mut deferred_cache_bytes: usize = 0;
     let mut fetched_ranges: HashMap<FetchRangeKey, DecodedXorbRange> = HashMap::new();
+    let mut held_decoded_bytes: usize = 0;
     let mut last_term_for_key: HashMap<FetchRangeKey, usize> = HashMap::new();
     for (idx, term) in plan.terms.iter().enumerate() {
         last_term_for_key.insert(FetchRangeKey::from_term(term), idx);
@@ -926,38 +1356,35 @@ where
     let file_manifest = load_verified_file_manifest(cache, plan.file_hash)?
         .filter(|entries| entries.len() == expected_total_chunks);
     let mut file_chunk_cursor: usize = 0;
+    range_source.prefetch(0);
 
     for (term_index, term) in plan.terms.iter().enumerate() {
         let term_chunk_count = term.chunk_end - term.chunk_start;
         total_chunks += term_chunk_count;
 
         let manifest = load_verified_manifest(cache, term.xorb_hash)?;
-        let manifest_usable = manifest.as_ref().is_some_and(|entries| {
-            term.chunk_end <= entries.len()
-                && entries[term.chunk_start..term.chunk_end]
-                    .iter()
-                    .map(|(_, len)| *len)
-                    .sum::<u64>()
-                    == term.unpacked_length
-        });
+        let manifest_usable = xorb_manifest_usable(term, manifest.as_deref());
 
         let mut term_unpacked_seen: u64 = 0;
         let range_key = FetchRangeKey::from_term(term);
 
         for chunk_idx in term.chunk_start..term.chunk_end {
-            let expected_entry = if manifest_usable {
-                manifest.as_ref().map(|entries| entries[chunk_idx])
-            } else {
-                file_manifest
-                    .as_ref()
-                    .and_then(|entries| entries.get(file_chunk_cursor).copied())
-            };
+            let expected_entry = expected_chunk_entry(
+                manifest_usable,
+                manifest.as_deref(),
+                file_manifest.as_deref(),
+                chunk_idx,
+                file_chunk_cursor,
+            );
             file_chunk_cursor += 1;
 
             // Try verified local cache reuse when a verified xorb or file manifest
-            // supplies the expected keyed-BLAKE3 chunk identity.
+            // supplies the expected keyed-BLAKE3 chunk identity. A range already
+            // being prefetched is consumed instead, so no worker result is left
+            // unclaimed.
             if let Some((chunk_hash, chunk_len)) = expected_entry
                 && !fetched_ranges.contains_key(&range_key)
+                && !range_source.has_prefetched(&range_key)
             {
                 let chunk_id = ContentId::from_xet_chunk_blake3_bytes(chunk_hash);
                 let check = ChunkBlake3Check {
@@ -1002,7 +1429,12 @@ where
 
             // Cache miss or no verified manifest: fetch & decode the xorb range once.
             if !fetched_ranges.contains_key(&range_key) {
-                let decoded = fetch_and_decode_range(term, &mut fetch_range, &mut range_requests)?;
+                let decoded = range_source.fetch(
+                    &range_key,
+                    term,
+                    held_decoded_bytes.saturating_add(deferred_cache_bytes),
+                    &mut range_requests,
+                )?;
                 let rel_start = term
                     .chunk_start
                     .checked_sub(decoded.fetch_chunk_start)
@@ -1039,6 +1471,8 @@ where
                         provenance,
                     );
                 }
+                held_decoded_bytes =
+                    held_decoded_bytes.saturating_add(decoded_range_bytes(&decoded));
                 fetched_ranges.insert(range_key.clone(), decoded);
             }
 
@@ -1085,8 +1519,11 @@ where
         }
 
         // Release decoded xorb memory as soon as no later term references it.
-        if last_term_for_key.get(&range_key) == Some(&term_index) {
-            fetched_ranges.remove(&range_key);
+        if last_term_for_key.get(&range_key) == Some(&term_index)
+            && let Some(removed) = fetched_ranges.remove(&range_key)
+        {
+            held_decoded_bytes = held_decoded_bytes.saturating_sub(decoded_range_bytes(&removed));
+            range_source.prefetch(held_decoded_bytes.saturating_add(deferred_cache_bytes));
         }
 
         if term_unpacked_seen != term.unpacked_length {
@@ -1171,7 +1608,7 @@ pub fn reconstruct_xet_file_http(
     cache: &mut ContentCache,
     provenance: Provenance,
 ) -> Result<XetTransferReport, XetError> {
-    reconstruct_xet_file_with(
+    reconstruct_xet_file_parallel(
         plan,
         destination,
         cache,

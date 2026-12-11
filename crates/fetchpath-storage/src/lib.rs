@@ -651,6 +651,99 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
     hash_reader(&mut file)
 }
 
+/// Removes any Fetchpath staging (`.part`) and checkpoint metadata files
+/// belonging to `destination`, without touching `destination` itself.
+pub fn remove_staging_for_destination(destination: &Path) -> io::Result<()> {
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        return Ok(());
+    }
+    let Some(name) = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(());
+    };
+    let destination_hash = format!("{:x}", Sha256::digest(name.as_bytes()));
+    let prefix = format!(".fetchpath-{}-", &destination_hash[..24]);
+    let mut first_error = None;
+    for entry in fs::read_dir(parent)? {
+        // One unreadable entry must not stop the scan part-way.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        let matches = entry.file_name().to_str().is_some_and(|entry_name| {
+            entry_name.starts_with(&prefix)
+                && (entry_name.ends_with(".part") || entry_name.contains(".checkpoint."))
+        });
+        if matches
+            && let Err(error) = fs::remove_file(entry.path())
+            && error.kind() != io::ErrorKind::NotFound
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Removes one retained staging file (`.fetchpath-<dest>-<source>.part`) and
+/// the checkpoints that share its base name. Any other path is left alone.
+pub fn remove_staging_file(staging: &Path) -> io::Result<()> {
+    let Some(base) = staging
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| name.starts_with(".fetchpath-"))
+        .and_then(|name| name.strip_suffix(".part"))
+    else {
+        return Ok(());
+    };
+    let parent = staging
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    match fs::remove_file(staging) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if !parent.exists() {
+        return Ok(());
+    }
+    let metadata_prefix = format!("{base}.checkpoint.");
+    let mut first_error = None;
+    for entry in fs::read_dir(parent)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(&metadata_prefix))
+            && let Err(error) = fs::remove_file(entry.path())
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
 fn file_matches(path: &Path, expected_len: u64, expected_sha256: &str) -> io::Result<bool> {
     let metadata = fs::metadata(path)?;
     Ok(metadata.len() == expected_len && sha256_file(path)? == expected_sha256)
@@ -1288,6 +1381,46 @@ mod tests {
         assert_eq!(bytes.len(), 128 * 1024);
         assert!(bytes[..64 * 1024].iter().all(|&b| b == 1));
         assert!(bytes[64 * 1024..].iter().all(|&b| b == 2));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remove_staging_for_destination_removes_only_matching_staging_and_checkpoints() {
+        let dir = temp_dir("remove-dest-staging");
+        let target = dir.join("target.bin");
+        let other = dir.join("other.bin");
+        let store_a = CheckpointStore::new(&target, "source-a").unwrap();
+        let store_b = CheckpointStore::new(&target, "source-b").unwrap();
+        let store_other = CheckpointStore::new(&other, "source-a").unwrap();
+
+        fs::write(&target, b"published").unwrap();
+        for (store, key) in [
+            (&store_a, "source-a"),
+            (&store_b, "source-b"),
+            (&store_other, "source-a"),
+        ] {
+            let mut file = store.open_staging().unwrap();
+            store
+                .write_payload(&mut file, 0, b"partial", &NoFaults)
+                .unwrap();
+            drop(file);
+            let digest = format!("{:x}", Sha256::digest(b"partial"));
+            let record = CheckpointRecord::downloading(key.into(), 7, digest, None, Some(100));
+            store.commit(record, &NoFaults).unwrap();
+        }
+
+        remove_staging_for_destination(&target).unwrap();
+
+        assert!(target.exists(), "published destination must stay untouched");
+        assert!(!store_a.staging().exists());
+        assert!(!store_b.staging().exists());
+        assert!(store_a.latest().unwrap().is_none());
+        assert!(store_b.latest().unwrap().is_none());
+        assert!(
+            store_other.staging().exists(),
+            "unrelated destination staging must remain"
+        );
+        assert!(store_other.latest().unwrap().is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 }

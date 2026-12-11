@@ -16,9 +16,10 @@ use std::time::Duration;
 pub mod xet;
 pub mod xet_format;
 pub use xet::{
-    MAX_XET_CHUNK_BYTES, MAX_XET_CHUNKS_PER_FILE, MAX_XET_METADATA_BYTES, MAX_XORB_FETCH_BYTES,
-    XetAvailability, XetError, XetReconstruction, XetTermSpec, XetTransferReport,
-    parse_xet_reconstruction, reconstruct_xet_file_http, reconstruct_xet_file_with,
+    MAX_CONCURRENT_XORB_FETCHES, MAX_XET_CHUNK_BYTES, MAX_XET_CHUNKS_PER_FILE,
+    MAX_XET_METADATA_BYTES, MAX_XORB_FETCH_BYTES, XetAvailability, XetError, XetReconstruction,
+    XetTermSpec, XetTransferReport, parse_xet_reconstruction, reconstruct_xet_file_http,
+    reconstruct_xet_file_parallel, reconstruct_xet_file_with, reconstruct_xet_staging_parallel,
     reconstruct_xet_staging_with, resolve_xet_reconstruction,
     resolve_xet_reconstruction_cancellable, resolve_xet_reconstruction_with,
 };

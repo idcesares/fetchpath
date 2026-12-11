@@ -41,12 +41,27 @@ impl JobHandle {
     }
 
     pub(crate) fn cancel(&self) -> &'static str {
+        self.cancel_inner(false)
+    }
+
+    pub(crate) fn cancel_removing_staging(&self) -> &'static str {
+        self.cancel_inner(true)
+    }
+
+    fn cancel_inner(&self, remove_staging: bool) -> &'static str {
         match self {
-            Self::File(job) => match job.cancel() {
-                CancelResult::Accepted => "accepted",
-                CancelResult::TooLate => "too_late",
-                CancelResult::AlreadyTerminal => "already_terminal",
-            },
+            Self::File(job) => {
+                let result = if remove_staging {
+                    job.cancel_removing_staging()
+                } else {
+                    job.cancel()
+                };
+                match result {
+                    CancelResult::Accepted => "accepted",
+                    CancelResult::TooLate => "too_late",
+                    CancelResult::AlreadyTerminal => "already_terminal",
+                }
+            }
             Self::Media(job) => {
                 if matches!(
                     job.snapshot().state,

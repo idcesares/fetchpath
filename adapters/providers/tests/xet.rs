@@ -8,8 +8,9 @@ use fetchpath_providers::xet_format::{
     xet_hash_to_hex,
 };
 use fetchpath_providers::{
-    XetAvailability, XetError, parse, parse_xet_reconstruction, reconstruct_xet_file_http,
-    reconstruct_xet_file_with, resolve_with, resolve_xet_reconstruction_with,
+    MAX_CONCURRENT_XORB_FETCHES, XetAvailability, XetError, parse, parse_xet_reconstruction,
+    reconstruct_xet_file_http, reconstruct_xet_file_parallel, reconstruct_xet_file_with,
+    resolve_with, resolve_xet_reconstruction_with,
 };
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -509,4 +510,226 @@ fn live_hub_xet_smoke() {
     assert_eq!(rep1.observed_sha256, rep2.observed_sha256);
     assert_eq!(rep2.fetched_bytes, 0);
     assert_eq!(rep2.reused_bytes, rep1.total_bytes);
+}
+
+#[test]
+fn parallel_xorb_fetches_bound_concurrency_reuse_warm_cache_and_reject_tamper() {
+    let xorb_count = 6usize;
+    let mut xorbs = Vec::with_capacity(xorb_count);
+    let mut all_entries = Vec::new();
+    let mut expected_file = Vec::new();
+    let mut terms_json = Vec::new();
+    let mut fetch_info_json = Vec::new();
+
+    for i in 0..xorb_count {
+        let raw_a = vec![(i as u8).wrapping_mul(37).wrapping_add(11); 8 * 1024];
+        let raw_b = vec![(i as u8).wrapping_mul(53).wrapping_add(29); 8 * 1024];
+        let fixture = build_xorb_fixture(&[
+            (&raw_a, CompressionScheme::Lz4),
+            (&raw_b, CompressionScheme::ByteGrouping4Lz4),
+        ]);
+        all_entries.push((fixture.chunk_hashes[0], raw_a.len() as u64));
+        all_entries.push((fixture.chunk_hashes[1], raw_b.len() as u64));
+        expected_file.extend_from_slice(&fixture.unpacked_bytes);
+        terms_json.push(format!(
+            r#"{{"hash":"{}","unpacked_length":{},"range":{{"start":0,"end":2}}}}"#,
+            fixture.xorb_hash_hex,
+            fixture.unpacked_bytes.len()
+        ));
+        fetch_info_json.push(format!(
+            r#""{}":[{{"range":{{"start":0,"end":2}},"url":"https://cas.example.test/xorb/{i}","url_range":{{"start":0,"end":{}}}}}]"#,
+            fixture.xorb_hash_hex,
+            fixture.xorb_bytes.len() - 1
+        ));
+        xorbs.push(fixture);
+    }
+
+    let file_hash_hex = xet_hash_to_hex(&compute_file_hash(&all_entries));
+    let expected_sha256 = sha256_hex(&expected_file);
+    let recon_json = format!(
+        r#"{{"offset_into_first_range":0,"terms":[{}],"fetch_info":{{{}}}}}"#,
+        terms_json.join(","),
+        fetch_info_json.join(",")
+    );
+    let plan = parse_xet_reconstruction(
+        recon_json.as_bytes(),
+        &file_hash_hex,
+        Some(&expected_sha256),
+    )
+    .expect("parse multi-xorb plan");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cache = ContentCache::open(
+        &dir.path().join("cache"),
+        CacheConfig::new(64 * 1024 * 1024, 16 * 1024 * 1024),
+    )
+    .unwrap();
+
+    // 1. Cold parallel fetch: verify concurrency >= 2 and <= MAX_CONCURRENT_XORB_FETCHES.
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let xorb_payloads: Arc<Vec<Vec<u8>>> =
+        Arc::new(xorbs.iter().map(|x| x.xorb_bytes.clone()).collect());
+
+    let cold_dest = dir.path().join("parallel-cold.bin");
+    let rep_cold = reconstruct_xet_file_parallel(
+        &plan,
+        &cold_dest,
+        &mut cache,
+        Provenance::Public,
+        |url, start, end| {
+            let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now_active, Ordering::SeqCst);
+            calls.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(60));
+            let idx: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+            let slice = xorb_payloads[idx][start as usize..=end as usize].to_vec();
+            active.fetch_sub(1, Ordering::SeqCst);
+            Ok(slice)
+        },
+    )
+    .expect("cold parallel reconstruction");
+
+    let observed_peak = peak.load(Ordering::SeqCst);
+    assert!(
+        observed_peak >= 2,
+        "expected concurrent xorb fetches, observed peak {observed_peak}"
+    );
+    assert!(
+        observed_peak <= MAX_CONCURRENT_XORB_FETCHES,
+        "peak concurrency {observed_peak} exceeded cap {MAX_CONCURRENT_XORB_FETCHES}"
+    );
+    assert_eq!(rep_cold.range_requests, xorb_count);
+    assert_eq!(rep_cold.observed_sha256, expected_sha256);
+    assert_eq!(std::fs::read(&cold_dest).unwrap(), expected_file);
+
+    // 2. Warm parallel fetch: 0 network calls, 100% cache reuse.
+    let warm_calls = Arc::new(AtomicUsize::new(0));
+    let warm_dest = dir.path().join("parallel-warm.bin");
+    let rep_warm = reconstruct_xet_file_parallel(
+        &plan,
+        &warm_dest,
+        &mut cache,
+        Provenance::Public,
+        |_, _, _| {
+            warm_calls.fetch_add(1, Ordering::SeqCst);
+            Err("warm cache must not fetch".into())
+        },
+    )
+    .expect("warm parallel reconstruction");
+    assert_eq!(warm_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(rep_warm.fetched_bytes, 0);
+    assert_eq!(rep_warm.reused_bytes, expected_file.len() as u64);
+    assert_eq!(rep_warm.observed_sha256, expected_sha256);
+
+    // 3. Partly cached (xorbs 1..=4 cached, 0 and 5 not): only the two missing
+    //    ranges are fetched and the thread cap still holds.
+    let sub_entries: Vec<_> = all_entries[2..10].to_vec();
+    let sub_plan = parse_xet_reconstruction(
+        format!(
+            r#"{{"offset_into_first_range":0,"terms":[{}],"fetch_info":{{{}}}}}"#,
+            terms_json[1..5].join(","),
+            fetch_info_json[1..5].join(",")
+        )
+        .as_bytes(),
+        &xet_hash_to_hex(&compute_file_hash(&sub_entries)),
+        Some(&sha256_hex(&expected_file[16 * 1024..80 * 1024])),
+    )
+    .expect("parse sub plan");
+    let mut partial_cache = ContentCache::open(
+        &dir.path().join("partial-cache"),
+        CacheConfig::new(64 * 1024 * 1024, 16 * 1024 * 1024),
+    )
+    .unwrap();
+    let fetch_slice = |url: &str, start: u64, end: u64| {
+        let idx: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+        (
+            idx,
+            xorb_payloads[idx][start as usize..=end as usize].to_vec(),
+        )
+    };
+    reconstruct_xet_file_parallel(
+        &sub_plan,
+        &dir.path().join("partial-seed.bin"),
+        &mut partial_cache,
+        Provenance::Public,
+        |url, start, end| Ok(fetch_slice(url, start, end).1),
+    )
+    .expect("seed partial cache");
+    let fetched_idx = std::sync::Mutex::new(Vec::new());
+    let partial_active = AtomicUsize::new(0);
+    let partial_peak = AtomicUsize::new(0);
+    let rep_partial = reconstruct_xet_file_parallel(
+        &plan,
+        &dir.path().join("parallel-partial.bin"),
+        &mut partial_cache,
+        Provenance::Public,
+        |url, start, end| {
+            let now = partial_active.fetch_add(1, Ordering::SeqCst) + 1;
+            partial_peak.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(30));
+            let (idx, slice) = fetch_slice(url, start, end);
+            fetched_idx.lock().unwrap().push(idx);
+            partial_active.fetch_sub(1, Ordering::SeqCst);
+            Ok(slice)
+        },
+    )
+    .expect("partly cached parallel reconstruction");
+    let mut fetched_idx = fetched_idx.into_inner().unwrap();
+    fetched_idx.sort_unstable();
+    assert_eq!(fetched_idx, [0, 5], "cached ranges must not be fetched");
+    assert!(partial_peak.load(Ordering::SeqCst) <= MAX_CONCURRENT_XORB_FETCHES);
+    assert_eq!(rep_partial.range_requests, 2);
+    assert_eq!(rep_partial.observed_sha256, expected_sha256);
+
+    // 4. Tampered xorb in a fresh cache fails closed without publishing or poisoning.
+    let mut tamper_cache = ContentCache::open(
+        &dir.path().join("tamper-cache"),
+        CacheConfig::new(64 * 1024 * 1024, 16 * 1024 * 1024),
+    )
+    .unwrap();
+    let tamper_dest = dir.path().join("parallel-tamper.bin");
+    let err = reconstruct_xet_file_parallel(
+        &plan,
+        &tamper_dest,
+        &mut tamper_cache,
+        Provenance::Public,
+        |url, start, end| {
+            let idx: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+            let mut slice = xorb_payloads[idx][start as usize..=end as usize].to_vec();
+            if idx == 2 {
+                let last = slice.len() - 1;
+                slice[last] ^= 0xFF;
+            }
+            Ok(slice)
+        },
+    )
+    .expect_err("tampered xorb must fail closed");
+    assert!(
+        matches!(
+            err,
+            XetError::MalformedXorb(_)
+                | XetError::FileHashMismatch { .. }
+                | XetError::FileDigestMismatch { .. }
+        ),
+        "unexpected tamper error: {err:?}"
+    );
+    assert!(!tamper_dest.exists(), "tampered file must not be published");
+    for hash in &xorbs[2].chunk_hashes {
+        assert!(
+            tamper_cache
+                .lookup(&ContentId::from_xet_chunk_blake3_bytes(*hash))
+                .is_none(),
+            "tampered xorb chunks must not reach the cache"
+        );
+    }
+    let leftover_staging = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
+    assert!(
+        !leftover_staging,
+        "failed reconstruction must not leave staging"
+    );
 }
