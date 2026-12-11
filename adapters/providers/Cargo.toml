@@ -6,8 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+blake3 = "1"
 fetchpath-cache = { path = "../../crates/fetchpath-cache" }
 fetchpath-http = { path = "../../crates/fetchpath-http" }
+lz4_flex = { version = "0.11", default-features = false, features = ["frame"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -1,0 +1,101 @@
+[
+  {
+    "pair": 0,
+    "order": [
+      "fp",
+      "hf"
+    ],
+    "fpCold": {
+      "wallMs": 8986.2,
+      "verifyMs": 28.9,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    },
+    "fpWarm": {
+      "wallMs": 1601.6,
+      "verifyMs": 24.1,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    },
+    "hfCold": {
+      "wallMs": 6063.7,
+      "verifyMs": 21.8,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    },
+    "hfWarm": {
+      "wallMs": 3884.4,
+      "verifyMs": 30.7,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    }
+  },
+  {
+    "pair": 1,
+    "order": [
+      "hf",
+      "fp"
+    ],
+    "hfCold": {
+      "wallMs": 3581.8,
+      "verifyMs": 25.3,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    },
+    "hfWarm": {
+      "wallMs": 3550.1,
+      "verifyMs": 18.9,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    },
+    "fpCold": {
+      "wallMs": 8472.2,
+      "verifyMs": 25,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    },
+    "fpWarm": {
+      "wallMs": 1433,
+      "verifyMs": 26.6,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    }
+  },
+  {
+    "pair": 2,
+    "order": [
+      "fp",
+      "hf"
+    ],
+    "fpCold": {
+      "wallMs": 7143.9,
+      "verifyMs": 17.6,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    },
+    "fpWarm": {
+      "wallMs": 1626.3,
+      "verifyMs": 20.9,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414",
+      "result": "downloaded_observed",
+      "hub_transfer": "xet",
+      "bytes": 17739144
+    },
+    "hfCold": {
+      "wallMs": 3585.8,
+      "verifyMs": 18.5,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    },
+    "hfWarm": {
+      "wallMs": 3589.2,
+      "verifyMs": 22.4,
+      "sha256": "7fb69ad9f6866d8983183c930e33828f326470bf6ad8bbb2ad4ed957a92e9414"
+    }
+  }
+]

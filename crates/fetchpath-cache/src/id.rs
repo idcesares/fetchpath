@@ -16,9 +16,16 @@ pub enum ContentId {
     FlatSha256([u8; 32]),
     /// SHA-256 over the canonical encoding of a trusted piece map.
     PieceMapSha256([u8; 32]),
-    /// SHA-256 over a single verified Xet content chunk (FP-155). Never
-    /// interchangeable with whole-file `FlatSha256` or `PieceMapSha256`.
-    XetChunkSha256([u8; 32]),
+    /// Xet keyed-BLAKE3 (`DATA_KEY`) over a single verified Xet content chunk
+    /// (FP-161). Never interchangeable with whole-file `FlatSha256` or
+    /// `PieceMapSha256`.
+    XetChunkBlake3([u8; 32]),
+    /// Xet xorb Merkle hash identifying a verified chunk-hash manifest for a
+    /// xorb (FP-161). Verified on read against the xorb Merkle root.
+    XetXorbManifest([u8; 32]),
+    /// Xet file Merkle hash identifying a verified chunk-hash manifest for a
+    /// reconstructed file (FP-161). Verified on read against `compute_file_hash`.
+    XetFileManifest([u8; 32]),
 }
 
 impl ContentId {
@@ -26,15 +33,19 @@ impl ContentId {
         match self {
             Self::FlatSha256(_) => "sha256",
             Self::PieceMapSha256(_) => "pieces-sha256",
-            Self::XetChunkSha256(_) => "xet-chunk-sha256",
+            Self::XetChunkBlake3(_) => "xet-chunk-blake3",
+            Self::XetXorbManifest(_) => "xet-xorb-manifest",
+            Self::XetFileManifest(_) => "xet-file-manifest",
         }
     }
 
     fn digest(&self) -> &[u8; 32] {
         match self {
-            Self::FlatSha256(bytes) | Self::PieceMapSha256(bytes) | Self::XetChunkSha256(bytes) => {
-                bytes
-            }
+            Self::FlatSha256(bytes)
+            | Self::PieceMapSha256(bytes)
+            | Self::XetChunkBlake3(bytes)
+            | Self::XetXorbManifest(bytes)
+            | Self::XetFileManifest(bytes) => bytes,
         }
     }
 
@@ -58,7 +69,9 @@ impl ContentId {
         match label {
             "sha256" => Some(Self::FlatSha256(digest)),
             "pieces-sha256" => Some(Self::PieceMapSha256(digest)),
-            "xet-chunk-sha256" => Some(Self::XetChunkSha256(digest)),
+            "xet-chunk-blake3" => Some(Self::XetChunkBlake3(digest)),
+            "xet-xorb-manifest" => Some(Self::XetXorbManifest(digest)),
+            "xet-file-manifest" => Some(Self::XetFileManifest(digest)),
             _ => None,
         }
     }
@@ -69,14 +82,19 @@ impl ContentId {
         decode_hex32(hex).map(Self::FlatSha256)
     }
 
-    /// Builds a chunk identity from a 64-hex SHA-256 digest of a Xet chunk.
-    pub fn from_xet_chunk_sha256(hex: &str) -> Option<Self> {
-        decode_hex32(hex).map(Self::XetChunkSha256)
+    /// Builds a chunk identity from raw 32-byte Xet keyed-BLAKE3 chunk digest.
+    pub fn from_xet_chunk_blake3_bytes(digest: [u8; 32]) -> Self {
+        Self::XetChunkBlake3(digest)
     }
 
-    /// Builds a chunk identity from raw 32-byte SHA-256 digest of a Xet chunk.
-    pub fn from_xet_chunk_bytes(digest: [u8; 32]) -> Self {
-        Self::XetChunkSha256(digest)
+    /// Builds a xorb manifest identity from raw 32-byte Xet xorb Merkle hash.
+    pub fn from_xet_xorb_manifest_bytes(digest: [u8; 32]) -> Self {
+        Self::XetXorbManifest(digest)
+    }
+
+    /// Builds a file manifest identity from raw 32-byte Xet file hash.
+    pub fn from_xet_file_manifest_bytes(digest: [u8; 32]) -> Self {
+        Self::XetFileManifest(digest)
     }
 
     /// Builds an identity over a trusted piece map. Piece length, total size,
@@ -125,20 +143,25 @@ mod tests {
         let raw = [7_u8; 32];
         let flat = ContentId::FlatSha256(raw);
         let pieces = ContentId::PieceMapSha256(raw);
-        let xet_chunk = ContentId::XetChunkSha256(raw);
+        let xet_chunk = ContentId::XetChunkBlake3(raw);
+        let xet_manifest = ContentId::XetXorbManifest(raw);
 
         assert_ne!(flat, pieces);
         assert_ne!(flat, xet_chunk);
         assert_ne!(pieces, xet_chunk);
+        assert_ne!(xet_chunk, xet_manifest);
         assert_ne!(flat.render(), pieces.render());
         assert_ne!(flat.render(), xet_chunk.render());
         assert_ne!(pieces.render(), xet_chunk.render());
+        assert_ne!(xet_chunk.render(), xet_manifest.render());
         assert_eq!(flat.algorithm_label(), "sha256");
         assert_eq!(pieces.algorithm_label(), "pieces-sha256");
-        assert_eq!(xet_chunk.algorithm_label(), "xet-chunk-sha256");
+        assert_eq!(xet_chunk.algorithm_label(), "xet-chunk-blake3");
+        assert_eq!(xet_manifest.algorithm_label(), "xet-xorb-manifest");
         assert_eq!(flat.hex(), pieces.hex());
         assert_eq!(flat.hex(), xet_chunk.hex());
         assert_eq!(ContentId::parse(&xet_chunk.render()), Some(xet_chunk));
+        assert_eq!(ContentId::parse(&xet_manifest.render()), Some(xet_manifest));
     }
 
     #[test]

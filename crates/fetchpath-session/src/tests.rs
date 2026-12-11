@@ -196,7 +196,11 @@ fn fixture(body: Vec<u8>, slow: bool) -> (String, thread::JoinHandle<()>) {
 fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
     use fetchpath_core::fetchpath_cache::{CacheConfig, ContentCache};
     use fetchpath_core::{FileJob, FileJobState};
-    use fetchpath_providers::{XetChunkSpec, XetReconstruction};
+    use fetchpath_providers::xet_format::{
+        CompressionScheme, compute_chunk_hash, compute_file_hash, compute_xorb_hash,
+        encode_xorb_chunk,
+    };
+    use fetchpath_providers::{XetReconstruction, XetTermSpec};
     use sha2::{Digest, Sha256};
     use std::sync::mpsc;
 
@@ -204,21 +208,42 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
     let cache_root = root.path().join("cache");
     let output = root.path().join("file.bin");
     let config = CacheConfig::new(1024 * 1024, 1024 * 1024);
+    let xorb_a = encode_xorb_chunk(b"a", CompressionScheme::None).unwrap();
+    let xorb_b = encode_xorb_chunk(b"b", CompressionScheme::None).unwrap();
+    let hash_a = compute_chunk_hash(b"a");
+    let hash_b = compute_chunk_hash(b"b");
+    let xorb_hash_a = compute_xorb_hash(&[(hash_a, 1)]);
+    let xorb_hash_b = compute_xorb_hash(&[(hash_b, 1)]);
+    let file_hash = compute_file_hash(&[(hash_a, 1), (hash_b, 1)]);
     let plan = XetReconstruction {
-        file_hash: "a".repeat(64),
+        file_hash,
+        offset_into_first_range: 0,
         total_bytes: 2,
         expected_file_sha256: Some(format!("{:x}", Sha256::digest(b"ab"))),
-        // Distinct URLs prevent the two requests from being coalesced.
-        chunks: (*b"ab")
-            .into_iter()
-            .map(|byte| XetChunkSpec {
-                sha256: Sha256::digest([byte]).into(),
-                size: 1,
-                url: format!("https://example.test/{}", char::from(byte)),
-                range_start: 0,
-                range_end: 0,
-            })
-            .collect(),
+        terms: vec![
+            XetTermSpec {
+                xorb_hash: xorb_hash_a,
+                unpacked_length: 1,
+                chunk_start: 0,
+                chunk_end: 1,
+                fetch_url: "https://example.test/a".into(),
+                fetch_chunk_start: 0,
+                fetch_chunk_end: 1,
+                url_range_start: 0,
+                url_range_end: (xorb_a.len() - 1) as u64,
+            },
+            XetTermSpec {
+                xorb_hash: xorb_hash_b,
+                unpacked_length: 1,
+                chunk_start: 0,
+                chunk_end: 1,
+                fetch_url: "https://example.test/b".into(),
+                fetch_chunk_start: 0,
+                fetch_chunk_end: 1,
+                url_range_start: 0,
+                url_range_end: (xorb_b.len() - 1) as u64,
+            },
+        ],
     };
     let new_job =
         || FileJob::create_recoverable("http://127.0.0.1:1/unused".into(), output.clone());
@@ -227,6 +252,7 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
     let (release, continue_range) = mpsc::channel();
     let first_plan = plan.clone();
     let first_cache_root = cache_root.clone();
+    let first_xorb_a = xorb_a.clone();
     paused
         .use_materializer(move |request, staging| {
             let mut cache = ContentCache::open(&first_cache_root, config).unwrap();
@@ -237,7 +263,7 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
                 request,
                 |url, _, _| {
                     if url.ends_with("/a") {
-                        return Ok(b"a".to_vec());
+                        return Ok(first_xorb_a.clone());
                     }
                     first_written.send(staging.to_path_buf()).unwrap();
                     continue_range.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -276,8 +302,12 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
             fs::write(&staging, b"unverified partial bytes").unwrap();
         }
         let resumed = new_job();
-        let (plan, cache_root, expected_staging) =
-            (plan.clone(), cache_root.clone(), staging.clone());
+        let (plan, cache_root, expected_staging, xorb_b) = (
+            plan.clone(),
+            cache_root.clone(),
+            staging.clone(),
+            xorb_b.clone(),
+        );
         resumed
             .use_materializer(move |request, staging| {
                 assert_eq!(staging, expected_staging);
@@ -286,7 +316,7 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
                 xet::materialize_xet_file_with(&plan, staging, &mut cache, request, |url, _, _| {
                     assert!(!interrupted, "resume should reuse both cached chunks");
                     assert!(url.ends_with("/b"), "resume should reuse the first chunk");
-                    Ok(b"b".to_vec())
+                    Ok(xorb_b.clone())
                 })
             })
             .unwrap();
@@ -318,35 +348,52 @@ fn pinned_hub_routes_verified_xet_or_uses_the_http_fallback() {
     let cache_root = root.path().join("cache");
     let config = CacheConfig::new(1024 * 1024, 1024 * 1024);
     let bytes = b"verified pinned Hub bytes";
-    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let chunk_hash = fetchpath_providers::xet_format::compute_chunk_hash(bytes);
+    let xorb_entries = vec![(chunk_hash, bytes.len() as u64)];
+    let xorb_hash_bytes = fetchpath_providers::xet_format::compute_xorb_hash(&xorb_entries);
+    let file_hash_bytes = fetchpath_providers::xet_format::compute_file_hash(&xorb_entries);
+    let xorb_bytes = fetchpath_providers::xet_format::encode_xorb_chunk(
+        bytes,
+        fetchpath_providers::xet_format::CompressionScheme::None,
+    )
+    .unwrap();
     let sha256 = format!("{:x}", Sha256::digest(bytes));
     let commit = "a".repeat(40);
-    let xet_hash = "b".repeat(64);
-    let xorb_hash = "c".repeat(64);
+    let xet_hash = fetchpath_providers::xet_format::xet_hash_to_hex(&file_hash_bytes);
+    let xorb_hash = fetchpath_providers::xet_format::xet_hash_to_hex(&xorb_hash_bytes);
     let hub_url = format!("https://huggingface.co/test/model/resolve/{commit}/file.bin");
     let reference = xet::pinned_file(&hub_url).unwrap();
     assert!(xet::pinned_file(&hub_url.replace("/resolve/", "/blob/")).is_none());
     assert!(xet::pinned_file(&hub_url.replace(&commit, "main")).is_none());
     assert!(xet::pinned_file(&format!("{hub_url}?token=test")).is_none());
     let reconstruction = serde_json::json!({
-        "file_hash": xet_hash,
+        "offset_into_first_range": 0,
         "terms": [{
             "hash": xorb_hash,
             "unpacked_length": bytes.len(),
-            "chunks": [{"sha256": sha256, "size": bytes.len(), "byte_offset": 0}]
+            "range": {"start": 0, "end": 1}
         }],
         "fetch_info": {
             xorb_hash: [{
+                "range": {"start": 0, "end": 1},
                 "url": "https://example.test/xorb",
-                "url_range": {"start": 0, "end": bytes.len() - 1}
+                "url_range": {"start": 0, "end": xorb_bytes.len() - 1}
             }]
         }
     });
-    ContentCache::open(&cache_root, config)
-        .unwrap()
+    let mut cache = ContentCache::open(&cache_root, config).unwrap();
+    cache
         .insert_bytes(
-            &ContentId::from_xet_chunk_bytes(digest),
+            &ContentId::from_xet_chunk_blake3_bytes(chunk_hash),
             bytes,
+            CachedVerification::PieceHashes,
+            Provenance::Public,
+        )
+        .unwrap();
+    cache
+        .insert_bytes(
+            &ContentId::from_xet_xorb_manifest_bytes(xorb_hash_bytes),
+            &fetchpath_providers::xet_format::encode_xorb_manifest(&xorb_entries).unwrap(),
             CachedVerification::PieceHashes,
             Provenance::Public,
         )

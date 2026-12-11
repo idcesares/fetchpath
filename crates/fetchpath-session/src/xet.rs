@@ -137,17 +137,15 @@ pub(crate) fn materialize_xet_file_with(
                 staging: retained(),
             })
         }
-        Err(XetError::ChunkDigestMismatch {
-            chunk_index,
-            expected,
-            observed,
-        }) => Err(DownloadError::SecurityRejected {
-            code: "integrity.checksum_mismatch",
-            detail: format!(
-                "Xet chunk {chunk_index} expected sha256 {expected}, received {observed}"
-            ),
-            staging: retained(),
-        }),
+        Err(XetError::FileHashMismatch { expected, observed }) => {
+            Err(DownloadError::SecurityRejected {
+                code: "integrity.checksum_mismatch",
+                detail: format!(
+                    "reconstructed Xet file expected xet hash {expected}, received {observed}"
+                ),
+                staging: retained(),
+            })
+        }
         Err(_) => Ok(None),
     }
 }
@@ -161,9 +159,15 @@ fn fetch_range(
     if !url.starts_with("https://") || request.cancellation.is_cancelled() {
         return Err("Xet range unavailable".into());
     }
-    let length = end - start + 1;
+    let length = end
+        .checked_sub(start)
+        .and_then(|d| d.checked_add(1))
+        .filter(|&len| len <= fetchpath_providers::MAX_XORB_FETCH_BYTES)
+        .ok_or_else(|| "Xet range invalid or exceeds fetch limit".to_owned())?;
+    let expected_len =
+        usize::try_from(length).map_err(|_| "Xet range length overflow".to_owned())?;
     let mut status = 0;
-    let mut body = Vec::with_capacity(length as usize);
+    let mut body = Vec::with_capacity(expected_len);
     let cancelled = || request.cancellation.is_cancelled();
     let timeout = request.pacer.as_ref().map_or(30, |pacer| {
         let (global, job) = pacer.configured_rates();
