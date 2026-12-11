@@ -309,7 +309,7 @@ fn serve(grace: Duration) -> Result<i32, String> {
             // The relay key is sealed with the same helper as the LAN identity.
             let keys = Arc::new(crate::share::KeyFile::new(
                 lan.join("relay-key"),
-                Box::new(fetchpath_lan::Dpapi),
+                Box::new(fetchpath_lan::OsProtector),
             ));
             engine.set_relay_keys(keys.clone());
             Share::with_relay(Arc::clone(&engine), keys, crate::share::tls_dial())

@@ -18,7 +18,7 @@ Linux. Except for `fetchpath-relay`, these have not been compiled, tested or run
 | Area | Where | What another platform needs |
 | --- | --- | --- |
 | Engine transport | `fetchpath-protocol/src/pipe` (named pipe, owner SID, DACL) | A Unix domain socket in a private per-user directory (mode 0700), with the peer's user checked (`SO_PEERCRED`, `getpeereid`), and the same framing and secret handshake |
-| Secret sealing | `adapters/lan/src/protect.rs`, `fetchpath-browser-inbox` (DPAPI) | macOS Keychain; on Linux the Secret Service, with a stated fallback when no keyring runs (refuse, never store in clear) |
+| Secret sealing | `adapters/lan/src/protect.rs` (`OsProtector`: DPAPI on Windows; on Linux AES-256-GCM under a random key held in the Secret Service via `secret-service` 6 over `zbus`, `FP-132`), `fetchpath-browser-inbox` (DPAPI only) | macOS Keychain; the browser-inbox sealer on Linux |
 | Launch, single owner, sign-in start | `launch.rs`, `engine/signin.rs` (Run key) | launchd user agent; systemd user unit or XDG autostart; the same lock semantics |
 | Setup | NSIS hooks, PATH editing, per-user install, upgrade hold | `.dmg` with notarization; AppImage, `.deb`/`.rpm` or Flatpak, each with its own upgrade and uninstall story, and the engine stopped safely across them |
 | Browser host registration | HKCU `NativeMessagingHosts` keys | JSON manifests in each browser's per-user directory, per platform |
@@ -27,6 +27,8 @@ Linux. Except for `fetchpath-relay`, these have not been compiled, tested or run
 | Media helpers | pinned `yt-dlp.exe`, ffmpeg Windows build, no console window | Pinned per-platform builds with their publishers' checksums; Gatekeeper quarantine on macOS |
 | Accessibility checks | UI Automation harnesses | VoiceOver and AT-SPI walkthroughs, recorded |
 | Code signing | Authenticode hook (inert) | Apple Developer ID and notarization are effectively required on macOS |
+
+Linux sealing (`FP-132`, 11 December 2026). The LAN identity seed and relay enrollment key are sealed with a 256-bit wrapping key stored in the default Secret Service collection; unsealing tries every stored Fetchpath key, so two racing first runs that each stored one stay readable. With no keyring it refuses and nothing is written; a locked keyring is refused (`PermissionDenied`) rather than prompted, so a headless engine never waits on an unlock dialog. Verified on Ubuntu (WSL2, Rust 1.100.1): clippy and `fetchpath-lan` tests, and the ignored `live_secret_service` test against gnome-keyring unlocked (round trip, stable identity reload), locked (refused in under 1 s) and absent (refused, no file). Limits: a Secret Service that demands confirmation when the first key is created (for example KeePassXC's access dialog) blocks until answered; the rest of the engine (named-pipe transport, launch, setup) is still Windows-only (`FP-133`).
 
 ## Evidence before a claim, per platform
 

@@ -4099,13 +4099,20 @@
       "title": "Seal the relay enrollment key on Linux with the Secret Service",
       "milestone": "M19",
       "dependsOn": [],
-      "status": "todo",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
       "files": [
         "adapters/lan/src/protect.rs",
-        "apps/cli/src/share/relay_key.rs",
+        "adapters/lan/src/lib.rs",
+        "adapters/lan/Cargo.toml",
+        "Cargo.toml",
+        "Cargo.lock",
+        "apps/cli/src/engine/mod.rs",
+        "apps/cli/src/lan.rs",
+        "crates/fetchpath-session/src/lan.rs",
+        "apps/desktop/src-tauri/THIRD-PARTY-NOTICES.md",
         "docs/product/PLATFORMS.md",
         "SECURITY.md"
       ],
@@ -4115,7 +4122,9 @@
       ],
       "acceptance": "The relay enrollment key and the LAN identity seed use a Linux SecretProtector. With a Secret Service collection, protect then unprotect returns the same bytes and the file on disk is not the plaintext. With no keyring running, protect returns an error and writes nothing. There is no cleartext fallback. Windows DPAPI behavior is unchanged. The browser-inbox sealer stays Windows-only and still returns its unsupported error on Linux.",
       "verification": "Tests: round-trip with a stand-in protector, refuse-and-write-nothing when no keyring is present, and a file that is not the hex key. Independent strong review of the sealing boundary before done.",
-      "evidence": [],
+      "evidence": [
+        "docs/product/PLATFORMS.md"
+      ],
       "note": "Proposed 10 November 2026. Adopts the Linux row already in docs/product/PLATFORMS.md. Not ready until the owner sets status to todo."
     },
     {

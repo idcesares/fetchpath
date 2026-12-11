@@ -13,7 +13,7 @@ use fetchpath_core::{
     DeliverySource, MirrorSource, PeerOutcome, PeerSource, VerifiedDownloadRequest,
     download_verified_shared,
 };
-use fetchpath_lan::{DeviceIdentity, Dpapi, PeerClient, PeerKey, PinStore};
+use fetchpath_lan::{DeviceIdentity, OsProtector, PeerClient, PeerKey, PinStore};
 use fetchpath_protocol::ProtocolError;
 use fetchpath_protocol::command::Command;
 use fetchpath_protocol::message::CommandResult;
@@ -64,7 +64,7 @@ pub(crate) fn lan_dir() -> Result<PathBuf, String> {
 }
 
 fn identity() -> Result<Arc<DeviceIdentity>, String> {
-    DeviceIdentity::load_or_create(&lan_dir()?.join("identity"), &Dpapi)
+    DeviceIdentity::load_or_create(&lan_dir()?.join("identity"), &OsProtector)
         .map(Arc::new)
         .map_err(|error| format!("lan.identity_unavailable:{error}"))
 }

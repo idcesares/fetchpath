@@ -29,6 +29,6 @@ pub use pairing::{
     CODE_BITS, CODE_LIFETIME, PairingCode, PairingError, host_pairing, join_pairing, normalize_code,
 };
 pub use pins::PinStore;
-pub use protect::{Dpapi, SecretProtector};
+pub use protect::{Dpapi, OsProtector, SecretProtector};
 pub use serve::{PeerServer, SessionSummary, UploadBudget};
 pub use session::{SecureChannel, SessionError, accept_session, connect_session};

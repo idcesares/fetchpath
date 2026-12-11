@@ -51,6 +51,10 @@ Only the latest release receives security fixes.
   and disclosure of the sealed request or its plaintext in the queue database,
   command ledger, events or logs. DPAPI uses a separate domain for IPC and disk
   storage. FTPS certificate and SFTP host-key verification are in scope.
+- The LAN identity seed and relay enrollment key at rest: DPAPI on Windows;
+  on Linux AES-256-GCM under a random key held in the Secret Service. A sealed
+  file readable without that keyring entry, or any cleartext write when no
+  keyring is available, is in scope.
 - Secrets or private URLs written to logs.
 - The SQLite queue uses `secure_delete=ON` and attempts to truncate its WAL at
   clean shutdown. On legacy migration, Fetchpath strips URL userinfo from the

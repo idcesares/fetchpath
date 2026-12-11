@@ -10,8 +10,8 @@
 use crate::wire;
 use fetchpath_core::fetchpath_cache::{CacheConfig, ContentCache};
 use fetchpath_lan::{
-    DeviceIdentity, Dpapi, PairingCode, PairingError, PeerKey, PeerServer, PinStore, UploadBudget,
-    discovery, host_pairing, join_pairing,
+    DeviceIdentity, OsProtector, PairingCode, PairingError, PeerKey, PeerServer, PinStore,
+    UploadBudget, discovery, host_pairing, join_pairing,
 };
 use fetchpath_protocol::model::{LanView, PairedDevice, PairingState, PairingView};
 use std::collections::HashMap;
@@ -105,7 +105,7 @@ impl Lan {
     fn identity(&self) -> Result<Arc<DeviceIdentity>, String> {
         self.identity
             .get_or_init(|| {
-                DeviceIdentity::load_or_create(&self.dir.join("identity"), &Dpapi)
+                DeviceIdentity::load_or_create(&self.dir.join("identity"), &OsProtector)
                     .map(Arc::new)
                     .map_err(|error| format!("This computer's pairing key cannot be read: {error}"))
             })
