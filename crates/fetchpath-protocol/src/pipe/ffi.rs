@@ -47,6 +47,12 @@ const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_OPERATION_ABORTED: u32 = 995;
 const ERROR_IO_INCOMPLETE: u32 = 996;
 
+pub type NativeName = Vec<u16>;
+
+pub fn native(text: &str) -> NativeName {
+    wide(text)
+}
+
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }

@@ -23,22 +23,47 @@ pub struct EngineHome {
 }
 
 impl EngineHome {
-    /// `FETCHPATH_APP_DATA_DIR` when set, otherwise the desktop's folder,
-    /// `%APPDATA%\app.fetchpath.desktop`.
+    /// `FETCHPATH_APP_DATA_DIR` when set, otherwise the default folder
+    /// ([`Self::default_dir`]).
     pub fn from_env() -> Result<Self, ProtocolError> {
         if let Some(dir) = std::env::var_os("FETCHPATH_APP_DATA_DIR") {
             return Ok(Self::at(PathBuf::from(dir)));
         }
-        let roaming = std::env::var_os("APPDATA").ok_or_else(|| {
+        Self::default_dir().map(Self::at).ok_or_else(|| {
             ProtocolError::new(
                 ErrorCode::try_from("internal.data_folder_unavailable".to_owned()).expect("valid"),
                 ErrorScope::Engine,
-                "The Windows application data folder is not set.",
+                if cfg!(windows) {
+                    "The Windows application data folder is not set."
+                } else {
+                    "Neither XDG_STATE_HOME nor HOME is set, so Fetchpath has no data folder."
+                },
             )
-        })?;
-        Ok(Self::at(
-            PathBuf::from(roaming).join("app.fetchpath.desktop"),
-        ))
+        })
+    }
+
+    /// The person's own folder: `%APPDATA%\app.fetchpath.desktop` on
+    /// Windows; on Unix `$XDG_STATE_HOME/fetchpath`, or
+    /// `~/.local/state/fetchpath` when that is unset or not absolute.
+    pub fn default_dir() -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            std::env::var_os("APPDATA")
+                .map(|roaming| PathBuf::from(roaming).join("app.fetchpath.desktop"))
+        }
+        #[cfg(not(windows))]
+        {
+            let state = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .filter(|home| home.is_absolute())
+                        .map(|home| home.join(".local").join("state"))
+                })?;
+            Some(state.join("fetchpath"))
+        }
     }
 
     pub fn at(dir: PathBuf) -> Self {
@@ -49,14 +74,17 @@ impl EngineHome {
     /// however it was named. A client names it explicitly to the engine it
     /// starts, so the variable being set says nothing about which folder it is.
     pub fn is_default(&self) -> bool {
-        std::env::var_os("APPDATA").is_some_and(|roaming| {
-            let default = PathBuf::from(roaming).join("app.fetchpath.desktop");
+        Self::default_dir().is_some_and(|default| {
+            #[cfg(windows)]
             let normal = |path: &Path| {
                 path.to_string_lossy()
                     .trim_end_matches(['\\', '/'])
                     .replace('/', "\\")
                     .to_lowercase()
             };
+            // Unix paths are case-sensitive; only a trailing slash differs.
+            #[cfg(not(windows))]
+            let normal = |path: &Path| path.to_string_lossy().trim_end_matches('/').to_owned();
             normal(&default) == normal(&self.dir)
         })
     }
@@ -347,6 +375,7 @@ pub fn request_restart(
 /// inheritable handle the caller holds, such as the pipe a script reads the
 /// caller's output from, and the engine would keep that pipe open until it
 /// exits, so the script would wait out the engine's idle grace.
+#[cfg(windows)]
 fn start_engine(home: &EngineHome, engine_exe: &Path) -> Result<(), ProtocolError> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -420,9 +449,79 @@ fn start_engine(home: &EngineHome, engine_exe: &Path) -> Result<(), ProtocolErro
         .map_err(|error| failed(error.to_string()))
 }
 
+/// Starts the engine detached: its own session (no controlling terminal),
+/// stdin, stdout and stderr on `/dev/null`, and every other inherited
+/// descriptor closed before it runs, so a script reading the caller's output
+/// is not held open by the engine (the Windows "inherits no handles" rule).
+#[cfg(unix)]
+fn start_engine(home: &EngineHome, engine_exe: &Path) -> Result<(), ProtocolError> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(engine_exe);
+    command
+        .arg("engine")
+        .env("FETCHPATH_APP_DATA_DIR", home.dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Not the caller's directory, which the engine would hold open.
+    if let Some(folder) = engine_exe.parent() {
+        command.current_dir(folder);
+    }
+    // SAFETY: only async-signal-safe calls (setsid, close_range, fcntl) run
+    // between fork and exec, and they touch no memory of this process.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Descriptors 0-2 are /dev/null by now. Mark everything above
+            // close-on-exec rather than closing it, so std's own exec-error
+            // pipe still reports a failed exec.
+            // close_range is Linux's; elsewhere the loop does it.
+            #[cfg(target_os = "linux")]
+            let marked = {
+                const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
+                libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, CLOSE_RANGE_CLOEXEC) >= 0
+            };
+            #[cfg(not(target_os = "linux"))]
+            let marked = false;
+            if !marked {
+                for fd in 3..1024 {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags >= 0 {
+                        libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+    command
+        .spawn()
+        .map(|mut child| {
+            // Reap the engine when it exits, so a long-lived client that
+            // started it (the TUI, `fetchpath mcp`) holds no zombie.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|error| {
+            ProtocolError::new(
+                ErrorCode::ENGINE_UNAVAILABLE,
+                ErrorScope::Engine,
+                format!(
+                    "The Fetchpath engine could not be started from {}: {error}",
+                    engine_exe.display()
+                ),
+            )
+        })
+}
+
 /// This process's environment with `FETCHPATH_APP_DATA_DIR` set to `dir`,
 /// as a Unicode environment block: `NAME=value` entries sorted by name
 /// without regard to case, each ending in a NUL, then one more NUL.
+#[cfg(windows)]
 fn environment_block(dir: &Path) -> Vec<u16> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStrExt;
@@ -451,6 +550,7 @@ mod tests {
     /// default folder must be recognized by path, however it is spelled
     /// (FP-057: sign-in start was never written for a launched engine).
     #[test]
+    #[cfg(windows)]
     fn the_default_folder_is_recognized_by_path() {
         let roaming = PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA is set"));
         let spelled = format!(
@@ -460,5 +560,15 @@ mod tests {
         assert!(EngineHome::at(PathBuf::from(spelled)).is_default());
         assert!(!EngineHome::at(roaming.join("app.fetchpath.desktop").join("other")).is_default());
         assert!(!EngineHome::at(std::env::temp_dir().join("app.fetchpath.desktop")).is_default());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_default_folder_is_recognized_by_path_and_case() {
+        let home = EngineHome::default_dir().expect("HOME is set");
+        assert!(EngineHome::at(PathBuf::from(format!("{}/", home.display()))).is_default());
+        assert!(!EngineHome::at(home.join("other")).is_default());
+        let shouted = PathBuf::from(home.display().to_string().to_uppercase());
+        assert!(!EngineHome::at(shouted).is_default());
     }
 }

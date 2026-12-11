@@ -486,7 +486,7 @@ impl Session {
             .and_then(|rule| rule.spec.then.folder.clone())
             .map(PathBuf::from)
             .or_else(|| self.default_folder())
-            .ok_or_else(|| "Choose a full destination path, including its drive.".to_owned())?;
+            .ok_or_else(|| crate::validation::NOT_FULL_PATH.to_owned())?;
         Ok(folder.join(path).display().to_string())
     }
 

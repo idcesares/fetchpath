@@ -4,7 +4,9 @@ use crate::record::QueueRecord;
 use crate::{MAX_DESTINATION_LENGTH, MAX_SOURCE_LENGTH, MAX_TORRENT_METADATA_BYTES};
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf, Prefix};
+#[cfg(windows)]
+use std::path::Prefix;
+use std::path::{Component, Path, PathBuf};
 /// Sites whose pages are video or audio rather than files. Kept in step with
 /// `MEDIA_HOSTS` in the desktop interface, which uses it for pasted links.
 pub(crate) const MEDIA_HOSTS: &[&str] = &[
@@ -262,7 +264,7 @@ pub(crate) fn validated_torrent_destination(raw: &str, auto: bool) -> Result<Pat
         return Err("Choose a folder for this torrent.".into());
     }
     if trimmed.chars().any(char::is_control) {
-        return Err("That destination path contains characters Windows cannot use.".into());
+        return Err(UNUSABLE_CHARACTERS.into());
     }
     let path = PathBuf::from(trimmed);
     plain_path(&path)?;
@@ -278,7 +280,7 @@ pub(crate) fn validated_destination(raw: &str) -> Result<PathBuf, String> {
         return Err("That destination path is too long.".into());
     }
     if trimmed.chars().any(char::is_control) {
-        return Err("That destination path contains characters Windows cannot use.".into());
+        return Err(UNUSABLE_CHARACTERS.into());
     }
     let path = PathBuf::from(trimmed);
     if path.file_name().and_then(|name| name.to_str()).is_none() {
@@ -288,8 +290,55 @@ pub(crate) fn validated_destination(raw: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Whether `path` is an ordinary full path Windows applies its name rules
-/// to, with every folder and name a plain one. Shared by destinations, rule
+/// What to say when a path is not a full one.
+#[cfg(windows)]
+pub(crate) const NOT_FULL_PATH: &str = "Choose a full destination path, including its drive.";
+#[cfg(not(windows))]
+pub(crate) const NOT_FULL_PATH: &str = "Choose a full destination path, starting with /.";
+
+/// An example of a full folder path, for messages.
+#[cfg(windows)]
+pub(crate) const FOLDER_EXAMPLE: &str = "D:\\ISOs";
+#[cfg(not(windows))]
+pub(crate) const FOLDER_EXAMPLE: &str = "/srv/isos";
+
+/// Characters the path cannot use: controls, or bytes that are not text.
+#[cfg(windows)]
+pub(crate) const UNUSABLE_CHARACTERS: &str =
+    "That destination path contains characters Windows cannot use.";
+#[cfg(not(windows))]
+pub(crate) const UNUSABLE_CHARACTERS: &str =
+    "That destination path contains characters Fetchpath cannot use.";
+
+/// A full path on this platform for a test: `rest` (written with `\\`)
+/// under `C:\\` on Windows, or under `/` elsewhere.
+#[cfg(test)]
+pub(crate) fn full_path_for_test(rest: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("C:\\{rest}")
+    }
+    #[cfg(not(windows))]
+    {
+        format!("/{}", rest.replace('\\', "/"))
+    }
+}
+
+/// Whether `path` starts at a root: a Windows prefix (drive, share or
+/// device), or `/` on Unix. [`plain_path`] narrows this to ordinary paths.
+pub(crate) fn rooted(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        path.is_absolute() && matches!(path.components().next(), Some(Component::Prefix(_)))
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute() && matches!(path.components().next(), Some(Component::RootDir))
+    }
+}
+
+/// Whether `path` is an ordinary full path (on Windows one its name rules
+/// apply to), with every folder and name a plain one. Shared by destinations, rule
 /// folders and the default folder, so a folder accepted there is never one a
 /// download into it would be refused for (FP-067).
 pub(crate) fn plain_path(path: &Path) -> Result<(), String> {
@@ -299,40 +348,43 @@ pub(crate) fn plain_path(path: &Path) -> Result<(), String> {
     {
         return Err("A destination path cannot contain \"..\".".into());
     }
-    // A drive path or a network share. Device (`\\.\`) and verbatim
-    // (`\\?\`) paths skip the rules Windows applies to ordinary names, and a
-    // folder part such as `CON` or `a:stream` would then reach a device or a
-    // hidden stream (FP-067).
+    // On Windows, a drive path or a network share. Device (`\\.\`) and
+    // verbatim (`\\?\`) paths skip the rules Windows applies to ordinary
+    // names, and a folder part such as `CON` or `a:stream` would then reach a
+    // device or a hidden stream (FP-067). On Unix, a path from `/`.
+    #[cfg(windows)]
     let ordinary = match path.components().next() {
         Some(Component::Prefix(prefix)) => {
             matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..))
         }
         _ => false,
     };
+    #[cfg(not(windows))]
+    let ordinary = rooted(path);
     if !path.is_absolute() || !ordinary {
-        return Err("Choose a full destination path, including its drive.".into());
+        return Err(NOT_FULL_PATH.into());
     }
-    // Every folder and the file name must be a plain name. A colon names an
-    // NTFS alternate data stream, so `notes.txt:hidden` would attach bytes to
-    // a file the person never chose while still satisfying the create-only
-    // publication fence. The drive letter's colon lives in the prefix.
+    // Every folder and the file name must be a plain name.
     for component in path.components() {
         let Component::Normal(part) = component else {
             continue;
         };
         let Some(part) = part.to_str() else {
-            return Err("That destination path contains characters Windows cannot use.".into());
+            return Err(UNUSABLE_CHARACTERS.into());
         };
-        if part != part.trim_end_matches(['.', ' ']) {
-            return Err(format!(
-                "{part:?}: a destination filename or folder cannot end with a dot or a space."
-            ));
+        #[cfg(windows)]
+        windows_name(part)?;
+        // A backslash is a separator to anyone reading the path on an
+        // approval card, so `granted\..\other` must not pass as one name.
+        #[cfg(not(windows))]
+        if part.contains('\\') {
+            return Err("A destination filename or folder cannot contain \\.".into());
         }
+        // Nor may a name hold a character drawn like a slash (division and
+        // fraction slashes, the fullwidth solidus), which would make one
+        // name read as several folders on the approval card.
         if let Some(offending) = part.chars().find(|character| {
-            matches!(
-                character,
-                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
-            )
+            matches!(character, '\u{2215}' | '\u{2044}' | '\u{FF0F}' | '\u{29F8}')
         }) {
             return Err(format!(
                 "A destination filename or folder cannot contain {offending}."
@@ -355,15 +407,40 @@ pub(crate) fn plain_path(path: &Path) -> Result<(), String> {
                     .into(),
             );
         }
-        if is_reserved_device_name(part) {
-            return Err(format!(
-                "{part:?} is reserved by Windows; choose another name."
-            ));
-        }
     }
     Ok(())
 }
 
+/// The rules Windows applies to one ordinary name. A colon names an NTFS
+/// alternate data stream, so `notes.txt:hidden` would attach bytes to a file
+/// the person never chose while still satisfying the create-only publication
+/// fence. The drive letter's colon lives in the prefix.
+#[cfg(windows)]
+fn windows_name(part: &str) -> Result<(), String> {
+    if part != part.trim_end_matches(['.', ' ']) {
+        return Err(format!(
+            "{part:?}: a destination filename or folder cannot end with a dot or a space."
+        ));
+    }
+    if let Some(offending) = part.chars().find(|character| {
+        matches!(
+            character,
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+        )
+    }) {
+        return Err(format!(
+            "A destination filename or folder cannot contain {offending}."
+        ));
+    }
+    if is_reserved_device_name(part) {
+        return Err(format!(
+            "{part:?} is reserved by Windows; choose another name."
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 /// Names Windows keeps for devices, with or without an extension: `CON`,
 /// `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT` followed by
 /// 1 to 9 or a superscript 1 to 3.

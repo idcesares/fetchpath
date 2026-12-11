@@ -43,6 +43,12 @@ use view::{
     RepositorySummary,
 };
 
+/// What to say when an agent names a folder that is not a full path.
+#[cfg(windows)]
+const FULL_FOLDER: &str = "Give the folder as a full path, including its drive.";
+#[cfg(not(windows))]
+const FULL_FOLDER: &str = "Give the folder as a full path, starting with /.";
+
 /// How long `wait` holds a call when the agent gives no time.
 const DEFAULT_WAIT_SECONDS: u64 = 120;
 /// The longest one call may wait; the agent can call again.
@@ -751,7 +757,7 @@ impl Server {
                 Some(folder) if !folder.is_empty() => {
                     if !Path::new(folder).is_absolute() {
                         return Err(client::input_error(
-                            "Give the folder as a full path, including its drive.",
+                            FULL_FOLDER,
                         ));
                     }
                     folder.trim_end_matches(['\\', '/']).to_owned()
@@ -943,9 +949,7 @@ impl Server {
             let dir = match folder.as_deref().map(str::trim) {
                 Some(folder) if !folder.is_empty() => {
                     if !Path::new(folder).is_absolute() {
-                        return Err(client::input_error(
-                            "Give the folder as a full path, including its drive.",
-                        ));
+                        return Err(client::input_error(FULL_FOLDER));
                     }
                     folder.trim_end_matches(['\\', '/']).to_owned()
                 }
@@ -1610,9 +1614,7 @@ fn start(
         Some(folder) if !folder.is_empty() => {
             let path = Path::new(folder);
             if !path.is_absolute() {
-                return Err(client::input_error(
-                    "Give the folder as a full path, including its drive.",
-                ));
+                return Err(client::input_error(FULL_FOLDER));
             }
             Some(folder.trim_end_matches(['\\', '/']).to_owned())
         }

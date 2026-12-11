@@ -16,6 +16,10 @@
 pub mod auth;
 mod client;
 pub mod endpoint;
+#[cfg(windows)]
+mod ffi;
+#[cfg(unix)]
+#[path = "unix.rs"]
 mod ffi;
 mod server;
 
@@ -32,7 +36,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Every engine pipe name starts with this.
+#[cfg(windows)]
 pub const ENGINE_PIPE_PREFIX: &str = r"\\.\pipe\fetchpath-engine-v1-";
+/// Every engine socket's file name starts with this; the socket lives in
+/// [`run_dir`] of the engine's data folder.
+#[cfg(unix)]
+pub const ENGINE_PIPE_PREFIX: &str = "fetchpath-engine-v1-";
+
+/// The private folder that holds the engine's socket on Unix.
+pub fn run_dir(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("run")
+}
+
+/// Creates the engine's data folder private to this user (mode 0700 on
+/// Unix, checked when it already exists), or just creates it on Windows,
+/// where the per-user application data folder already keeps others out.
+pub fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return std::fs::create_dir_all(path);
+    #[cfg(unix)]
+    return ffi::ensure_private_dir(path);
+}
+
+/// Removes engine sockets a stopped engine left in `home`'s run folder.
+/// Call only while holding the single-owner lock. Nothing to do on Windows.
+pub fn remove_stale_endpoints(home: &std::path::Path) {
+    #[cfg(unix)]
+    ffi::remove_stale_sockets(&run_dir(home), ENGINE_PIPE_PREFIX);
+    #[cfg(windows)]
+    let _ = home;
+}
 
 /// A pipe name under `\\.\pipe\`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,10 +79,35 @@ impl PipeName {
     /// stayed the same across runs could be seen while the engine runs and
     /// claimed while it is stopped. A fresh name each start, published only
     /// through the [`endpoint`] file, cannot be predicted.
+    #[cfg(windows)]
     pub fn fresh() -> Result<Self, ProtocolError> {
         let sid = current_user_sid()?;
         let token = auth::Nonce::random()?.to_hex();
         Ok(Self(format!(r"{ENGINE_PIPE_PREFIX}{sid}-{}", &token[..32])))
+    }
+
+    /// A new name for one run of the engine whose data folder is `home`.
+    /// On Windows `home` plays no part; on Unix the socket is a file with
+    /// 128 random bits in its name, inside the private [`run_dir`].
+    pub fn fresh_for(home: &std::path::Path) -> Result<Self, ProtocolError> {
+        #[cfg(windows)]
+        {
+            let _ = home;
+            Self::fresh()
+        }
+        #[cfg(unix)]
+        {
+            let token = auth::Nonce::random()?.to_hex();
+            let path = run_dir(home).join(format!("{ENGINE_PIPE_PREFIX}{}.sock", &token[..32]));
+            path.to_str()
+                .map(|path| Self(path.to_owned()))
+                .ok_or_else(|| {
+                    connection_error(
+                        "internal.pipe_unavailable",
+                        "The engine's data folder path is not valid Unicode.",
+                    )
+                })
+        }
     }
 
     fn from_published(name: String) -> Self {
@@ -65,8 +123,8 @@ impl PipeName {
         &self.0
     }
 
-    fn wide(&self) -> Vec<u16> {
-        ffi::wide(&self.0)
+    fn native(&self) -> ffi::NativeName {
+        ffi::native(&self.0)
     }
 }
 
@@ -76,7 +134,7 @@ pub fn current_user_sid() -> Result<String, ProtocolError> {
         ProtocolError::new(
             ErrorCode::try_from("internal.identity_unavailable".to_owned()).expect("valid"),
             ErrorScope::Engine,
-            format!("The current Windows user could not be identified: {error}"),
+            format!("The current user could not be identified: {error}"),
         )
     })
 }

@@ -17,11 +17,11 @@ pub mod error;
 pub mod frame;
 pub mod ids;
 pub mod install;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod launch;
 pub mod message;
 pub mod model;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod pipe;
 pub mod principal;
 pub mod qr_image;

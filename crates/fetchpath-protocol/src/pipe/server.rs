@@ -11,21 +11,30 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 const BUFFER_BYTES: u32 = 64 * 1024;
 
 /// Accepts connections on the engine's pipe.
 pub struct PipeListener {
+    #[cfg(windows)]
     name: Vec<u16>,
+    #[cfg(windows)]
     security: ffi::SecurityDescriptor,
+    #[cfg(windows)]
+    next: ffi::PipeInstance,
+    #[cfg(unix)]
+    listener: std::os::unix::net::UnixListener,
+    #[cfg(unix)]
+    path: std::path::PathBuf,
     secret: Arc<EngineSecret>,
     limits: Limits,
     live: Arc<AtomicUsize>,
-    next: ffi::PipeInstance,
 }
 
 impl PipeListener {
     /// Claims the pipe name. Fails with `contract.engine_already_running`
     /// when any process already holds an instance of it.
+    #[cfg(windows)]
     pub fn bind(
         name: &PipeName,
         secret: EngineSecret,
@@ -44,7 +53,7 @@ impl PipeListener {
                         format!("The pipe's access list could not be built: {error}"),
                     )
                 })?;
-        let wide = name.wide();
+        let wide = name.native();
         let first = ffi::create_pipe_instance(&wide, &security, true, BUFFER_BYTES).map_err(|error| {
             if error.raw_os_error() == Some(5) {
                 connection_error(
@@ -75,6 +84,7 @@ impl PipeListener {
     /// An `Err` is transient: clients that open and close the pipe quickly
     /// can cause one. Log it and call `accept` again; only a failure to
     /// recreate the pipe instance persists.
+    #[cfg(windows)]
     pub fn accept(
         &mut self,
         timeout: Option<Duration>,
@@ -126,6 +136,7 @@ impl PipeListener {
         }
     }
 
+    #[cfg(windows)]
     fn fresh_instance(&self) -> Result<ffi::PipeInstance, ProtocolError> {
         ffi::create_pipe_instance(&self.name, &self.security, false, BUFFER_BYTES).map_err(
             |error| {
@@ -138,6 +149,7 @@ impl PipeListener {
     }
 
     /// The pipe's owner, access list and integrity label as SDDL.
+    #[cfg(windows)]
     pub fn security_sddl(&self) -> Result<String, ProtocolError> {
         ffi::handle_security_sddl(&self.next.handle).map_err(|error| {
             connection_error(
@@ -150,6 +162,106 @@ impl PipeListener {
     /// Connections open now, authenticated or not.
     pub fn live_connections(&self) -> usize {
         self.live.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(unix)]
+impl PipeListener {
+    /// Claims the socket path, inside the private run folder. The name is
+    /// fresh for every run, so an existing file means a collision or a
+    /// planted file: refused as another engine, never removed here.
+    pub fn bind(
+        name: &PipeName,
+        secret: EngineSecret,
+        limits: Limits,
+    ) -> Result<Self, ProtocolError> {
+        let path = name.native();
+        let listener = ffi::bind_listener(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AddrInUse {
+                connection_error(
+                    "contract.engine_already_running",
+                    "Another process already holds the engine's socket. Only one engine runs per user.",
+                )
+            } else {
+                connection_error(
+                    "internal.pipe_unavailable",
+                    format!("The engine's socket could not be created: {error}"),
+                )
+            }
+        })?;
+        Ok(Self {
+            listener,
+            path,
+            secret: Arc::new(secret),
+            limits,
+            live: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// Waits for the next client, up to `timeout` (`None` waits for ever).
+    /// `Ok(None)` on timeout. A client running as another user, or over the
+    /// connection limit, is disconnected at once and waiting continues.
+    pub fn accept(
+        &mut self,
+        timeout: Option<Duration>,
+    ) -> Result<Option<PendingConnection>, ProtocolError> {
+        self.accept_for_uid(timeout, ffi::effective_uid())
+    }
+
+    /// [`Self::accept`] admitting only `uid`; tests pass another uid to show
+    /// a peer of a different user is turned away.
+    #[doc(hidden)]
+    pub fn accept_for_uid(
+        &mut self,
+        timeout: Option<Duration>,
+        uid: u32,
+    ) -> Result<Option<PendingConnection>, ProtocolError> {
+        let deadline = timeout.map(|value| Instant::now() + value);
+        loop {
+            let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+            let accepted = ffi::accept(&self.listener, left).map_err(|error| {
+                connection_error(
+                    "internal.pipe_unavailable",
+                    format!("Waiting for a client failed: {error}"),
+                )
+            })?;
+            let Some(handle) = accepted else {
+                return Ok(None);
+            };
+            // The kernel's record of who connected; a failure to read it
+            // counts as a stranger.
+            if ffi::peer_uid(&handle).ok() != Some(uid) {
+                ffi::disconnect(&handle);
+                continue;
+            }
+            let Some(guard) = LiveGuard::claim(&self.live, self.limits.max_connections) else {
+                ffi::disconnect(&handle);
+                continue;
+            };
+            return Ok(Some(PendingConnection {
+                stream: Stream::new(handle),
+                secret: Arc::clone(&self.secret),
+                limits: self.limits,
+                _live: guard,
+            }));
+        }
+    }
+
+    /// The socket file's owner and mode.
+    pub fn security_sddl(&self) -> Result<String, ProtocolError> {
+        ffi::path_security_sddl(&self.path).map_err(|error| {
+            connection_error(
+                "internal.security_unreadable",
+                format!("The socket's security could not be read: {error}"),
+            )
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PipeListener {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 

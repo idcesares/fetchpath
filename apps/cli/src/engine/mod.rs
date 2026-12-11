@@ -150,6 +150,7 @@ fn lock_free(home: &EngineHome) -> Result<bool, String> {
 /// Holds the single-owner lock: a handle nobody else may open. Only a
 /// sharing or lock violation means another owner; any other failure also
 /// stops the engine, because two owners of one queue would corrupt it.
+#[cfg(windows)]
 fn claim(home: &EngineHome) -> Result<Option<File>, String> {
     use std::os::windows::fs::OpenOptionsExt;
     const ERROR_SHARING_VIOLATION: i32 = 32;
@@ -174,6 +175,35 @@ fn claim(home: &EngineHome) -> Result<Option<File>, String> {
             Ok(None)
         }
         Err(error) => Err(format!(
+            "The Fetchpath engine could not claim {}: {error}",
+            home.lock_path().display()
+        )),
+    }
+}
+
+/// Holds the single-owner lock: an exclusive advisory lock on the lock file,
+/// in the private data folder. Only "already locked" means another owner;
+/// any other failure also stops the engine.
+#[cfg(unix)]
+fn claim(home: &EngineHome) -> Result<Option<File>, String> {
+    fetchpath_protocol::pipe::ensure_private_dir(home.dir())
+        .map_err(|error| format!("The Fetchpath data folder could not be prepared: {error}"))?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.lock_path())
+        .map_err(|error| {
+            format!(
+                "The Fetchpath engine could not claim {}: {error}",
+                home.lock_path().display()
+            )
+        })?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(format!(
             "The Fetchpath engine could not claim {}: {error}",
             home.lock_path().display()
         )),
@@ -288,7 +318,9 @@ fn serve(grace: Duration) -> Result<i32, String> {
         let sid = current_user_sid().map_err(|error| error.message)?;
         let secret = EngineSecret::load_or_create(&home.secret_path(), &sid)
             .map_err(|error| error.message)?;
-        let name = PipeName::fresh().map_err(|error| error.message)?;
+        // Sockets a stopped engine left behind; safe to clear holding the lock.
+        fetchpath_protocol::pipe::remove_stale_endpoints(home.dir());
+        let name = PipeName::fresh_for(home.dir()).map_err(|error| error.message)?;
         let listener =
             PipeListener::bind(&name, secret, Limits::default()).map_err(|error| error.message)?;
         endpoint::publish(&home.endpoint_path(), &name, &sid).map_err(|error| error.message)?;
@@ -413,7 +445,23 @@ fn serve(grace: Duration) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The person's Downloads folder: `$XDG_DOWNLOAD_DIR`, else `~/Downloads`.
+#[cfg(not(windows))]
+fn downloads_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DOWNLOAD_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join("Downloads"))
+        })
+        .filter(|path| path.is_dir())
+}
+
 /// The person's Downloads folder, wherever they moved it.
+#[cfg(windows)]
 fn downloads_dir() -> Option<std::path::PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};

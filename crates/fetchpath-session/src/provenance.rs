@@ -102,6 +102,8 @@ pub(crate) enum Marker {
     /// No marker: the engine never marked it, or the volume has no streams.
     Absent,
     /// The marker could not be read for a reason other than being absent.
+    /// Only Windows files carry a marker to misread.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Unknown,
 }
 

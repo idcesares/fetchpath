@@ -2,6 +2,9 @@
 //! with a code, a wrong code pairs nothing, sharing is off until turned on,
 //! unpairing takes effect, and an agent can reach none of it.
 
+// Linux needs a Secret Service keyring for the LAN key (FP-132); CI has none.
+#![cfg(windows)]
+
 use fetchpath_protocol::command::{
     Command, ConflictPolicy, DestinationIntent, JobInput, JobRequest,
 };

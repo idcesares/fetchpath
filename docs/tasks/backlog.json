@@ -4134,13 +4134,17 @@
       "dependsOn": [
         "FP-132"
       ],
-      "status": "todo",
+      "status": "in_progress",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
       "files": [
         "crates/fetchpath-protocol/src/pipe",
+        "crates/fetchpath-protocol/src/launch.rs",
+        "crates/fetchpath-session/src/validation.rs",
+        "crates/fetchpath-session/src/space.rs",
         "apps/cli",
+        ".github/workflows/checks.yml",
         "docs/architecture/REPOSITORY.md",
         "docs/product/PLATFORMS.md",
         "SECURITY.md"

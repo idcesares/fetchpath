@@ -2,6 +2,7 @@
 //! design §10). Only while downloads are running: an idle always-on engine
 //! leaves sleep to the person's power settings.
 
+#[cfg(windows)]
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
@@ -17,6 +18,13 @@ pub struct Awake {
 impl Awake {
     /// Asks Windows to stay awake, or stops asking. Calls Windows only on a
     /// change.
+    #[cfg(not(windows))]
+    pub fn set(&mut self, wanted: bool) {
+        // Linux keeps sleep to the person's power settings for now.
+        self.held = wanted;
+    }
+
+    #[cfg(windows)]
     pub fn set(&mut self, wanted: bool) {
         if wanted == self.held {
             return;

@@ -52,6 +52,19 @@ impl EngineSecret {
     /// Reads the secret a client needs. A missing file means the engine has
     /// never run for this user.
     pub fn load(path: &Path) -> Result<Self, ProtocolError> {
+        // On Unix the file's own mode is its only protection: refuse one
+        // that another user could read or replace.
+        #[cfg(unix)]
+        match super::ffi::check_private(path, false) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(auth_error(
+                    "auth.engine_secret_unreadable",
+                    format!("The engine secret is not private: {error}"),
+                ));
+            }
+            Ok(()) => {}
+        }
         let mut file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -159,6 +172,47 @@ impl EngineSecret {
                 "auth.engine_secret_unwritable",
                 format!("The engine secret could not be created: {error}"),
             )),
+        }
+    }
+
+    /// The engine's side: reads the secret, or creates it readable only by
+    /// this user (mode 0600) in a private folder. The bytes are written to a
+    /// private temporary file first and linked into place, so a reader never
+    /// sees a partial secret and a racing engine start keeps the first one.
+    #[cfg(unix)]
+    pub fn load_or_create(path: &Path, _user_sid: &str) -> Result<Self, ProtocolError> {
+        match Self::load(path) {
+            Err(error) if error.code.as_str() == "auth.engine_secret_missing" => {}
+            other => return other,
+        }
+        let unwritable = |what: &str, error: io::Error| {
+            auth_error(
+                "auth.engine_secret_unwritable",
+                format!("The engine secret {what}: {error}"),
+            )
+        };
+        if let Some(parent) = path.parent() {
+            super::ffi::ensure_private_dir(parent)
+                .map_err(|error| unwritable("folder could not be prepared", error))?;
+        }
+        let secret = Self::random()?;
+        let staging = path.with_extension(format!("new-{}", std::process::id()));
+        let _ = std::fs::remove_file(&staging);
+        let written = super::ffi::create_private_file(&staging).and_then(|mut file| {
+            file.write_all(&secret.0)?;
+            file.sync_all()
+        });
+        if let Err(error) = written {
+            let _ = std::fs::remove_file(&staging);
+            return Err(unwritable("could not be written", error));
+        }
+        let linked = std::fs::hard_link(&staging, path);
+        let _ = std::fs::remove_file(&staging);
+        match linked {
+            Ok(()) => Ok(secret),
+            // Another engine start linked its secret first; use that one.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Self::load(path),
+            Err(error) => Err(unwritable("could not be created", error)),
         }
     }
 

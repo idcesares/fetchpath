@@ -8,9 +8,11 @@
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
 use std::path::Path;
 use tokio::net::{TcpListener, TcpSocket};
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinSock::{
     SO_EXCLUSIVEADDRUSE, SOCKET, SOL_SOCKET, setsockopt,
 };
@@ -23,9 +25,12 @@ const PORT_FILE: &str = "web-port";
 /// WSAEACCES: what Windows answers when another socket holds the port
 /// exclusively.
 const WSAEACCES: i32 = 10013;
-/// WSAEAFNOSUPPORT and WSAEADDRNOTAVAIL: IPv6 (loopback) is not here.
-const WSAEAFNOSUPPORT: i32 = 10047;
-const WSAEADDRNOTAVAIL: i32 = 10049;
+/// WSAEAFNOSUPPORT and WSAEADDRNOTAVAIL (EAFNOSUPPORT and EADDRNOTAVAIL on
+/// Unix): IPv6 (loopback) is not here.
+#[cfg(windows)]
+const NO_IPV6: [i32; 2] = [10047, 10049];
+#[cfg(unix)]
+const NO_IPV6: [i32; 2] = [libc::EAFNOSUPPORT, libc::EADDRNOTAVAIL];
 
 pub(crate) struct Bound {
     pub(crate) port: u16,
@@ -41,6 +46,23 @@ fn busy(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::AddrInUse || error.raw_os_error() == Some(WSAEACCES)
 }
 
+/// On Linux a second bind to a port another socket listens on fails even
+/// with `SO_REUSEADDR`, which only lets this one reclaim its own port from
+/// connections still in TIME_WAIT after a restart; without `SO_REUSEPORT`
+/// the bind stays exclusive.
+#[cfg(unix)]
+fn exclusive(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(128)
+}
+
+#[cfg(windows)]
 fn exclusive(address: SocketAddr) -> io::Result<TcpListener> {
     let socket = if address.is_ipv4() {
         TcpSocket::new_v4()?
@@ -85,10 +107,9 @@ fn pair(port: u16) -> Result<Bound, Tried> {
         Err(error) if busy(&error) => return Err(Tried::Busy),
         // No IPv6 loopback on this machine: IPv4 alone is all there is.
         Err(error)
-            if matches!(
-                error.raw_os_error(),
-                Some(WSAEAFNOSUPPORT | WSAEADDRNOTAVAIL)
-            ) => {}
+            if error
+                .raw_os_error()
+                .is_some_and(|code| NO_IPV6.contains(&code)) => {}
         Err(error) => return Err(Tried::Failed(error)),
     }
     Ok(Bound { port, listeners })

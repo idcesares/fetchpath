@@ -15,7 +15,8 @@ Only the latest release receives security fixes.
 - A download saved as something other than what was asked for: a checksum
   mismatch accepted, a resume that joins two different files, or a file
   replaced or written outside its folder.
-- The engine's pipe and its secret, the browser native host, and the
+- The engine's pipe (on Linux its Unix socket, private run folder and peer
+  user check) and its secret, the browser native host, and the
   installer's handling of the engine, PATH and user data.
 - The headless installer (`tools/install/install.ps1`): release download and checksum verification, and what it installs, connects or grants.
 - Instance identity across reconnection, and guided agent-host configuration

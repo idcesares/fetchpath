@@ -1,11 +1,7 @@
-//! Times a person types for `--at`, and times shown back, in Windows local
-//! time.
+//! Times a person types for `--at`, and times shown back, in the person's
+//! local time.
 
 use fetchpath_protocol::Timestamp;
-use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::System::Time::{
-    SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime,
-};
 
 pub const FORMS: &str = "HH:MM (the next time the clock shows it), YYYY-MM-DD HH:MM, +30m, +2h, +1d, or an RFC 3339 UTC time";
 
@@ -41,13 +37,13 @@ pub fn parse(text: &str, now: Timestamp) -> Result<Timestamp, String> {
     let (hour, minute) = time_parts(text).ok_or_else(invalid)?;
     let today = to_local(now).ok_or_else(invalid)?;
     let candidate =
-        from_local(today.wYear, today.wMonth, today.wDay, hour, minute).ok_or_else(invalid)?;
+        from_local(today.year, today.month, today.day, hour, minute).ok_or_else(invalid)?;
     if candidate.unix_ms() > now.unix_ms() {
         return Ok(candidate);
     }
     let tomorrow =
         to_local(Timestamp::from_unix_ms(now.unix_ms() + 86_400_000)).ok_or_else(invalid)?;
-    from_local(tomorrow.wYear, tomorrow.wMonth, tomorrow.wDay, hour, minute).ok_or_else(invalid)
+    from_local(tomorrow.year, tomorrow.month, tomorrow.day, hour, minute).ok_or_else(invalid)
 }
 
 /// A time as the person's clock shows it, such as `2026-09-24 18:30`.
@@ -55,7 +51,7 @@ pub fn local(at: Timestamp) -> String {
     match to_local(at) {
         Some(time) => format!(
             "{:04}-{:02}-{:02} {:02}:{:02}",
-            time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute
+            time.year, time.month, time.day, time.hour, time.minute
         ),
         None => at.to_string(),
     }
@@ -77,10 +73,20 @@ fn time_parts(text: &str) -> Option<(u16, u16)> {
         .then_some((hour, minute))
 }
 
-fn utc_system_time(at: Timestamp) -> Option<SYSTEMTIME> {
+/// A wall-clock time in the person's time zone.
+struct Clock {
+    year: u16,
+    month: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+}
+
+#[cfg(windows)]
+fn utc_system_time(at: Timestamp) -> Option<windows_sys::Win32::Foundation::SYSTEMTIME> {
     let text = at.to_string();
     let field = |range: std::ops::Range<usize>| text.get(range)?.parse::<u16>().ok();
-    Some(SYSTEMTIME {
+    Some(windows_sys::Win32::Foundation::SYSTEMTIME {
         wYear: field(0..4)?,
         wMonth: field(5..7)?,
         wDayOfWeek: 0,
@@ -92,16 +98,27 @@ fn utc_system_time(at: Timestamp) -> Option<SYSTEMTIME> {
     })
 }
 
-fn to_local(at: Timestamp) -> Option<SYSTEMTIME> {
+#[cfg(windows)]
+fn to_local(at: Timestamp) -> Option<Clock> {
+    use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
     let utc = utc_system_time(at)?;
     let mut local = utc;
     // SAFETY: both pointers are valid SYSTEMTIME values for the call; a null
     // time zone means the current one.
     let ok = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) };
-    (ok != 0).then_some(local)
+    (ok != 0).then_some(Clock {
+        year: local.wYear,
+        month: local.wMonth,
+        day: local.wDay,
+        hour: local.wHour,
+        minute: local.wMinute,
+    })
 }
 
+#[cfg(windows)]
 fn from_local(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> Option<Timestamp> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::Time::TzSpecificLocalTimeToSystemTime;
     let local = SYSTEMTIME {
         wYear: year,
         wMonth: month,
@@ -123,6 +140,52 @@ fn from_local(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> Option
         utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute, utc.wSecond
     ))
     .ok()
+}
+
+#[cfg(unix)]
+// time_t is i64 on 64-bit targets and i32 on some 32-bit ones.
+#[allow(clippy::useless_conversion)]
+fn to_local(at: Timestamp) -> Option<Clock> {
+    let seconds: libc::time_t = at.unix_ms().div_euclid(1_000).try_into().ok()?;
+    // SAFETY: `tm` is plain data; localtime_r only writes into it and
+    // returns null on failure.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&seconds, &mut tm) }.is_null() {
+        return None;
+    }
+    Some(Clock {
+        year: u16::try_from(tm.tm_year.checked_add(1900)?).ok()?,
+        month: u16::try_from(tm.tm_mon + 1).ok()?,
+        day: u16::try_from(tm.tm_mday).ok()?,
+        hour: u16::try_from(tm.tm_hour).ok()?,
+        minute: u16::try_from(tm.tm_min).ok()?,
+    })
+}
+
+#[cfg(unix)]
+// time_t is i64 on 64-bit targets and i32 on some 32-bit ones.
+#[allow(clippy::useless_conversion)]
+fn from_local(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> Option<Timestamp> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+    // SAFETY: `tm` is plain data that mktime reads and normalizes.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = i32::from(year) - 1900;
+    tm.tm_mon = i32::from(month) - 1;
+    tm.tm_mday = i32::from(day);
+    tm.tm_hour = i32::from(hour);
+    tm.tm_min = i32::from(minute);
+    tm.tm_isdst = -1;
+    let seconds = unsafe { libc::mktime(&mut tm) };
+    // mktime normalizes an impossible date such as 31 February into March;
+    // refuse it as the Windows conversion does.
+    if seconds == -1 || tm.tm_mon != i32::from(month) - 1 || tm.tm_mday != i32::from(day) {
+        return None;
+    }
+    Some(Timestamp::from_unix_ms(
+        i64::from(seconds).checked_mul(1_000)?,
+    ))
 }
 
 #[cfg(test)]

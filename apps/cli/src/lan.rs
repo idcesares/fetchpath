@@ -38,7 +38,8 @@ pub const USAGE: &str = "usage: fetchpath lan [status] [--json]
 /// Fetchpath's local data: `FETCHPATH_DATA_DIR` when set, the engine's own
 /// folder when it was moved with `FETCHPATH_APP_DATA_DIR`, and otherwise
 /// `%LOCALAPPDATA%\app.fetchpath.desktop`, local rather than roaming and
-/// removed with the rest of the data when the person asks at uninstall.
+/// removed with the rest of the data when the person asks at uninstall; on
+/// Linux the engine folder, `$XDG_STATE_HOME/fetchpath`.
 pub(crate) fn data_dir() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("FETCHPATH_DATA_DIR") {
         return Ok(PathBuf::from(dir));
@@ -48,9 +49,13 @@ pub(crate) fn data_dir() -> Result<PathBuf, String> {
     {
         return Ok(home.dir().to_path_buf());
     }
-    std::env::var_os("LOCALAPPDATA")
-        .map(|base| PathBuf::from(base).join("app.fetchpath.desktop"))
-        .ok_or_else(|| "cli.no_data_dir".to_owned())
+    #[cfg(windows)]
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("app.fetchpath.desktop"));
+    // Elsewhere the engine's own folder under the XDG state home.
+    #[cfg(not(windows))]
+    let dir = fetchpath_protocol::launch::EngineHome::default_dir();
+    dir.ok_or_else(|| "cli.no_data_dir".to_owned())
 }
 
 /// The content cache the engine fills and shares (FP-032).

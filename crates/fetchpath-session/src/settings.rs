@@ -396,7 +396,9 @@ mod tests {
             max_active_downloads: 6,
             power_mode: true,
             theme: Theme::Dark,
-            default_destination_dir: Some(r"C:\Users\example\Downloads".into()),
+            default_destination_dir: Some(crate::validation::full_path_for_test(
+                r"Users\example\Downloads",
+            )),
             ..Settings::default()
         };
         save(&path, &settings).unwrap();
@@ -453,11 +455,15 @@ mod tests {
     #[test]
     fn rules_round_trip_and_an_unreadable_one_is_dropped_alone() {
         let path = temp_path("rules");
+        let folder = crate::validation::full_path_for_test("ISOs");
         fs::write(
             &path,
-            br#"{"schemaVersion":1,"maxActiveDownloads":5,"rules":[
-                {"id":1,"when":{"file_types":["iso"]},"then":{"folder":"D:\\ISOs"}},
-                {"id":2,"when":"not a rule"}]}"#,
+            format!(
+                r#"{{"schemaVersion":1,"maxActiveDownloads":5,"rules":[
+                {{"id":1,"when":{{"file_types":["iso"]}},"then":{{"folder":{}}}}},
+                {{"id":2,"when":"not a rule"}}]}}"#,
+                serde_json::to_string(&folder).unwrap()
+            ),
         )
         .unwrap();
         let loaded = load(&path);
@@ -465,7 +471,7 @@ mod tests {
         assert_eq!(loaded.settings.rules.len(), 1);
         assert_eq!(
             loaded.settings.rules[0].spec.then.folder.as_deref(),
-            Some(r"D:\ISOs")
+            Some(folder.as_str())
         );
         assert!(loaded.repaired);
 

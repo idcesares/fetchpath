@@ -597,6 +597,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn a_wide_window_puts_the_details_beside_the_queue() {
         let (rows, drawn) = draw(&midway(), &ASCII, 120, 24);
         assert_eq!(
@@ -632,6 +634,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn a_narrow_window_puts_the_details_below_and_keeps_the_keys() {
         let (rows, _) = draw(&midway(), &ASCII, 60, 20);
         for row in &rows {

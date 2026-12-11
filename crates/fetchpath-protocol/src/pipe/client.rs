@@ -76,7 +76,7 @@ impl PipeClient {
         intent: Option<&str>,
         principal: &Principal,
     ) -> Result<Self, ProtocolError> {
-        let handle = ffi::open_client(&name.wide(), connect_timeout).map_err(|error| {
+        let handle = ffi::open_client(&name.native(), connect_timeout).map_err(|error| {
             let detail = match error {
                 ffi::OpenError::NotFound => "the engine is not running".to_owned(),
                 ffi::OpenError::Busy => "the engine is busy; try again".to_owned(),

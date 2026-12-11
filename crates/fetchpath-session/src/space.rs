@@ -248,7 +248,38 @@ pub(crate) fn probe(folder: &Path) -> Option<(PathBuf, Space)> {
     Some((root, Space { free, total }))
 }
 
-#[cfg(not(windows))]
+/// The file system holding `folder` (its nearest existing ancestor), named
+/// by its mount point, and the space an unprivileged user may still write.
+#[cfg(unix)]
+// statvfs field widths differ between targets; on 64-bit Linux they are u64.
+#[allow(clippy::useless_conversion)]
+pub(crate) fn probe(folder: &Path) -> Option<(PathBuf, Space)> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    let existing = folder.ancestors().find(|path| path.exists())?;
+    let device = std::fs::metadata(existing).ok()?.dev();
+    // The mount point: the highest ancestor still on the same device.
+    let root = existing
+        .ancestors()
+        .take_while(|path| std::fs::metadata(path).is_ok_and(|meta| meta.dev() == device))
+        .last()?
+        .to_path_buf();
+    let mut name = existing.as_os_str().as_bytes().to_vec();
+    name.push(0);
+    // SAFETY: `name` is NUL-terminated and `stats` is plain data statvfs
+    // fills on success.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(name.as_ptr().cast(), &mut stats) } != 0 {
+        return None;
+    }
+    let unit = u64::from(stats.f_frsize);
+    let free = u64::from(stats.f_bavail).checked_mul(unit)?;
+    let total = u64::from(stats.f_blocks).checked_mul(unit)?;
+    (total > 0).then_some((root, Space { free, total }))
+}
+
+#[cfg(not(any(windows, unix)))]
 pub(crate) fn probe(_folder: &Path) -> Option<(PathBuf, Space)> {
     None
 }
@@ -324,7 +355,6 @@ mod tests {
         assert!(blind.admit(Path::new("T:\\a.bin"), Some(u64::MAX), false));
     }
 
-    #[cfg(windows)]
     #[test]
     fn the_real_probe_measures_the_temporary_folder() {
         let dir = std::env::temp_dir();

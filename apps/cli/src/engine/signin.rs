@@ -4,18 +4,23 @@
 //! at engine start, so an engine started with another data folder, as tests
 //! do, cannot undo a person's choice.
 
+#[cfg(windows)]
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
 };
 
+#[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
 const VALUE: &str = "Fetchpath engine";
 
+#[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// The command Windows runs at sign-in.
+#[cfg(windows)]
 pub fn command_line(exe: &std::path::Path) -> String {
     format!(
         "\"{}\"",
@@ -23,8 +28,17 @@ pub fn command_line(exe: &std::path::Path) -> String {
     )
 }
 
+/// Linux has no sign-in start yet: say so when it is asked for.
+#[cfg(not(windows))]
+pub fn apply(enabled: bool) {
+    if enabled {
+        eprintln!("fetchpath engine: starting at sign-in is only supported on Windows for now.");
+    }
+}
+
 /// Adds or removes the Run value. Failures are reported, not fatal: the
 /// engine works without it.
+#[cfg(windows)]
 pub fn apply(enabled: bool) {
     let key = wide(RUN_KEY);
     let value = wide(VALUE);
@@ -55,7 +69,7 @@ pub fn apply(enabled: bool) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     #[test]
     fn the_sign_in_command_quotes_the_sibling_windowless_launcher() {

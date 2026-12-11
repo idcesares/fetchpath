@@ -892,7 +892,9 @@ pub(crate) fn default_folder(engine: &Engine) -> Result<Option<PathBuf>, Protoco
         .default_destination_dir
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Downloads"))
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join("Downloads"))
         }))
 }
 

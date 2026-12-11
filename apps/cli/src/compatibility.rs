@@ -285,6 +285,14 @@ fn read_secret(prompt: &str, from_pipe: bool) -> Result<Zeroizing<String>, Proto
     Ok(secret)
 }
 
+#[cfg(not(windows))]
+fn read_console_line(_buffer: &mut [u16]) -> Result<usize, ProtocolError> {
+    Err(client::input_error(
+        "A hidden prompt needs a Windows console. For a password, redirect input with --password-stdin.",
+    ))
+}
+
+#[cfg(windows)]
 fn read_console_line(buffer: &mut [u16]) -> Result<usize, ProtocolError> {
     use windows_sys::Win32::Foundation::{ERROR_OPERATION_ABORTED, GetLastError, SetLastError};
     use windows_sys::Win32::System::Console::{

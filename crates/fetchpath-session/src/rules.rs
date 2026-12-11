@@ -249,18 +249,18 @@ fn normalized(
     Ok(out)
 }
 
-/// A full folder path with its drive, as a destination must be.
+/// A full folder path, as a destination must be.
 fn folder_path(raw: &str) -> Result<String, String> {
     let folder = raw.trim();
     let path = Path::new(folder);
-    let full = path.is_absolute()
-        && matches!(path.components().next(), Some(Component::Prefix(_)))
+    let full = crate::validation::rooted(path)
         && !path.components().any(|part| part == Component::ParentDir)
         && !folder.chars().any(char::is_control)
         && folder.len() <= crate::MAX_DESTINATION_LENGTH;
     if !full {
         return Err(format!(
-            "{folder:?} is not a full folder path, such as D:\\ISOs."
+            "{folder:?} is not a full folder path, such as {}.",
+            crate::validation::FOLDER_EXAMPLE
         ));
     }
     // The same rules a download's path meets, so a rule can never send
@@ -304,9 +304,17 @@ mod tests {
         }
     }
 
+    /// A Windows drive path, as written in these tests, on this platform.
+    fn native(path: &str) -> String {
+        match path.strip_prefix("D:\\") {
+            Some(rest) => crate::validation::full_path_for_test(rest),
+            None => path.to_owned(),
+        }
+    }
+
     fn folder(path: &str) -> RuleActions {
         RuleActions {
-            folder: Some(path.into()),
+            folder: Some(native(path)),
             ..RuleActions::default()
         }
     }
@@ -466,8 +474,10 @@ mod tests {
     /// can never send downloads where they would be refused (FP-067).
     #[test]
     fn a_rule_folder_must_be_one_downloads_can_be_saved_in() {
-        assert!(folder_path(r"D:\ISOs").is_ok());
+        assert!(folder_path(&native(r"D:\ISOs")).is_ok());
+        #[cfg(windows)]
         assert!(folder_path(r"\\server\share\ISOs").is_ok());
+        #[cfg(windows)]
         for folder in [
             r"\\?\D:\ISOs",
             r"\\.\D:\ISOs",
@@ -475,6 +485,11 @@ mod tests {
             r"D:\ISOs.",
             r"D:\a:b",
         ] {
+            assert!(folder_path(folder).is_err(), "{folder}");
+        }
+        // On Unix a Windows path is not a full one.
+        #[cfg(unix)]
+        for folder in [r"D:\ISOs", r"\\server\share\ISOs", "relative", "/a/../b"] {
             assert!(folder_path(folder).is_err(), "{folder}");
         }
     }

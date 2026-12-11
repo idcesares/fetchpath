@@ -98,6 +98,23 @@ fn setup(policy: impl FnOnce(&Path) -> AgentPolicy) -> Setup {
     }
 }
 
+/// A folder link at `link` leading to `target`: a junction on Windows, a
+/// symbolic link elsewhere.
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
 fn granting(folder: &Path) -> AgentPolicy {
     AgentPolicy {
         folders: vec![folder.display().to_string()],
@@ -219,7 +236,7 @@ fn an_agent_with_no_configured_access_asks_for_everything() {
 #[test]
 fn traversal_and_links_cannot_carry_a_destination_out_of_a_grant() {
     let s = setup(granting);
-    let traversal = PathBuf::from(format!("{}\\..\\granted-not\\a.bin", s.granted.display()));
+    let traversal = s.granted.join("..").join("granted-not").join("a.bin");
     assert_eq!(
         code(send(&s.agent, later(&traversal))),
         "input.invalid_request"
@@ -227,13 +244,7 @@ fn traversal_and_links_cannot_carry_a_destination_out_of_a_grant() {
 
     // A junction inside the grant that leads outside it.
     let link = s.granted.join("escape");
-    let made = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&link)
-        .arg(&s.outside)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    link_folder(&link, &s.outside);
     let through = job(send(&s.agent, later(&link.join("a.bin"))).unwrap());
     assert_eq!(through.state, JobState::AwaitingApproval);
     assert_eq!(reasons(&through), [ApprovalReason::OutsideGrantedFolders]);
@@ -241,13 +252,7 @@ fn traversal_and_links_cannot_carry_a_destination_out_of_a_grant() {
     // A grant that is itself a junction counts where it leads.
     let s2 = setup(|_| AgentPolicy::default());
     let alias = s2.root.join("alias");
-    let made = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&alias)
-        .arg(&s2.granted)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    link_folder(&alias, &s2.granted);
     send(
         &s2.user,
         Command::SetAgentPolicy {
@@ -687,7 +692,8 @@ fn an_agent_history_search_matches_hidden_folders_by_file_name_only() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    assert_eq!(search(&s.agent, &format!("{granted_name}\\inside")), 1);
+    let sep = std::path::MAIN_SEPARATOR;
+    assert_eq!(search(&s.agent, &format!("{granted_name}{sep}inside")), 1);
     assert_eq!(search(&s.user, "acmecorp"), 1);
 }
 
@@ -2346,13 +2352,7 @@ fn a_folder_swapped_for_a_junction_after_the_request_holds_the_job_as_it_starts(
 
     // Before it starts, the folder becomes a junction that leads outside.
     std::fs::remove_dir(&sub).unwrap();
-    let made = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&sub)
-        .arg(&s.outside)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    link_folder(&sub, &s.outside);
 
     let held = wait_for(&s.engine, &s.agent, &queued.job_id, |job| {
         job.state == JobState::AwaitingApproval
@@ -2608,7 +2608,9 @@ fn session_http_pool_reuses_public_connections_per_principal_and_isolates_agents
     );
 
     // 3) Two credentialed browser captures (cookie-bearing) -> neither reuses
-    //    the user/agent pool nor shares a connection with each other.
+    //    the user/agent pool nor shares a connection with each other. The
+    //    browser host keeps its secret with DPAPI, so this part is Windows-only.
+    #[cfg(windows)]
     {
         use fetchpath_session::browser_inbox::{
             BridgeStore, BrowserCookie, CaptureRequest, SCHEMA_VERSION,

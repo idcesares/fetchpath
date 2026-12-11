@@ -2,6 +2,9 @@
 //! test passed, only the person makes links, the link is shown once, and a
 //! file with a login behind it is never linked.
 
+// Several helpers serve only the Windows link tests.
+#![cfg_attr(not(windows), allow(unused_imports, dead_code))]
+
 use fetchpath_protocol::command::{
     Command, ConflictPolicy, DestinationIntent, JobInput, JobRequest,
 };
@@ -150,6 +153,9 @@ fn create(s: &Setup, path: &Path) -> Result<CommandResult, ProtocolError> {
 }
 
 #[test]
+// Share links freeze the file with a Windows sharing lock; elsewhere they
+// are refused (see the Unix test below).
+#[cfg(windows)]
 fn nothing_is_shared_before_the_test_passes() {
     let s = setup();
     let file = s.files.join("report.txt");
@@ -243,6 +249,9 @@ fn setup_again(s: &Setup) -> Setup {
 }
 
 #[test]
+// Share links freeze the file with a Windows sharing lock; elsewhere they
+// are refused (see the Unix test below).
+#[cfg(windows)]
 fn the_link_is_shown_once_and_nowhere_else() {
     let s = setup();
     enabled(&s);
@@ -354,6 +363,9 @@ fn no_other_principal_can_change_the_relay_or_its_key() {
 }
 
 #[test]
+// Share links freeze the file with a Windows sharing lock; elsewhere they
+// are refused (see the Unix test below).
+#[cfg(windows)]
 fn a_file_is_frozen_while_its_link_lives_and_unsafe_sources_are_refused() {
     let s = setup();
     enabled(&s);
@@ -406,6 +418,9 @@ fn serve(body: &'static [u8]) -> String {
 }
 
 #[test]
+// Share links freeze the file with a Windows sharing lock; elsewhere they
+// are refused (see the Unix test below).
+#[cfg(windows)]
 fn a_credentialed_download_is_never_linked() {
     let address = serve(b"private bytes");
     let s = setup();
@@ -667,4 +682,16 @@ fn relay_mode_survives_a_restart_with_sharing_off() {
     assert!(view.relay && !view.enabled);
     assert_eq!(again.engine.share_port(), None);
     assert!(again.engine.share_relay().is_some());
+}
+
+/// Without a lock that keeps a file's bytes fixed while its link lives,
+/// a Unix engine refuses to make one, even with sharing fully set up.
+#[test]
+#[cfg(unix)]
+fn a_unix_engine_refuses_share_links_it_cannot_freeze() {
+    let s = setup();
+    enabled(&s);
+    let file = s.files.join("report.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    assert_eq!(code(create(&s, &file)), "share.unsupported");
 }

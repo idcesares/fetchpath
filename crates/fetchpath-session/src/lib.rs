@@ -51,7 +51,7 @@ use fetchpath_core::{
 use fetchpath_media::{MediaInspection, MediaJob, MediaTools};
 use fetchpath_protocol::model::JobPriority;
 use fetchpath_protocol::principal::{AgentName, AgentPolicy, ApprovalReason, Principal};
-#[cfg(test)]
+#[cfg(all(test, windows))]
 use fetchpath_torrent::JobState as TorrentJobState;
 #[cfg(test)]
 use persist::{ENGINE_FILE, PersistedQueue, PersistedRecord, load_persisted, save_persisted};
@@ -457,7 +457,7 @@ impl Session {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn in_memory_with_media(max_active: usize, media_tools: MediaTools) -> Self {
         let jobs = Self::in_memory(max_active);
         *jobs.media_tools.lock().expect("media tools poisoned") = Some(media_tools);

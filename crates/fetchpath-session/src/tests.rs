@@ -291,6 +291,11 @@ fn pinned_xet_resumes_after_pause_and_rebuilds_interrupted_staging() {
         .recv_timeout(Duration::from_secs(5))
         .unwrap();
     assert_eq!(fs::read(&staging).unwrap(), b"a");
+    // The byte reaches the file before the progress count; wait for both.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while paused.snapshot().bytes_received != 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(paused.snapshot().bytes_received, 1);
     assert!(!output.exists());
     assert!(fs::read_dir(root.path()).unwrap().all(|entry| {
@@ -1130,12 +1135,16 @@ fn an_automatic_torrent_keeps_its_root_across_restart_and_follows_the_published_
 
 #[test]
 fn a_published_folder_must_be_one_name_directly_inside_the_root() {
-    let root = Path::new(r"C:\downloads");
-    assert!(published_inside(root, Path::new(r"C:\downloads\Album")));
-    assert!(!published_inside(root, Path::new(r"C:\downloads")));
-    assert!(!published_inside(root, Path::new(r"C:\downloads\a\b")));
-    assert!(!published_inside(root, Path::new(r"C:\elsewhere\Album")));
-    assert!(!published_inside(root, Path::new(r"C:\downloads\..")));
+    let base = std::env::temp_dir();
+    let root = &base.join("downloads");
+    assert!(published_inside(root, &root.join("Album")));
+    assert!(!published_inside(root, root));
+    assert!(!published_inside(root, &root.join("a").join("b")));
+    assert!(!published_inside(
+        root,
+        &base.join("elsewhere").join("Album")
+    ));
+    assert!(!published_inside(root, &root.join("..")));
 }
 
 #[test]
@@ -1672,6 +1681,8 @@ fn input_and_unknown_job_errors_are_user_facing() {
 }
 
 #[test]
+// The browser host keeps its secret with DPAPI; it is Windows-only.
+#[cfg(windows)]
 fn browser_inbox_is_consumed_once_into_the_persistent_queue() {
     use crate::browser_inbox::{BrowserCookie, CaptureRequest, SCHEMA_VERSION};
 
@@ -1721,6 +1732,8 @@ fn browser_inbox_is_consumed_once_into_the_persistent_queue() {
 }
 
 #[test]
+// The browser host keeps its secret with DPAPI; it is Windows-only.
+#[cfg(windows)]
 fn browser_captures_follow_the_rules_like_any_new_download() {
     use crate::browser_inbox::{BrowserCookie, CaptureRequest, SCHEMA_VERSION};
     use fetchpath_protocol::model::{RuleActions, RuleConditions, RuleSpec};
@@ -1783,6 +1796,8 @@ fn browser_captures_follow_the_rules_like_any_new_download() {
 /// A YouTube page sent from the browser used to be queued as a file, which
 /// saved the page's HTML. It now waits for Add download instead.
 #[test]
+// The browser host keeps its secret with DPAPI; it is Windows-only.
+#[cfg(windows)]
 fn a_captured_media_page_goes_to_review_instead_of_the_file_queue() {
     use crate::browser_inbox::{BrowserCookie, CaptureRequest, SCHEMA_VERSION};
 
@@ -2352,36 +2367,62 @@ fn malformed_ipc_input_is_rejected_with_a_user_facing_error() {
         assert!(error.contains(expected), "{destination}: {error}");
     }
 
-    for name in ["NUL.bin", "COM1.bin"] {
-        let error = jobs
+    // Windows name rules: devices, trailing dots and stream colons.
+    #[cfg(windows)]
+    {
+        for name in ["NUL.bin", "COM1.bin"] {
+            let error = jobs
+                .enqueue(vec![draft(
+                    "http://127.0.0.1:9/file",
+                    &dir.path().join(name),
+                )])
+                .unwrap_err();
+            assert!(error.contains("reserved by Windows"), "{name}: {error}");
+        }
+
+        let trailing_dot = jobs
             .enqueue(vec![draft(
                 "http://127.0.0.1:9/file",
-                &dir.path().join(name),
+                &dir.path().join("name."),
             )])
             .unwrap_err();
-        assert!(error.contains("reserved by Windows"), "{name}: {error}");
+        assert!(trailing_dot.contains("dot or a space"), "{trailing_dot}");
+
+        // An alternate data stream would otherwise pass every other check and
+        // attach bytes to a file the user never chose.
+        let stream = jobs
+            .enqueue(vec![JobDraft {
+                checksum: None,
+                url: "http://127.0.0.1:9/file".into(),
+                destination: format!("{}\\notes.txt:hidden", dir.path().display()),
+                not_before_ms: None,
+            }])
+            .unwrap_err();
+        assert!(stream.contains("cannot contain :"), "{stream}");
+        assert!(!dir.path().join("notes.txt").exists());
+    }
+    // On Unix those are ordinary names; a relative path is still refused.
+    #[cfg(unix)]
+    {
+        let relative = jobs
+            .enqueue(vec![JobDraft {
+                checksum: None,
+                url: "http://127.0.0.1:9/file".into(),
+                destination: r"C:\Users\me\plain.bin".into(),
+                not_before_ms: None,
+            }])
+            .unwrap_err();
+        assert!(relative.contains("starting with /"), "{relative}");
     }
 
-    let trailing_dot = jobs
+    // A character drawn like a slash would make one name read as folders.
+    let lookalike = jobs
         .enqueue(vec![draft(
             "http://127.0.0.1:9/file",
-            &dir.path().join("name."),
+            &dir.path().join("x\u{2215}..\u{2215}f.bin"),
         )])
         .unwrap_err();
-    assert!(trailing_dot.contains("dot or a space"), "{trailing_dot}");
-
-    // An alternate data stream would otherwise pass every other check and
-    // attach bytes to a file the user never chose.
-    let stream = jobs
-        .enqueue(vec![JobDraft {
-            checksum: None,
-            url: "http://127.0.0.1:9/file".into(),
-            destination: format!("{}\\notes.txt:hidden", dir.path().display()),
-            not_before_ms: None,
-        }])
-        .unwrap_err();
-    assert!(stream.contains("cannot contain :"), "{stream}");
-    assert!(!dir.path().join("notes.txt").exists());
+    assert!(lookalike.contains("cannot contain \u{2215}"), "{lookalike}");
 
     // The drive letter's colon must still be accepted.
     let accepted = jobs.enqueue(vec![draft(
@@ -2399,7 +2440,10 @@ fn malformed_ipc_input_is_rejected_with_a_user_facing_error() {
             not_before_ms: None,
         }])
         .unwrap_err();
-    assert!(control.contains("Windows cannot use"), "{control}");
+    assert!(
+        control.contains(crate::validation::UNUSABLE_CHARACTERS),
+        "{control}"
+    );
 
     for (url, expected) in [
         (
@@ -2560,6 +2604,8 @@ fn is_media_page_routes_dotted_handles_to_review_and_keeps_direct_files() {
 }
 
 #[test]
+// The browser host keeps its secret with DPAPI; it is Windows-only.
+#[cfg(windows)]
 fn missing_browser_secret_is_quarantined_without_poisoning_list() {
     use fetchpath_browser_inbox::{BridgeStore, CaptureRequest};
 

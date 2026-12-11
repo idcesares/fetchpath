@@ -602,7 +602,13 @@ pub(super) fn canonical_name(canonical: &Path) -> Option<String> {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
         .filter(|name| !name.chars().any(|c| c.is_control() || spoofs_direction(c)))
-        .filter(|name| crate::plain_path(&Path::new("C:\\").join(name)).is_ok())
+        .filter(|name| {
+            #[cfg(windows)]
+            let root = Path::new("C:\\");
+            #[cfg(not(windows))]
+            let root = Path::new("/");
+            crate::plain_path(&root.join(name)).is_ok()
+        })
 }
 
 impl Engine {

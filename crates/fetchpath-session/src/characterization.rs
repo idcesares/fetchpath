@@ -13,6 +13,7 @@ use super::*;
 use serde_json::Value;
 
 const QUEUE_FIXTURE: &str = include_str!("../tests/fixtures/queue-0.1.0.json");
+#[cfg(windows)]
 const SETTINGS_FIXTURE: &str = include_str!("../tests/fixtures/settings-0.1.0.json");
 
 /// A fixed "now" for restore, after every fixture timestamp except `FAR`.
@@ -59,6 +60,8 @@ fn the_0_1_0_queue_file_is_exactly_what_the_queue_writes() {
 }
 
 #[test]
+// The 0.1.0 files were written on Windows, with Windows paths.
+#[cfg(windows)]
 fn a_non_ascii_destination_survives_a_save_and_load() {
     let dir = tempfile::tempdir().unwrap();
     let saved = fixture_record(dir.path(), &id(1));
@@ -80,6 +83,8 @@ fn a_non_ascii_destination_survives_a_save_and_load() {
 }
 
 #[test]
+// The 0.1.0 files were written on Windows, with Windows paths.
+#[cfg(windows)]
 fn the_0_1_0_settings_file_loads_every_choice_and_writes_back_identically() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings-v1.json");

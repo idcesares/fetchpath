@@ -1053,6 +1053,8 @@ fn the_person_can_correct_the_expected_checksum_before_a_retry() {
 }
 
 #[test]
+// The browser host keeps its secret with DPAPI; it is Windows-only.
+#[cfg(windows)]
 fn a_media_page_from_the_browser_is_offered_for_review_once() {
     use fetchpath_session::browser_inbox::{BridgeStore, CaptureRequest, SCHEMA_VERSION};
     let dir = tempfile::tempdir().unwrap();

@@ -1194,6 +1194,8 @@ impl Frame<'_> {
 }
 
 #[cfg(test)]
+// Some fixtures are Windows paths; their tests and helpers run there only.
+#[cfg_attr(not(windows), allow(unused_imports, dead_code))]
 mod tests {
     use super::*;
     use crate::tui::live::{Live, tests::recorded};
@@ -1277,6 +1279,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn the_panel_renders_a_recorded_stream() {
         let mut live = Live::default();
         let messages = recorded();
@@ -1338,6 +1342,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn receipts_say_where_a_file_went_or_why_it_stopped() {
         let mut live = Live::default();
         for message in recorded() {
@@ -1385,6 +1391,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn a_media_card_shows_the_formats_and_where_the_file_goes() {
         use crate::tui::review::{Card, Draft, Look};
         use fetchpath_protocol::model::{

@@ -191,6 +191,8 @@ impl Approval {
 }
 
 #[cfg(test)]
+// Some fixtures are Windows paths; their tests and helpers run there only.
+#[cfg_attr(not(windows), allow(unused_imports, dead_code))]
 mod tests {
     use super::*;
 
@@ -209,6 +211,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn a_request_names_the_agent_file_size_folder_and_why() {
         assert_eq!(
             lines(&request(), Some(0)),

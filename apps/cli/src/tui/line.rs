@@ -1360,6 +1360,8 @@ pub fn common_prefix(candidates: &[Candidate]) -> String {
 }
 
 #[cfg(test)]
+// Some fixtures are Windows paths; their tests and helpers run there only.
+#[cfg_attr(not(windows), allow(unused_imports, dead_code))]
 mod tests {
     use super::*;
 
@@ -1438,6 +1440,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn completion_offers_commands_jobs_settings_and_recent_folders() {
         let jobs = [
             job(

@@ -373,6 +373,8 @@ pub fn run(mut session: Session) -> i32 {
 }
 
 #[cfg(test)]
+// Some fixtures are Windows paths; their tests and helpers run there only.
+#[cfg_attr(not(windows), allow(unused_imports, dead_code))]
 mod tests {
     use super::*;
     use crate::tui::live::{Live, tests::recorded};
@@ -442,6 +444,8 @@ mod tests {
     /// The whole recorded stream, as plain mode prints it once each job's
     /// snapshot has settled a failure.
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn plain_mode_prints_one_line_per_change_and_a_receipt_per_finish() {
         let mut live = Live::default();
         let mut printed = Vec::new();

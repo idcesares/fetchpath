@@ -580,6 +580,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn a_media_card_offers_the_tallest_video_first_and_moves_with_keys() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut card = Card::new(draft("https://www.youtube.com/watch?v=x", None));

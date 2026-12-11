@@ -294,8 +294,7 @@ pub(crate) fn validated(mut policy: AgentPolicy) -> Result<AgentPolicy, String> 
     }
     for folder in &policy.folders {
         let path = Path::new(folder);
-        let full =
-            path.is_absolute() && matches!(path.components().next(), Some(Component::Prefix(_)));
+        let full = crate::validation::rooted(path);
         if folder.is_empty()
             || folder.len() > MAX_DESTINATION_LENGTH
             || folder.chars().any(char::is_control)
@@ -305,7 +304,8 @@ pub(crate) fn validated(mut policy: AgentPolicy) -> Result<AgentPolicy, String> 
                 .any(|component| matches!(component, Component::ParentDir))
         {
             return Err(format!(
-                "{folder:?} is not a full folder path. Choose a folder including its drive."
+                "{folder:?} is not a full folder path, such as {}.",
+                crate::validation::FOLDER_EXAMPLE
             ));
         }
     }
@@ -431,14 +431,15 @@ mod tests {
     #[test]
     fn a_policy_needs_full_folders_and_a_positive_limit() {
         let good = AgentPolicy {
-            folders: vec![r"C:\Users\me\Downloads".into()],
+            folders: vec![crate::validation::full_path_for_test(r"Users\me\Downloads")],
             max_bytes: 1,
             max_new_jobs_per_hour: 0,
             automatic: false,
             permission_mode: None,
         };
         assert_eq!(validated(good).unwrap().max_new_jobs_per_hour, 1);
-        for folder in ["relative", r"\no-drive", r"C:\a\..\b", ""] {
+        let traversal = crate::validation::full_path_for_test(r"a\..\b");
+        for folder in ["relative", r"\no-drive", &traversal, ""] {
             let policy = AgentPolicy {
                 folders: vec![folder.into()],
                 ..AgentPolicy::default()

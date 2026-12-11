@@ -61,6 +61,12 @@ pub(crate) fn act_message(engine: &Engine, action: &str) -> Result<String, Proto
     }
 }
 
+#[cfg(not(windows))]
+fn open_in_browser(_url: &str) -> Result<(), String> {
+    Err("Opening the web UI in a browser is only supported on Windows for now.".into())
+}
+
+#[cfg(windows)]
 fn open_in_browser(url: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;

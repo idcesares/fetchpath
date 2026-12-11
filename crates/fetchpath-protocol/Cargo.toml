@@ -13,10 +13,15 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, unix))'.dependencies]
 getrandom = { workspace = true }
 hmac = { workspace = true }
 sha2 = "0.11.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

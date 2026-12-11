@@ -249,6 +249,8 @@ mod tests {
     }
 
     #[test]
+    // The fixtures are Windows paths.
+    #[cfg(windows)]
     fn add_reads_conditions_actions_and_position() {
         let (spec, position) = parse_add(&[
             "--type",

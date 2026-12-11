@@ -441,6 +441,12 @@ fn reveal(job: &JobSnapshot) -> Result<(), String> {
     if destination.contains('"') {
         return Err("That destination cannot be shown in File Explorer.".into());
     }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Showing a file in its folder is only supported on Windows for now.".into())
+    }
+    #[cfg(windows)]
     std::os::windows::process::CommandExt::raw_arg(
         &mut std::process::Command::new("explorer.exe"),
         format!("/select,\"{}\"", path.display()),

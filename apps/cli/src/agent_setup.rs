@@ -169,18 +169,13 @@ fn on_path(name: &str) -> bool {
     env::var_os("PATH")
         .map(|path| {
             env::split_paths(&path).any(|dir| {
-                if dir.join(name).is_file() {
-                    return true;
-                }
                 #[cfg(windows)]
-                {
-                    for ext in ["exe", "cmd", "bat"] {
-                        if dir.join(format!("{name}.{ext}")).is_file() {
-                            return true;
-                        }
-                    }
-                }
-                false
+                const SUFFIXES: &[&str] = &["", ".exe", ".cmd", ".bat"];
+                #[cfg(not(windows))]
+                const SUFFIXES: &[&str] = &[""];
+                SUFFIXES
+                    .iter()
+                    .any(|suffix| dir.join(format!("{name}{suffix}")).is_file())
             })
         })
         .unwrap_or(false)

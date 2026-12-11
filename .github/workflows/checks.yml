@@ -44,20 +44,24 @@ jobs:
   # Compile and unit-test the relay on Linux. No secrets. This is not a VPS
   # run, a Let's Encrypt issuance, or gate X7.
   relay-linux:
-    name: Relay on Linux
+    name: Relay and engine on Linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install the C toolchain the relay's crypto crate builds with
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config
+      - name: Install the C toolchain the relay's crypto crate and the engine's curl build with
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libssl-dev
       - name: Install Rust 1.98.1
         run: |
-          rustup toolchain install 1.98.1 --profile minimal
+          rustup toolchain install 1.98.1 --profile minimal --component clippy
           rustup default 1.98.1
       - name: Test the relay
         run: cargo test -p fetchpath-relay --features serve --locked
+      - name: Test the engine, its Unix socket and the CLI (FP-133)
+        run: cargo test -p fetchpath-storage -p fetchpath-core -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --locked
+      - name: Lint them on Linux
+        run: cargo clippy -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --all-targets --locked -- -D warnings
       - name: Build the relay
         run: cargo build --release -p fetchpath-relay --features serve --locked
       - name: Check the systemd unit
