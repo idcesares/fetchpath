@@ -1063,6 +1063,35 @@ mod tests {
         path
     }
 
+    #[test]
+    fn staging_cleanup_spares_published_files_and_other_destinations() {
+        let dir = temp_dir("staging-cleanup");
+        let published = dir.join("x.bin");
+        fs::write(&published, b"published").unwrap();
+        let store = CheckpointStore::new(&published, "source-x").unwrap();
+        fs::write(store.staging(), b"partial").unwrap();
+        let checkpoint = dir.join(format!("{}1", store.metadata_prefix));
+        fs::write(&checkpoint, b"meta").unwrap();
+        let other = CheckpointStore::new(&dir.join("x.bin2"), "source-x").unwrap();
+        fs::write(other.staging(), b"other").unwrap();
+        let user_file = dir.join("notes.part");
+        fs::write(&user_file, b"mine").unwrap();
+
+        remove_staging_for_destination(&published).unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"published");
+        assert!(!store.staging().exists() && !checkpoint.exists());
+        assert!(other.staging().exists(), "x.bin2 staging must survive");
+        assert!(user_file.exists());
+
+        // Only Fetchpath staging names are accepted.
+        remove_staging_file(&user_file).unwrap();
+        remove_staging_file(&published).unwrap();
+        assert!(user_file.exists() && published.exists());
+        remove_staging_file(other.staging()).unwrap();
+        assert!(!other.staging().exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn record(key: &str, bytes: &[u8]) -> CheckpointRecord {
         CheckpointRecord::downloading(
             key.to_owned(),
