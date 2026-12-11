@@ -2,7 +2,7 @@
 
 Spec: [Engine 2.0 redesign](../architecture/specs/2026-11-26-engine-redesign.md) · Contract: [JOB-CONTRACT D10](../architecture/JOB-CONTRACT.md#d10--engine-20-data-plane-extent-checkpoints-pacing-and-scheduling-26-november-2026) · Acceptance: A02, A03, A04, A05, A06, A07, A09, A11
 
-**Complete.** M20 delivered Engine 2.0 core and session work through `FP-156` (`629050c`). The record below captures measured and fixture-based results. M21 tracks CLI integration (`FP-157`), desktop integration (`FP-158`), and live verification and 0.5.0 release readiness (`FP-159`) in the [backlog](../tasks/backlog.json). Raw paired runs go in `docs/development/evidence/http-adaptive/` or `docs/development/evidence/engine-session/`.
+**Complete.** M20 delivered Engine 2.0 core and session work (`FP-145`–`FP-156`), M21 delivered CLI/desktop integration and `0.5.0` (`FP-157`–`FP-160`, `FP-162`), and M22 delivered live Hub Xet reconstruction (`FP-161`). Current release status lives in [PROJECT.md](../../PROJECT.md) and [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md). Raw paired runs live in `docs/development/evidence/http-adaptive/` or `docs/development/evidence/engine-session/`.
 
 ## Baseline (0.4.1 / pre-M20)
 
@@ -136,9 +136,9 @@ Replaced the FP-155 fixture-only JSON chunk-digest schema with live Hub CAS reco
 - Each eligible pinned Hub job resolves its own listing. Jobs for the same repository and commit can repeat the listing request.
 - The shipped Windows engine acquires its per-home single-owner lock before opening a writable queue. Desktop uses that engine over IPC. Library callers opening a persistent session via `Session::load_with_browser` must ensure exclusive ownership of the state directory, including during credential cleanup at startup.
 
-- The controlled HTTP/3 and compatibility fixtures passed. Live HTTP/3, FTP/FTPS/SFTP and Hub results are in the FP-159 section below. 0.5.0 readiness is in [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md).
+- The controlled HTTP/3 and compatibility fixtures passed. Live HTTP/3, FTP/FTPS/SFTP and Hub results are in the FP-159 and FP-161 sections above. 0.5.0 release status is in [RELEASE-CANDIDATE.md](RELEASE-CANDIDATE.md).
 
-- Sub-second 64 MiB loopback bursts keep a small engine overhead over raw transfer (final `sync_all`, SQLite commit, CLI/daemon IPC); FP-159 measured it after the WAL switch (below). The 5,000-job latency gate was measured in isolation and is an ignored test, run alone with `cargo test -p fetchpath-session --lib five_thousand_job_commit_latency -- --ignored`. Parallel fixture contention and shared CI runners push p95 past 5 ms (45 ms on GitHub Actions).
+- Sub-second 64 MiB loopback bursts keep a small engine overhead over raw transfer (final `sync_all`, SQLite commit, CLI/daemon IPC); FP-159 measured it after the WAL switch (above). The 5,000-job latency gate was measured in isolation and is an ignored test, run alone with `cargo test -p fetchpath-session --lib five_thousand_job_commit_latency -- --ignored`. Parallel fixture contention and shared CI runners push p95 past 5 ms (45 ms on GitHub Actions).
 - Process-kill and software WAL replay tests verify recovery from the tested interruptions. Physical power-loss durability remains unverified.
 - Interrupted shutdown or busy readers can leave WAL frames on disk until a later checkpoint.
 - FTP, FTPS, and SFTP lack HTTP strong ETags; compatibility resume requires a declared remote `SIZE`/file size (and verifies full-file `expected_sha256` before publication when supplied), and custom `tls_ca_pem` bundles use best-effort CRL revocation on Windows Schannel while keeping strict peer and hostname verification enabled.

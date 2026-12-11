@@ -1,6 +1,6 @@
 # Fetchpath project state
 
-Updated 28 November 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`) and M21 (Engine 2.0 clients and the 0.5.0 local candidate, `FP-157`–`FP-160`, `FP-162`) are complete**. 0.5.0 is built and installed locally but not published: live Hub Xet (`FP-161`, M22) and the Sandbox, audit and CI gates are open. The latest published release is **0.4.1** ([release record](docs/development/RELEASE-CANDIDATE.md)). The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)).
+Updated 11 December 2026. **M20 (Engine 2.0 redesign, `FP-145`–`FP-156`), M21 (Engine 2.0 clients and `0.5.0`, `FP-157`–`FP-160`, `FP-162`), and M22 (`FP-161` live Hub Xet) are complete**. The latest published release is **0.5.0** (published 29 November 2026; [release record](docs/development/RELEASE-CANDIDATE.md)). `main` additionally carries live Hub Xet reconstruction (`FP-161`) and post-release H2/browser-extension fixes ahead of the next release. The engine platform serves the desktop, command line, interactive terminal, browser extension, local web UI, and agents through MCP ([engine platform spec](docs/architecture/specs/2026-09-24-engine-platform-design.md)).
 
 ## Confirmed purpose
 
@@ -10,7 +10,7 @@ The user builds with agents in Codex and Claude Code, using proportional model e
 
 ## Source of truth
 
-- Product/technical direction: [architecture plan](docs/architecture/PLAN.md) and [job contract](docs/architecture/JOB-CONTRACT.md).
+- Product/technical direction: [architecture plan](docs/architecture/PLAN.md), [job contract](docs/architecture/JOB-CONTRACT.md), and [domain glossary](docs/architecture/GLOSSARY.md).
 - Engine platform & redesign: [platform design](docs/architecture/specs/2026-09-24-engine-platform-design.md) and [Engine 2.0 redesign](docs/architecture/specs/2026-11-26-engine-redesign.md).
 - UX journeys: [UX contract](docs/product/UX.md).
 - Task state, dependencies, ownership, and evidence: [backlog](docs/tasks/backlog.json).
@@ -29,6 +29,8 @@ The 0.3.0 release adds the optional local web UI at `fetchpath.localhost` (FP-10
 
 The 0.4.0 release adds in-app agent connection, the headless installer, and a disk reserve with no limit. 0.3.0 can still open a 0.4.0 queue.
 
+The 0.5.0 release ships Engine 2.0 (repaired adaptive HTTP scheduler, single-pass hashing, extent-bitmap checkpoints v2, coalesced async disk I/O with NTFS sparse staging, RFC 9110 strong `Last-Modified` resume, bandwidth pacing and job priorities, shared host pools, pure-Rust H1/H2/H3 default backend, concurrent multi-source/Metalink striping, wired FTP/FTPS/SFTP, and SQLite WAL queue persistence). Its first start migrates 0.1–0.4 JSON queues one-way into `queue-v1.sqlite3` with downgrade-guard stubs. Live Hub Xet reconstruction (`FP-161`) landed on `main` after `0.5.0`.
+
 The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the tested revision, artifact and verdict. Guest sign-out/sign-in recovery passed. A physical reboot was not part of that check. Sudden power loss will not be run (FP-077): A04 is an accepted limit, not a demonstrated proof. Claude Code registration and discovery are checked; its current model-driven download flow is explicitly owner-deferred. Remote access was deferred beyond 0.2.0 and is still unbuilt in 0.4.0. `fetchpath hub` keeps the local engine running on this computer and does not listen for other computers. Research recommends no chunking, deltas, multipath or FEC implementation now; M20 delivered a Hugging Face Xet provider adapter. Other platforms and mobile are scoped in [PLATFORMS](docs/product/PLATFORMS.md).
 
 ## Direction
@@ -39,9 +41,9 @@ The [release candidate record](docs/development/RELEASE-CANDIDATE.md) owns the t
 
 ## Next development
 
-Run `node tools/tasks.mjs next` for ready work and `node tools/tasks.mjs show FP-XXX` for its acceptance and verification. M21 delivered CLI (`FP-157`) and desktop (`FP-158`) integration, live verification (`FP-159`), the Hub tree-listing and CAS header fix (`FP-160`) and the installed 0.5.0 local candidate (`FP-162`); its open publishing gates are in the [release record](docs/development/RELEASE-CANDIDATE.md). **M22** starts with live Xet reconstruction (`FP-161`). The [Engine 2.0 record](docs/development/ENGINE-REDESIGN.md) holds M20 evidence and remaining limits. Older tracks retain their status in the backlog.
+Run `node tools/tasks.mjs next` for ready work and `node tools/tasks.mjs show FP-XXX` for its acceptance and verification. M20, M21 (`0.5.0`), and M22 (`FP-161` live Hub Xet) are complete; the [Engine 2.0 record](docs/development/ENGINE-REDESIGN.md) holds their evidence and remaining limits, and [RELEASE-CANDIDATE.md](docs/development/RELEASE-CANDIDATE.md) owns the `0.5.0` release record. Remaining backlog items are blocked or proposed tracks (remote hub S2–S4, VPS relay gate X7, Direct mode, paired-LAN send, and Linux packaging).
 
-0.1.0 was published on 28 September 2026 as [v0.1.0](https://github.com/idcesares/fetchpath/releases/tag/v0.1.0), with its installer and `SHA256SUMS.txt`. On 4 October 2026, [v0.2.0](https://github.com/idcesares/fetchpath/releases/tag/v0.2.0) was published after the recorded release gate and GitHub CI passed. On 9 October 2026, [v0.3.0](https://github.com/idcesares/fetchpath/releases/tag/v0.3.0) was published the same way. On 20 October 2026, [v0.4.0](https://github.com/idcesares/fetchpath/releases/tag/v0.4.0) was published the same way. On 25 October 2026, [v0.4.1](https://github.com/idcesares/fetchpath/releases/tag/v0.4.1) followed as a dependency security patch.
+Published releases: [v0.1.0](https://github.com/idcesares/fetchpath/releases/tag/v0.1.0) (28 Sep 2026), [v0.2.0](https://github.com/idcesares/fetchpath/releases/tag/v0.2.0) (4 Oct 2026), [v0.3.0](https://github.com/idcesares/fetchpath/releases/tag/v0.3.0) (9 Oct 2026), [v0.4.0](https://github.com/idcesares/fetchpath/releases/tag/v0.4.0) (20 Oct 2026), [v0.4.1](https://github.com/idcesares/fetchpath/releases/tag/v0.4.1) (25 Oct 2026, dependency security patch), and [v0.5.0](https://github.com/idcesares/fetchpath/releases/tag/v0.5.0) (29 Nov 2026, Engine 2.0).
 
 
 ## Remaining choices

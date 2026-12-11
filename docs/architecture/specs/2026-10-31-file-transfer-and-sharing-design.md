@@ -1,5 +1,7 @@
 # File transfer and sharing: send, inbox and public links
 
+> **Spec status:** Partially implemented (T1 same-machine inbox & T3 public share links/relay shipped; T2 paired-LAN send deferred/blocked).
+
 Status: accepted by the user, 31 October 2026 (scope, three slices, reachability modes, approvals; written spec reviewed and approved). Backlog tasks proposed, not yet applied. Proposed home: FP-093, reframed (§9). No code, deployment or network exposure is part of this document.
 Extends [the remote hub design](2026-10-03-instance-access-and-remote-hub-design.md) (§1 control and file bytes are separate; S3 retrieval tickets; S4 delivery), [the cache and LAN design](2026-09-22-content-cache-and-paired-lan-design.md) (pairing, credential-free provenance) and [the job contract](../JOB-CONTRACT.md) (D1 principals, `awaiting_approval`; D7 automatic mode).
 

@@ -1,5 +1,7 @@
 # Installer components: Full and Custom (FP-098)
 
+> **Spec status:** Active (implemented in NSIS installer `FP-099`; see [WINDOWS-PACKAGING.md](../../development/WINDOWS-PACKAGING.md)).
+
 Status: proposed, 2 October 2026; implemented by FP-099. Builds on the
 [engine platform design](2026-09-24-engine-platform-design.md), the
 [design system](2026-10-01-design-system-design.md) and the FP-100 uninstall

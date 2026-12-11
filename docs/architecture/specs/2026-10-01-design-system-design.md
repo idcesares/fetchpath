@@ -1,5 +1,7 @@
 # Design system and visual identity (FP-094)
 
+> **Spec status:** Active (implemented in `design/tokens.css`, desktop, web UI, browser extension, and TUI).
+
 Status: proposed, 1 October 2026. Tokens: [`design/tokens.css`](../../../design/tokens.css). Review compositions (local, ignored): `work/design/fp094-compositions.html`, built by inlining the token file. Contract it must stay consistent with: [`docs/product/UX.md`](../../product/UX.md).
 
 ## Direction: "the trail"

@@ -10,7 +10,7 @@ Organized along the Engine 2.0 architectural planes ([engine redesign spec](spec
 
 | Area | Owns |
 |---|---|
-| `crates/fetchpath-session` | Single-owner download session: queue model, persistence (JSON v2 today; scalable SQLite WAL/indexed store in `FP-156`), scheduling, priority & bandwidth pacing (`FP-150`), retry classification, rate estimates, history, settings, smart rules (`rules.rs`), media/torrent/multi-source orchestration, browser-inbox ingestion, principals/agent policy/approvals (`policy`, D1/D7), disk reserve (`space`, D6), credentialed provenance (`provenance`, D8), public share links (`share`, `engine/share.rs`, D9), and the protocol engine (command ledger, revisions, durable events, subscriptions). Only `fetchpath engine` hosts it; `apps/desktop` never depends on it |
+| `crates/fetchpath-session` | Single-owner download session: queue model, SQLite WAL persistence (`queue-v1.sqlite3`, `FP-156`, with one-way migration from 0.1–0.4 JSON queues), scheduling, priority & bandwidth pacing (`FP-150`), retry classification, rate estimates, history, settings, smart rules (`rules.rs`), media/torrent/multi-source/compatibility/Xet orchestration, browser-inbox ingestion, principals/agent policy/approvals (`policy`, D1/D7), disk reserve (`space`, D6), credentialed provenance (`provenance`, D8), public share links (`share`, `engine/share.rs`, D9), and the protocol engine (command ledger, revisions, durable events, subscriptions). Only `fetchpath engine` hosts it; `apps/desktop` never depends on it |
 | `crates/fetchpath-protocol` | Protocol v1 wire types (additive v1.x extensions for D10), command envelopes, replies, durable/ephemeral events, snapshots, errors, length-prefixed framing with size caps, checked-in JSON Schema, `EngineClient` trait, shared display formatting (`describe`, `view`, `qr_image`), and on Windows the authenticated per-user named pipe (`pipe`) and launch-or-attach; no queue logic |
 | `crates/fetchpath-browser-inbox` | Browser capture inbox: accepted captures, DPAPI-protected request context, and processed receipts; isolated so the desktop native-messaging host never links `fetchpath-session` |
 | `crates/fetchpath-relay` | Share relay (FP-118): enrollment handshake, byte-pipe relay server (no files, no accounts), and engine enrollment client; Linux-portable with no Windows or session dependency (`serve` feature builds `fetchpath-relay`) |
@@ -19,8 +19,8 @@ Organized along the Engine 2.0 architectural planes ([engine redesign spec](spec
 
 | Area | Owns |
 |---|---|
-| `crates/fetchpath-core` | Protocol-agnostic data-plane orchestrator: identity types, job lifecycle, unified extent work planner (single-URL + multi-mirror in `FP-153`), RFC 9110 validator & single-pass integrity engine (`FP-146`, `FP-149`), coalesced async write/hash pipeline (`FP-148`), Metalink verification/repair (`verified`), and bounded cookieless photo-page image parsing (`page_image`); no UI or direct vendor transport FFI |
-| `crates/fetchpath-storage` | Staging files, positional I/O, Windows NTFS sparse/VDL-aware staging (`FP-148`), generation-fenced checkpoints (v1 prefix today; v2 extent-bitmap in `FP-147`), transactional metadata, and create-only no-overwrite publication |
+| `crates/fetchpath-core` | Protocol-agnostic data-plane orchestrator: identity types, job lifecycle, unified extent work planner (single-URL + concurrent multi-mirror striping, `FP-153`), RFC 9110 validator & single-pass integrity engine (`FP-146`, `FP-149`), coalesced async write/hash pipeline (`FP-148`), Metalink verification/repair (`verified`), compatibility transfer wiring (`FP-154`), and bounded cookieless photo-page image parsing (`page_image`); no UI or direct vendor transport FFI |
+| `crates/fetchpath-storage` | Staging files, positional I/O, Windows NTFS sparse/VDL-aware staging (`FP-148`), generation-fenced extent-bitmap checkpoints v2 (`FP-147`, v1 readable on upgrade), transactional metadata, and create-only no-overwrite publication |
 | `crates/fetchpath-metalink` | Metalink 4 parsing and trusted piece hashes for verified multi-source striping and selective repair |
 | `crates/fetchpath-cache` | Bounded content-addressed store keyed by trusted digests, quota, LRU eviction, provenance; no networking |
 
@@ -28,11 +28,11 @@ Organized along the Engine 2.0 architectural planes ([engine redesign spec](spec
 
 | Area | Owns |
 |---|---|
-| `crates/fetchpath-http` | Sole owner of HTTP(S) transport (`scheduler`, `controller`, `frontier`, `link`, `single`) and compatibility transports (`compatibility`: FTP/FTPS/SFTP), cancellation, bounded data delivery, shared host connection/DNS/TLS pooling (`FP-151`), and the pluggable `HttpBackend` seam (`libcurl` today; pure-Rust async `hyper` + `h3`/`quinn` in `FP-152`) |
-| `adapters/media` | Supervised `yt-dlp`/`ffmpeg` extractor/muxer lifecycle, normalized progress/errors, and pinned helper setup (`setup`, `media-tools.json`) |
+| `crates/fetchpath-http` | Sole owner of HTTP(S) transport (`scheduler`, `controller`, `frontier`, `link`, `single`, `pacer`), compatibility transports (`compatibility`: FTP/FTPS/SFTP), cancellation, bounded data delivery, shared host connection/DNS/TLS pooling (`pool`, `FP-151`), and the pluggable `HttpBackendSession` seam (`PureRust` async `hyper` + `h2` + `h3`/`quinn` default; `Libcurl` fallback, `FP-152`) |
+| `adapters/media` | Supervised `yt-dlp`/`ffmpeg` extractor/muxer lifecycle, normalized progress/errors, and pinned helper setup (`setup`, `media-tools.json`); depends on `fetchpath-core` for staging/publication helpers |
 | `adapters/torrent` | Isolated `librqbit` helper binary and bounded engine wire contract for torrent and magnet jobs |
 | `adapters/lan` | Device identity, pairing, authenticated peer sessions, upload budget; depends on `fetchpath-cache` only, reached by core via `PeerSource` |
-| `adapters/providers` | Model and dataset repositories (Hugging Face): link parsing, commit-pinned file listings with sizes/SHA-256 and safe relative paths, plus Xet chunk-dedup evaluation/integration (`FP-155`) |
+| `adapters/providers` | Model and dataset repositories (Hugging Face): link parsing, commit-pinned file listings with sizes/SHA-256 and safe relative paths, and live Xet CAS chunk reconstruction (`xet`, `xet_format`, `FP-155`/`FP-161`) over `fetchpath-http` and `fetchpath-cache` |
 
 ### Clients, design & skills
 
@@ -51,7 +51,7 @@ Split crates only at useful compile/test/ownership boundaries; avoid a crate per
 | Area | Owns | Primary work |
 |---|---|---|
 | `PROJECT.md` / `AGENTS.md` / `CONTRIBUTING.md` / `SECURITY.md` | Intent, navigation, operating rules, build commands, vulnerability reporting and scope | Lead |
-| `docs/architecture` | Plan, job contract (foundation + D1–D10), repository map, and architectural specs in `docs/architecture/specs` (including the active [Engine 2.0 redesign](specs/2026-11-26-engine-redesign.md)) | Lead |
+| `docs/architecture` | Plan, job contract (foundation + D1–D10), [domain glossary](GLOSSARY.md), repository map, and architectural specs in `docs/architecture/specs` (each carries a status banner; active engine blueprint is [Engine 2.0 redesign](specs/2026-11-26-engine-redesign.md)) | Lead |
 | `docs/product` | User journeys, UX contract, and platform scope | UX owner, lead review |
 | `docs/user` | End-user guide, CLI reference, browser privacy disclosure, and self-hosted relay guide | Release owner |
 | `docs/tasks` | `backlog.json` (authoritative task state, dependencies, acceptance, evidence) and handoff template | Lead while agents run |

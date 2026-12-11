@@ -1,5 +1,7 @@
 # Stream-first, work-stealing HTTP scheduler
 
+> **Spec status:** Superseded by [Engine 2.0 redesign](2026-11-26-engine-redesign.md) (`FP-145`–`FP-152`); retained as historical pre-M20 reference.
+
 FP-083, 29 September 2026. Status: **accepted by independent strong review**
 (29 September 2026, re-checked after revision). The owner accepted the
 loss bound in 7.1 on 29 September 2026. Implements

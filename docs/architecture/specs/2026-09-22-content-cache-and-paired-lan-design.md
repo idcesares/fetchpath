@@ -1,5 +1,7 @@
 # Bounded content cache and paired LAN mode
 
+> **Spec status:** Active (implemented in `fetchpath-cache` and `adapters/lan`; see [CACHE-AND-LAN.md](../../development/CACHE-AND-LAN.md)).
+
 Task: FP-020. Milestone M8. Status: design approved 22 September 2026.
 Acceptance ids: A02, A05, A10.
 

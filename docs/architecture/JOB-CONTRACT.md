@@ -1,6 +1,6 @@
 # Job, identity, and event contract
 
-Status: accepted foundation contract for FP-005 · 20 September 2026 · amended by [D1](#14-decision-record) (FP-054, 24 September 2026) and [D2](#d2--corrected-identity-batches-and-link-reviews-fp-055-25-september-2026) (FP-055, 25 September 2026)
+Status: accepted foundation contract for FP-005 · 20 September 2026 · amended by [D1–D10](#14-decision-record) (through Engine 2.0 and live Hub Xet, 8 December 2026). Canonical domain terms live in [GLOSSARY.md](GLOSSARY.md).
 
 This contract is the stable boundary between Fetchpath clients (desktop, CLI, browser bridge), the coordinator, storage, and transfer/media adapters. It specifies behavior before implementation. Rust types may refine representation but must preserve these semantics unless a later decision supersedes this document.
 

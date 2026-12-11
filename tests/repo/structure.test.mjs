@@ -133,3 +133,77 @@ test('the desktop app never owns the queue', () => {
 test('the extension ships an unmodified copy of the design tokens', () => {
   assert.equal(read('extensions/browser/tokens.css'), read('design/tokens.css'), 'run node tools/sync-design-tokens.mjs');
 });
+
+function transitivePathDependencies(manifestDir) {
+  const seen = new Set();
+  const pending = [...pathDependencies(manifestDir)];
+  while (pending.length) {
+    const dir = pending.pop();
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    pending.push(...pathDependencies(dir));
+  }
+  return seen;
+}
+
+// Engine 2.0 three-plane separation (docs/architecture/REPOSITORY.md):
+// protocol stays leaf-only, and data/transport planes never depend upward on
+// the control plane (fetchpath-session) or wire protocol.
+test('three-plane crate layering holds', () => {
+  assert.deepEqual([...transitivePathDependencies('crates/fetchpath-protocol')], [], 'fetchpath-protocol must remain a leaf crate');
+
+  const dataAndTransport = [
+    'crates/fetchpath-core',
+    'crates/fetchpath-storage',
+    'crates/fetchpath-cache',
+    'crates/fetchpath-metalink',
+    'crates/fetchpath-http',
+    'adapters/lan',
+    'adapters/media',
+    'adapters/providers',
+    'adapters/torrent',
+  ];
+  for (const crate of dataAndTransport) {
+    const deps = transitivePathDependencies(crate);
+    assert.ok(!deps.has('crates/fetchpath-session'), `${crate} must not depend on control-plane fetchpath-session`);
+    assert.ok(!deps.has('crates/fetchpath-protocol'), `${crate} must not depend on wire crate fetchpath-protocol`);
+  }
+
+  assert.ok(!transitivePathDependencies('crates/fetchpath-relay').has('crates/fetchpath-session'), 'fetchpath-relay must stay independent of fetchpath-session');
+});
+
+// apps/cli hosts both the engine listeners (engine/, remote/, share/) and
+// thin clients (CLI subcommands, TUI, MCP). Client surfaces must talk to the
+// engine over fetchpath-protocol rather than importing fetchpath_session.
+test('CLI client surfaces never reach fetchpath-session directly', () => {
+  const clientFiles = files.filter((file) =>
+    (file.startsWith('apps/cli/src/tui/') && file.endsWith('.rs')) ||
+    [
+      'apps/cli/src/queue.rs',
+      'apps/cli/src/rules.rs',
+      'apps/cli/src/agents.rs',
+      'apps/cli/src/inbox.rs',
+      'apps/cli/src/sharing.rs',
+      'apps/cli/src/web.rs',
+      'apps/cli/src/wait.rs',
+      'apps/cli/src/when.rs',
+      'apps/cli/src/tools.rs',
+      'apps/cli/src/setup_cmd.rs',
+      'apps/cli/src/agent_setup.rs',
+      'apps/cli/src/mcp/mod.rs',
+    ].includes(file)
+  );
+  assert.ok(clientFiles.length > 0, 'expected CLI client source files');
+  for (const file of clientFiles) {
+    assert.ok(!/\bfetchpath_session\b/.test(read(file)), `${file} imports fetchpath_session; route client operations through fetchpath-protocol`);
+  }
+});
+
+test('every architecture spec declares a status banner', () => {
+  const specs = files.filter((file) => file.startsWith('docs/architecture/specs/') && file.endsWith('.md'));
+  assert.ok(specs.length > 0, 'expected architecture specs');
+  for (const file of specs) {
+    const head = read(file).split(/\r?\n/).slice(0, 10).join('\n');
+    assert.match(head, /^>\s*\*\*Spec status:\*\*/m, `${file} is missing a top "> **Spec status:** ..." banner`);
+  }
+});

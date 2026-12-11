@@ -1,19 +1,17 @@
 # Other desktop platforms and mobile
 
-FP-025, scoped 28 September 2026. Fetchpath 0.1.0 is Windows 11 x64 only.
+FP-025, scoped 28 September 2026 (portability surface refreshed 11 December 2026 for Engine 2.0 / 0.5.x). Fetchpath is Windows 11 x64 only, except `fetchpath-relay` which is Linux-portable and CI-tested on Ubuntu.
 This page says what would have to be built and shown before any other
 platform is claimed. It is scope, not a plan with dates, and nothing here is
 supported until its evidence exists.
 
 ## What already travels
 
-The engine is plain Rust with no Windows call in its logic: `fetchpath-core`
-(transfers, checkpoints, publication), `fetchpath-http`, `fetchpath-storage`,
-`fetchpath-cache`, `fetchpath-metalink`, the protocol types and schema, the
-session (queue, rules, policy, ledger) and the providers adapter. The desktop
+The engine core is portable Rust with no Windows call in its logic: `fetchpath-core`
+(transfers, checkpoints, publication), `fetchpath-http` (pure-Rust `hyper`/`h2`/`h3`/`quinn`/`rustls` default plus static `libcurl` fallback), `fetchpath-cache`, `fetchpath-metalink`, `fetchpath-relay` (already built and tested on Linux), the protocol types and schema, the
+session (SQLite WAL queue, rules, policy, ledger), and `adapters/providers`. The desktop
 interface is web technology inside Tauri 2, which also targets macOS and
-Linux. curl is built statically. These are necessary, not sufficient: they
-have never been compiled, tested or run anywhere but Windows.
+Linux. Except for `fetchpath-relay`, these have not been compiled, tested or run outside Windows.
 
 ## What is Windows-only today
 
@@ -25,7 +23,7 @@ have never been compiled, tested or run anywhere but Windows.
 | Setup | NSIS hooks, PATH editing, per-user install, upgrade hold | `.dmg` with notarization; AppImage, `.deb`/`.rpm` or Flatpak, each with its own upgrade and uninstall story, and the engine stopped safely across them |
 | Browser host registration | HKCU `NativeMessagingHosts` keys | JSON manifests in each browser's per-user directory, per platform |
 | Folders and time | Known Folder for Downloads, `SYSTEMTIME`, `%APPDATA%`/`%LOCALAPPDATA%` | XDG user directories and base directories; `~/Library` on macOS |
-| File publication | create-only fence, Windows reserved names, ADS colon | The fence on `link`/`renameat2(RENAME_NOREPLACE)`/`renamex_np`; different forbidden names; case-sensitive file systems |
+| File publication & staging | create-only fence, Windows reserved names, ADS colon (`:fetchpath.credentialed` provenance marker), `FSCTL_SET_SPARSE` staging | The fence on `link`/`renameat2(RENAME_NOREPLACE)`/`renamex_np`; xattr equivalent for credentialed provenance (or hash-only fallback); POSIX sparse files; different forbidden names; case-sensitive file systems |
 | Media helpers | pinned `yt-dlp.exe`, ffmpeg Windows build, no console window | Pinned per-platform builds with their publishers' checksums; Gatekeeper quarantine on macOS |
 | Accessibility checks | UI Automation harnesses | VoiceOver and AT-SPI walkthroughs, recorded |
 | Code signing | Authenticode hook (inert) | Apple Developer ID and notarization are effectively required on macOS |

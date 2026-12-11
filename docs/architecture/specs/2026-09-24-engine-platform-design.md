@@ -1,5 +1,7 @@
 # One engine, many clients: platform design
 
+> **Spec status:** Active (implemented; data, transport, and persistence planes extended by [Engine 2.0 redesign](2026-11-26-engine-redesign.md)).
+
 Status: accepted by the user · 24 September 2026 · Task FP-047 · Supersedes the "introduce a
 daemon only when required" deferral in [the plan](../PLAN.md) §5, and extends
 [the job contract](../JOB-CONTRACT.md) at the process boundary.

@@ -174,17 +174,11 @@ messages, or destructive actions.
 
 ## Documentation
 
-- [Project direction and current phase](PROJECT.md)
-- [Architecture and roadmap](docs/architecture/PLAN.md)
-- [Repository map and boundaries](docs/architecture/REPOSITORY.md)
+- [Project state and current phase](PROJECT.md)
+- [Architecture and acceptance contract](docs/architecture/PLAN.md)
+- [Job, identity, and event contract](docs/architecture/JOB-CONTRACT.md) and [domain glossary](docs/architecture/GLOSSARY.md)
+- [Repository map and ownership](docs/architecture/REPOSITORY.md)
 - [UX contract](docs/product/UX.md)
 - [Development workflow](docs/development/WORKFLOW.md)
-- [Release candidate record](docs/development/RELEASE-CANDIDATE.md)
-- [Windows UX and packaging evidence](docs/development/WINDOWS-PACKAGING.md)
-- [Metalink repair evidence](docs/development/METALINK-REPAIR.md)
-- [Content cache and paired LAN evidence](docs/development/CACHE-AND-LAN.md)
-- [Media integration evidence](docs/development/MEDIA-INTEGRATION.md)
-- [Browser capture evidence](docs/development/BROWSER-CAPTURE.md)
-- [Engine session](docs/development/ENGINE-SESSION.md), [protocol](docs/development/ENGINE-PROTOCOL.md) and [host](docs/development/ENGINE-HOST.md)
-- [Interactive terminal](docs/development/TERMINAL.md), [smart rules](docs/development/RULES.md) and [agents through MCP](docs/development/MCP.md)
-- [All development records](docs/development/README.md)
+- [Release record](docs/development/RELEASE-CANDIDATE.md)
+- [All per-area development records](docs/development/README.md)

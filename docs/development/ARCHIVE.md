@@ -84,3 +84,8 @@ The section "Relay mode design (FP-118, proposed, not built)" of `docs/developme
 once the reviewed design ("Relay design (FP-118)") was built: it described a WebSocket transport, an `init`
 command and a different HMAC label. It remains at `3e6b2a1`
 (`git show 3e6b2a1:docs/development/SHARE-RELAY.md`).
+
+## 0.4.0 / 0.4.1 release gates & structural solidification (11 December 2026)
+
+- `docs/development/RELEASE-CANDIDATE.md` retired the `0.4.0` (`FP-113`) and `0.4.1` (`FP-114`) gate sections once `0.5.0` shipped; both remain intact at tag `v0.4.1` (`git show v0.4.1:docs/development/RELEASE-CANDIDATE.md`).
+- `docs/development/ENGINE-SESSION.md` consolidated its historical `FP-048`/`FP-049`/`FP-051`/`FP-070`/`FP-088` per-task migration logs into one current-state record; the full historical log remains at `0164f5f` (`git show 0164f5f:docs/development/ENGINE-SESSION.md`).

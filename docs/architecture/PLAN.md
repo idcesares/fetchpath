@@ -1,10 +1,8 @@
 # Fetchpath: architecture and development plan
 
-Revision 0.3 · Research checked 19 September 2026 · Product direction incorporates the user's answers; implementation choices remain proposals
+Revision 0.4 · Architecture reference · Foundation checked 19 September 2026; updated 11 December 2026 for Engine 2.0 (`0.5.0` + `FP-161`)
 
-Status, 28 November 2026. **M20 (Engine 2.0 core and session) and M21 (clients and the 0.5.0 local candidate) are complete**; 0.5.0 is not yet published. M22 adds live Hub Xet. The sections below preserve the 19 September foundation architecture and acceptance criteria (A01–A13). The latest published release is 0.4.1. See [project state](../../PROJECT.md) and the [Engine 2.0 record](../development/ENGINE-REDESIGN.md).
-
-Confirmed product direction and open decisions are owned by [PROJECT.md](../../PROJECT.md). Model routing is in [the task workflow](../development/WORKFLOW.md).
+Current phase, shipped releases, and open decisions live in [PROJECT.md](../../PROJECT.md). Canonical domain terms live in [GLOSSARY.md](GLOSSARY.md). Model routing is in [the task workflow](../development/WORKFLOW.md). Sections 1–4, 6–7, and 9–10 preserve the timeless architecture principles, benchmark gates, and acceptance contract (A01–A13); Section 5 reflects the current Engine 2.0 three-plane architecture.
 
 ## 1. What we should optimize
 
@@ -91,37 +89,24 @@ Use an opaque job ID before a digest is known. Content IDs must encode hash algo
 
 Receiving bytes, accepting them under a representation validator, verifying them against trusted hashes, and durably committing them are separate events. The report's suggestion that VERIFIED is irrevocably available is too strong without durable storage. For ordinary URLs, completion must remain possible without pretending publisher verification occurred.
 
-## 5. Proposed engine
+## 5. Engine architecture (three-plane model)
+
+A single per-user headless engine (`fetchpath engine`, inside `fetchpath.exe`) owns the queue, history, settings, rules, and policy; every front end (desktop, CLI, TUI, browser host, loopback web UI, MCP) is a thin client over versioned Protocol v1 ([platform design](specs/2026-09-24-engine-platform-design.md), [Engine 2.0 redesign](specs/2026-11-26-engine-redesign.md)).
 
 ```mermaid
 flowchart TD
-    UI[CLI, then desktop interface] --> API[Job commands and progress events]
-    API --> CORE[Coordinator: identity, state, policy]
-    CORE --> SCHED[Scheduler and global resource budgets]
-    SCHED --> HTTP[HTTP backend: libcurl]
-    SCHED -. later .-> PEER[LAN or torrent capabilities]
-    HTTP --> PIPE[Bounded buffers and integrity checks]
-    PEER --> PIPE
-    PIPE --> FILE[Staging file and safe publication]
-    FILE <--> META[Resume metadata: SQLite]
-    PIPE --> METRICS[Local measurements]
-    METRICS --> SCHED
-    FILE -. optional .-> CAS[Content cache]
+    CLIENTS[Desktop, CLI, TUI, Web UI, Browser Host, MCP] --> PROTO[fetchpath-protocol v1.x]
+    PROTO --> CTRL[Control Plane · fetchpath-session<br/>Ledger, Priorities, Pacer, Policy, SQLite WAL]
+    CTRL --> DATA[Data Plane · fetchpath-core + fetchpath-storage<br/>Unified Extent Planner, Coalesced Async I/O, Checkpoints v2]
+    DATA --> TRANS[Transport Plane · fetchpath-http + adapters<br/>Shared Host Pool, Pure-Rust H1/H2/H3 + libcurl, FTP/SFTP, Media, Torrent, LAN, Xet]
+    DATA -. optional .-> CAS[Content Cache · fetchpath-cache]
 ```
 
-**Core:** Rust, a small async runtime, explicit state transitions, and bounded channels. Start as one reusable library plus a CLI. The desktop host can keep jobs alive independently of windows without requiring a system-wide privileged service. Introduce a separate user-level daemon only when lifecycle or browser integration requires it.
-
-**Update, 24 September 2026:** that point has been reached. A shared queue across the desktop, the command line, an interactive terminal, the browser host and agents (MCP) needs one owner, so a per-user headless engine now owns the queue and every front end is a client of one versioned protocol. See [the engine platform design](specs/2026-09-24-engine-platform-design.md) (FP-047); it does not need a privileged service.
-
-**HTTP:** one backend owner using libcurl's multi interface, with cancellable commands and bounded delivery into the writer/verifier. Prove callback lifetime, pause/resume behavior, connection reuse, TLS trust-store behavior, and Rust/native packaging in a small spike. Do not build a second scheduler accidentally inside each job. A pure Rust backend is an alternative if this integration fails the agreed constraints; implement only one initially.
-
-**Storage:** one staging file on the destination volume, positional writes, a bounded buffer pool, and SQLite metadata. Avoid mandatory CAS duplication on the first release. Define conflict behavior for existing destinations; do not silently overwrite. Size, preallocation, sparse support, disk-full behavior, filesystem limits, and rename semantics need native-platform tests. *(Implementation note: the shipped 0.1–0.4 engine uses atomic whole-file JSON persistence — `queue.json` plus generation-fenced `engine-v1.json` — rather than SQLite, avoiding a C database dependency while keeping crash recovery explicit and inspectable.)*
-
-**Identity:** track source-specific validators, representation-affecting request context, credential references, and optional trusted digests. Never store bearer tokens or signed URL query strings in routine telemetry. Credentials belong in a protected store with explicit origin scopes.
-
-**Extension boundary:** separate capability descriptions from byte-range transport. HTTP can fetch ranges; torrent engines manage pieces; provider APIs may return reconstruction plans. The coordinator negotiates budgets and desired content with each. Avoid writing speculative interfaces for every future protocol.
-
-**Interface:** first expose add, list, pause, resume, cancel, retry, destination, priority, and bandwidth limit. Desktop progress should distinguish receiving, checking, saving, paused, and waiting for a source. Choose its framework after platform and integration requirements are settled.
+- **Control plane (`fetchpath-session` + `apps/cli/src/engine`):** Single-owner queue, SQLite WAL persistence (`queue-v1.sqlite3`, `synchronous=FULL`, `secure_delete=ON`, one-way migrated from 0.1–0.4 JSON queues), idempotent command ledger, optimistic revisions, principals/approvals (D1/D6/D7), credentialed provenance (D8), share tickets (D9), smart rules, priorities, global/per-job bandwidth pacing, and disk reserve.
+- **Data plane (`fetchpath-core` + `fetchpath-storage`):** Protocol-agnostic transfer orchestration, unified extent planning across single-URL and concurrent multi-mirror/Metalink jobs, RFC 9110 representation validation (strong ETag and strong `Last-Modified`), coalesced async disk I/O with Windows NTFS sparse staging, single-pass SHA-256 verification, extent-bitmap checkpoints v2, and create-only no-overwrite publication.
+- **Transport plane (`fetchpath-http` + `adapters/*`):** Shared `(principal, credential_scope)`-partitioned host/DNS/TLS pool, pluggable `HttpBackendSession` seam (`PureRust` async `hyper`+`h2`+`h3`/`quinn` default, `Libcurl` fallback), compatibility transports (FTP/FTPS/SFTP), and specialized adapters (Media, Torrent, LAN, Hugging Face + live Xet).
+- **Identity:** Track source-specific validators, representation-affecting request context, credential references, and optional trusted digests. Never store bearer tokens or signed URL query strings in routine telemetry. Credentials belong in a protected store with explicit origin scopes.
+- **Extension seam:** Separate capability descriptions from byte-range transport. HTTP fetches ranges; torrent engines manage pieces; provider adapters return reconstruction plans. The session negotiates budgets and desired content with each without forcing every protocol behind an arbitrary-range interface.
 
 ## 6. Reliability contract
 
@@ -176,7 +161,7 @@ These are dependent milestones, not calendar estimates. Estimate effort after th
 | M14 — Measured speed parity | Stream-first, work-stealing HTTP scheduler; shared connections and pinned redirects; shaped benchmark against curl, aria2, wget2 and a browser | M4, M10; FP-018 harness | Per-profile paired results with uncertainty; each mechanism passes the §9 gate; claims only where measured |
 | M20 — Engine 2.0 core (complete) | Repaired adaptive scheduler & H2 pooling, single-pass hashing, extent-bitmap checkpoints v2, coalesced async disk I/O + NTFS sparse staging, pacing/priorities, shared host pool, pure-Rust H1/H2/H3 backend, unified multi-source/FTP/SFTP/Xet, scalable queue store ([spec](specs/2026-11-26-engine-redesign.md)) | M14, 0.4.1 baseline | Paired Hugging Face, loopback, NTFS, H3/blocked-UDP, multi-mirror, and large-queue gates in [ENGINE-REDESIGN.md](../development/ENGINE-REDESIGN.md) |
 | M21 — Engine 2.0 clients and 0.5.0 readiness (complete) | CLI and desktop integration (`FP-157`–`FP-158`), live verification and readiness verdict (`FP-159`), Hub tree-listing and CAS header fix (`FP-160`), installed local candidate (`FP-162`) | M20 | Client behavior and boundary reviews, post-WAL loopback and live protocol/Hub measurements, local package and upgrade checks; publishing gates in [RELEASE-CANDIDATE.md](../development/RELEASE-CANDIDATE.md) |
-| M22 — Live Hub Xet | Reconstruct pinned Hub files from live Xet CAS xorbs (`FP-161`) | M21 | Real-xorb fixtures, tamper rejection, live pinned Hub job reporting `xet` paired against `hf_xet` |
+| M22 — Live Hub Xet (complete) | Reconstruct pinned Hub files from live Xet CAS xorbs (`FP-161`) | M21 | Real-xorb fixtures, tamper rejection, live pinned Hub job reporting `xet` paired against `hf_xet` in [ENGINE-REDESIGN.md](../development/ENGINE-REDESIGN.md#fp-161-live-hub-xet-reconstruction-8-december-2026) |
 | M9 — Advanced efficiency research | CDC/delta, multi-interface paths, specialized QUIC, FEC/coding; mobile as its own product track | Evidence of a remaining bottleneck | Reproducible net gain, interoperability, operating cost, and maintenance justification |
 
 M10–M12 (engine platform, terminal and agent clients) take priority over the remaining M8 and M9 work; new M8 job kinds land in the engine session so every client gets them. M0 UX and baseline tasks can run independently. After the shared job/event contract, desktop/browser work can overlap engine work. M2's persistence and recovery contract stays under a single architectural owner. Do not postpone public-release polish until every research feature exists.

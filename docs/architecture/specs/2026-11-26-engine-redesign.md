@@ -1,5 +1,7 @@
 # Engine 2.0 redesign: SOTA download data plane, control plane and transport
 
+> **Spec status:** Active (Engine 2.0 blueprint; M20–M22 implemented — see [ENGINE-REDESIGN.md](../../development/ENGINE-REDESIGN.md)).
+
 Date: 26 November 2026 · Milestone: **M20** (`FP-145`–`FP-156`) · Supersedes the prefix-only HTTP scheduler limits in [the FP-083 spec](2026-09-29-stream-first-http-scheduler-design.md) while preserving every correctness, security, and platform invariant from [the engine platform design](2026-09-24-engine-platform-design.md) and [the job contract](../JOB-CONTRACT.md).
 
 ## 1. Diagnosis of the 0.4.1 engine
