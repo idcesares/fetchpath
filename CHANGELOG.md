@@ -7,6 +7,10 @@
 - Updated russh to 0.65.4, which brings the patched rsa 0.10.0
   (RUSTSEC-2023-0071) and rejects a server host key or signature that is not of
   the negotiated algorithm. SFTP sign-in with an RSA private key stays disabled.
+- Updated serde_json to 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), p521 to 0.14.1
+  (RUSTSEC-2026-0662) and curve25519-dalek to 5.1.0 (RUSTSEC-2026-0620). No
+  Fetchpath use of the affected paths was found; P-521 SSH keys do not need
+  replacing because of how Fetchpath used them.
 
 ## 0.5.0 (28 November 2026)
 

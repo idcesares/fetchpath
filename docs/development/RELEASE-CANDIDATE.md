@@ -41,9 +41,18 @@ vulnerabilities remain, both assessed earlier:
   `ringbuf 0.4.8` (fixed in 0.5, not yet adopted by librqbit): reachable through the torrent helper's librqbit stack as a
   byte ring buffer (`SharedRb<Heap<u8>>`); the panic-in-element-destructor
   prerequisite does not apply to `u8`. Specific to that usage, not an upstream fix.
+  Still open on 12 December 2026: librqbit 9.1.0 keeps `librqbit-utp ^0.7`, whose latest release (0.7.0) needs `ringbuf ^0.4.7`.
+- Cleared after 0.5.0 (12 December 2026, `Cargo.lock` only; cargo-audit then lists only `ringbuf` as a vulnerability):
+  - `serde_json 1.0.157`: RUSTSEC-2026-0649 and 0650 need the `raw_value` feature. Only Tauri enables it, so it is in the desktop
+    binary but not in `fetchpath.exe` (the engine that parses website JSON) or the torrent helper, which are built separately.
+    A `--workspace` build unifies features and does enable it everywhere. 0659 needs a map with `bool` keys; Fetchpath has none.
+  - `p521 0.14.1` (with `ecdsa 0.17.1`): RUSTSEC-2026-0662 needs signing of a prehash of 66 bytes or more. russh signs through
+    `Signer::try_sign`, which hashes with SHA-512 (64 bytes), so keys used by Fetchpath need no rotation for this.
+  - `curve25519-dalek 5.1.0`: RUSTSEC-2026-0620 needs a build with the AVX-512 backend, which no Fetchpath build enables.
 - `glib 0.18.5` unsoundness and `proc-macro-error` maintenance warnings are
   outside the Windows target. `chrono` is reported unmaintained (no fix).
-  No other warning remains.
+  No other warning remained at 0.5.0; on 12 December 2026 `serde 1.0.229` (with `serde_core` and `serde_derive`) and
+  `pin-project-lite 0.2.17` are also reported as yanked, with no advisory.
 
 GitHub secret scanning, push protection, dependency alerts and pinned Actions remain active. These checks complement review and tests; they do not claim that the software has no vulnerabilities.
 

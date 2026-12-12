@@ -172,7 +172,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | ctutils | 0.4.8 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | curl | 0.4.50 | MIT | Read from the crate manifest in the local registry |
 | curl-sys | 0.4.91+curl-8.22.0 | MIT | Read from the crate manifest in the local registry |
-| curve25519-dalek | 5.0.0 | BSD-3-Clause | Read from the crate manifest in the local registry |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | Read from the crate manifest in the local registry |
 | curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
 | darling | 0.24.1 | MIT | Read from the crate manifest in the local registry |
 | darling_core | 0.24.1 | MIT | Read from the crate manifest in the local registry |
@@ -207,11 +207,11 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | dtoa-short | 0.3.5 | MPL-2.0 | Read from the crate manifest in the local registry |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Read from the crate manifest in the local registry |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
-| ecdsa | 0.17.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | ed25519 | 3.0.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | Read from the crate manifest in the local registry |
 | either | 1.18.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
-| elliptic-curve | 0.14.1 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | embed_plist | 1.2.2 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | embed-resource | 3.0.11 | MIT | Read from the crate manifest in the local registry |
 | encoding_rs | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | Read from the crate manifest in the local registry |
@@ -445,7 +445,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | p256 | 0.14.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | p384 | 0.14.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
-| p521 | 0.14.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| p521 | 0.14.1 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | pageant | 0.2.5 | Apache-2.0 | Read from the crate manifest in the local registry |
 | palette | 0.7.7 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | palette_derive | 0.7.7 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -571,7 +571,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | serde_derive_internals | 0.30.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | serde_html_form | 0.2.8 | MIT | Read from the crate manifest in the local registry |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
