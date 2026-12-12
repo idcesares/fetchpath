@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Updated russh to 0.65.4, which brings the patched rsa 0.10.0
+  (RUSTSEC-2023-0071) and rejects a server host key or signature that is not of
+  the negotiated algorithm. SFTP sign-in with an RSA private key stays disabled.
+
 ## 0.5.0 (28 November 2026)
 
 ### Added

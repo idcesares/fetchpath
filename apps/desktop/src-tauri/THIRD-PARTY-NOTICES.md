@@ -7,7 +7,7 @@ This file ships beside `Fetchpath.exe` so the notices travel with the binary.
 Fetchpath's own source is licensed **MIT OR Apache-2.0** (`[workspace.package] license`
 in the repository root `Cargo.toml`).
 
-The table below is generated from `Cargo.lock`, so it lists the 738 third-party
+The table below is generated from `Cargo.lock`, so it lists the 737 third-party
 packages that are actually part of a build rather than a hand-maintained list.
 The **Source of the license value** column says, for every row, whether the
 value was read from the crate's own manifest or recorded by a maintainer.
@@ -256,7 +256,6 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | gdkx11-sys | 0.18.2 | MIT | Read from the crate manifest in the local registry |
 | generic-array | 0.12.4 | MIT | Read from the crate manifest in the local registry |
 | generic-array | 0.14.7 | MIT | Read from the crate manifest in the local registry |
-| generic-array | 1.4.5 | MIT | Read from the crate manifest in the local registry |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -468,7 +467,7 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | phf_macros | 0.13.1 | MIT | Read from the crate manifest in the local registry |
 | phf_shared | 0.13.1 | MIT | Read from the crate manifest in the local registry |
 | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
-| pkcs1 | 0.8.0-rc.4 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| pkcs1 | 0.8.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | pkcs5 | 0.8.1 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
@@ -530,10 +529,10 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | rlimit | 0.11.0 | MIT | Read from the crate manifest in the local registry |
 | rmcp | 3.9.0 | Apache-2.0 | Read from the crate manifest in the local registry |
 | rmcp-macros | 3.12.0 | Apache-2.0 | Read from the crate manifest in the local registry |
-| rsa | 0.10.0-rc.18 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
+| rsa | 0.10.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | rsqlite-vfs | 0.2.0 | MIT | Read from the crate manifest in the local registry |
 | rusqlite | 0.43.0 | MIT | Read from the crate manifest in the local registry |
-| russh | 0.65.1 | Apache-2.0 | Read from the crate manifest in the local registry |
+| russh | 0.65.4 | Apache-2.0 | Read from the crate manifest in the local registry |
 | russh-cryptovec | 0.62.0 | Apache-2.0 | Read from the crate manifest in the local registry |
 | russh-sftp | 3.0.0 | Apache-2.0 | Read from the crate manifest in the local registry |
 | russh-util | 0.52.0 | Apache-2.0 | Read from the crate manifest in the local registry |
@@ -607,12 +606,12 @@ compile OpenSSL, does not appear in `Cargo.lock` at all; `openssl-sys` and
 | soup3 | 0.5.0 | MIT | Read from the crate manifest in the local registry |
 | soup3-sys | 0.5.0 | MIT | Read from the crate manifest in the local registry |
 | spinning_top | 0.3.0 | MIT/Apache-2.0 | Read from the crate manifest in the local registry |
-| spki | 0.8.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| spki | 0.8.1 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | sqlite-wasm-rs | 0.6.3 | MIT | Read from the crate manifest in the local registry |
 | ssh-cipher | 0.3.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | ssh-encoding | 0.3.0 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
-| ssh-key | 0.7.0-rc.11 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
+| ssh-key | 0.7.0-rc.12 | Apache-2.0 OR MIT | Read from the crate manifest in the local registry |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | Read from the crate manifest in the local registry |
 | static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib | Read from the crate manifest in the local registry |

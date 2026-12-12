@@ -68,9 +68,10 @@ Only the latest release receives security fixes.
 Release checks include dependency advisories and secret scanning. These checks
 complement boundary tests and review; they do not guarantee that no flaw exists.
 The release record documents known advisories and their assessed applicability.
-SFTP RSA private-key authentication is disabled while the upstream RSA timing
-advisory has no patched version. Password and non-RSA key authentication remain
-available; RSA public server-key verification is unaffected.
+SFTP RSA private-key authentication is disabled. It was turned off for the RSA
+timing advisory (RUSTSEC-2023-0071); the patched `rsa 0.10.0` is now in use, and
+enabling it again is a separate decision. Password and non-RSA key
+authentication remain available, as does RSA public server-key verification.
 
 ## Out of scope
 

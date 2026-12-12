@@ -45,7 +45,7 @@ The harness creates an ignored Python virtual environment under `work/`, install
 
 - FTP password success/failure, a percent-encoded Unicode path, full transfer, and resume from byte 65,537;
 - implicit FTPS rejection of an untrusted certificate, acceptance through a supplied private CA, full transfer, and resume;
-- SFTP password and RSA private-key authentication, wrong-password rejection, strict correct/wrong host-key handling, a Unicode path, full transfer, and resume.
+- SFTP password and Ed25519 private-key authentication, RSA private-key refusal, wrong-password rejection, strict correct/wrong host-key handling, a Unicode path, full transfer, and resume.
 
 The deterministic fixture is 256 KiB and the assertions compare every output byte. Keeping the protocol tests parallel also guards the Windows regression where the former native SSH backend corrupted the process heap while FTP/FTPS ran concurrently.
 

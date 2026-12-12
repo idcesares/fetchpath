@@ -433,8 +433,9 @@ where
             .map_err(|_| {
                 TransferError::Authentication("the SSH private key could not be loaded".into())
             })?;
-            // RUSTSEC-2023-0071 has no patched RSA release. Keep public
-            // host-key verification, but never expose RSA private signing.
+            // Disabled for RUSTSEC-2023-0071 and kept off after the patched
+            // rsa 0.10.0: enabling RSA private signing is a separate decision.
+            // Public host-key verification is unaffected.
             if private_key.key_data().is_rsa() {
                 return Err(TransferError::Authentication(
                     "RSA private keys are disabled; use Ed25519, ECDSA or password authentication"

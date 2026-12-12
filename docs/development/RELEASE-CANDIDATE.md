@@ -36,6 +36,7 @@ vulnerabilities remain, both assessed earlier:
 - [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html),
   `rsa 0.10.0-rc.18`: 0.10.0 is patched, but russh pins the release candidate. The reachable private RSA
   authentication path is disabled and tested; public server-key verification remains.
+  Cleared after 0.5.0 (12 December 2026): russh 0.65.4 brings `rsa 0.10.0`. Private RSA authentication stays disabled.
 - [RUSTSEC-2026-0293](https://rustsec.org/advisories/RUSTSEC-2026-0293.html),
   `ringbuf 0.4.8` (fixed in 0.5, not yet adopted by librqbit): reachable through the torrent helper's librqbit stack as a
   byte ring buffer (`SharedRb<Heap<u8>>`); the panic-in-element-destructor
