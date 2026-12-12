@@ -8,6 +8,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 .codebase-memory/
+.codegraph/
 .serena/
 /apps/desktop/src-tauri/binaries/
 .claude/
