@@ -4134,7 +4134,7 @@
       "dependsOn": [
         "FP-132"
       ],
-      "status": "in_progress",
+      "status": "done",
       "owner": "agent",
       "priority": "P2",
       "review": "strong",
@@ -4155,7 +4155,9 @@
       ],
       "acceptance": "fetchpath engine and fetchpath share build on linux x64. The local transport is a Unix socket in a 0700 directory under the XDG state home, the peer uid is checked with SO_PEERCRED, and the existing secret handshake is unchanged. A second engine does not own the queue. cargo test -p fetchpath-relay --features serve --locked and the engine share-relay loopback test pass on Linux CI. Out of scope: the desktop, the browser host, media and torrent helpers, and Windows autostart.",
       "verification": "Linux CI is green for those tests. A second process cannot attach as another user. Independent strong review of the socket permissions and peer check before done. If file publication cannot yet fence a Linux path, stop and record that gap; do not mark the ticket done on a partial port.",
-      "evidence": [],
+      "evidence": [
+        "docs/product/PLATFORMS.md"
+      ],
       "note": "Proposed 10 November 2026. Not ready until the owner sets status to todo."
     },
     {
