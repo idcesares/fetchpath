@@ -1840,6 +1840,9 @@ impl KeepAliveServer {
                         let stop = Arc::clone(&stop_w);
                         handlers.push(thread::spawn(move || {
                             let _ = stream.set_nonblocking(false);
+                            // Head and body are separate writes: without this, Nagle waits
+                            // for Linux's 40 ms delayed ACK on every reused connection.
+                            let _ = stream.set_nodelay(true);
                             let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
                             if !handshake_delay.is_zero() {
                                 thread::sleep(handshake_delay);
