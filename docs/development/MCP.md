@@ -8,10 +8,10 @@ desktop's queue and Settings; the boundary itself is the engine's
 ## What exists
 
 `fetchpath mcp [--agent NAME] [--tools SET]` serves the Model Context Protocol over stdio
-with the official Rust SDK, `rmcp` 3.4.1 (chosen 27 September 2026 from its
+with the official Rust SDK, `rmcp`, 3.12.1 in `Cargo.lock` (3.4.1 was chosen 27 September 2026 from its
 crates.io record and docs: published 23 September, spec revision
 2026-07-28, Apache-2.0; built without default features, with `server`,
-`macros` and `transport-io`; it adds four crates, tokio being linked
+`macros` and `transport-io`; it added four crates then, tokio being linked
 already). Standard output carries only protocol messages.
 
 - **Principal & automatic identity.** Every tool call connects to the engine (starting it if

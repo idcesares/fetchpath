@@ -11,6 +11,12 @@
   (RUSTSEC-2026-0662) and curve25519-dalek to 5.1.0 (RUSTSEC-2026-0620). No
   Fetchpath use of the affected paths was found; P-521 SSH keys do not need
   replacing because of how Fetchpath used them.
+- Corrected the bundled libcurl and zlib versions in the third-party notices.
+
+### Changed
+
+- Updated Tauri to 2.13, the MCP library (rmcp) to 3.12.1 and other
+  dependencies.
 
 ## 0.5.0 (28 November 2026)
 

@@ -102,6 +102,13 @@ async function main() {
   const packages = parseLock(lockText);
   const sources = await registrySources();
 
+  // The preamble names the bundled C libraries by hand; hold it to the lockfile.
+  for (const [, name, version] of curated.preamble.join('\n').matchAll(/`([\w-]+-sys) (\d[^`]*)`/g)) {
+    if (!packages.some((pkg) => pkg.name === name && pkg.version === version)) {
+      throw new Error(`tools/licenses/curated.json cites ${name} ${version}, which is not in Cargo.lock.`);
+    }
+  }
+
   const workspaceLicense = licenseFromManifest(await readFile(path.join(root, 'Cargo.toml'), 'utf8'))
     ?? 'MIT OR Apache-2.0';
 

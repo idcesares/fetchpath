@@ -280,19 +280,19 @@ will warn, and that warning is correct.
 
 Fetchpath's own code is **MIT OR Apache-2.0** (`[workspace.package]` in the root `Cargo.toml`).
 `THIRD-PARTY-NOTICES.md` ships beside the executable. What is redistributed was determined from `Cargo.lock`, the
-`curl` features in `crates/fetchpath-core/Cargo.toml`, the `bundle.externalBin` entries in
+`curl` features in `crates/fetchpath-http/Cargo.toml`, the `bundle.externalBin` entries in
 `tauri.release.conf.json`, and strings read from the compiled binaries.
 
-**Statically linked**, via `curl = { features = ["static-curl", "http2"] }`:
+**Statically linked**, in `fetchpath.exe` via `curl` with `static-curl`, `http2` and `protocol-ftp`:
 
 | Library | Version | Evidence | License |
 | --- | --- | --- | --- |
-| libcurl | 8.21.0 | `curl-sys 0.4.90+curl-8.21.0` | curl license (MIT/X derivative) |
+| libcurl | 8.22.0 | `curl-sys 0.4.91+curl-8.22.0` | curl license (MIT/X derivative) |
 | nghttp2 | 1.68.1 | `libnghttp2-sys 0.1.13+1.68.1` | MIT |
-| zlib | inflate 1.3.2 | `libz-sys 1.1.29`; the binary contains `inflate 1.3.2 Copyright 1995-2026 Mark Adler` | zlib license |
+| zlib | inflate 1.4 | `libz-sys 1.1.33`; the binary contains `inflate 1.4 Copyright 1995-2026 Mark Adler` | zlib license |
 
-**TLS is Schannel**, provided by Windows and not redistributed. `fetchpath-browser-host.exe` (libcurl, no webview)
-contains 91 distinct `schannel:` diagnostic strings and no OpenSSL runtime symbols or version banner; `openssl-src`
+**libcurl's TLS is Schannel**, provided by Windows and not redistributed; other HTTPS uses `rustls`. `fetchpath.exe`
+contains libcurl's `schannel:` diagnostic strings and no OpenSSL version banner; `openssl-src`
 does not appear in `Cargo.lock`, and `openssl-sys`/`openssl-probe` are present only as platform-gated dependencies of
 `curl`.
 

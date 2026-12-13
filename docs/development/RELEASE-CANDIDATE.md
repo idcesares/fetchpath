@@ -51,8 +51,8 @@ vulnerabilities remain, both assessed earlier:
   - `curve25519-dalek 5.1.0`: RUSTSEC-2026-0620 needs a build with the AVX-512 backend, which no Fetchpath build enables.
 - `glib 0.18.5` unsoundness and `proc-macro-error` maintenance warnings are
   outside the Windows target. `chrono` is reported unmaintained (no fix).
-  No other warning remained at 0.5.0; on 12 December 2026 `serde 1.0.229` (with `serde_core` and `serde_derive`) and
-  `pin-project-lite 0.2.17` are also reported as yanked, with no advisory.
+  No other warning remained at 0.5.0. On 13 December 2026 only `ringbuf` and `chrono` remain: Tauri 2.13 dropped
+  `glib 0.18.5` and `proc-macro-error`.
 
 GitHub secret scanning, push protection, dependency alerts and pinned Actions remain active. These checks complement review and tests; they do not claim that the software has no vulnerabilities.
 
