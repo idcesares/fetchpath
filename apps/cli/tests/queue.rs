@@ -703,9 +703,17 @@ fn assert_secret_absent(dir: &std::path::Path, secret: &[u8]) {
             assert_secret_absent(&entry.path(), secret);
         } else if kind.is_file() && entry.file_name() != "instance.lock" {
             // Only the engine may open its exclusive ownership lock.
-            let bytes = std::fs::read(entry.path()).unwrap_or_else(|error| {
-                panic!("could not scan {}: {error}", entry.path().display())
-            });
+            // SQLite locks part of its files for the length of a write.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let bytes = loop {
+                match std::fs::read(entry.path()) {
+                    Ok(bytes) => break bytes,
+                    Err(error) if error.raw_os_error() == Some(33) && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(error) => panic!("could not scan {}: {error}", entry.path().display()),
+                }
+            };
             assert!(
                 !bytes.windows(secret.len()).any(|slice| slice == secret),
                 "plaintext credential in {}",
