@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
@@ -59,9 +59,9 @@ jobs:
       - name: Test the relay
         run: cargo test -p fetchpath-relay --features serve --locked
       - name: Test the engine, its Unix socket and the CLI (FP-133)
-        run: cargo test -p fetchpath-storage -p fetchpath-core -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --locked
+        run: cargo test -p fetchpath-storage -p fetchpath-core -p fetchpath-http -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --locked
       - name: Lint them on Linux
-        run: cargo clippy -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --all-targets --locked -- -D warnings
+        run: cargo clippy -p fetchpath-http -p fetchpath-protocol -p fetchpath-lan -p fetchpath-session -p fetchpath --all-targets --locked -- -D warnings
       - name: Build the relay
         run: cargo build --release -p fetchpath-relay --features serve --locked
       - name: Check the systemd unit

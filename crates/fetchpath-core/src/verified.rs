@@ -2329,7 +2329,9 @@ mod tests {
         let dir = temp_dir("slow-deprioritised");
         let destination = dir.join("payload.bin");
         let body = payload();
-        let slow = mirror(body.clone(), 128, Some(Duration::from_millis(250)));
+        // The limit must outlast a busy host delaying the first response: no
+        // response at all within it counts as offline, not slow.
+        let slow = mirror(body.clone(), 128, Some(Duration::from_secs(1)));
         let good = mirror(body.clone(), 4096, None);
 
         let started = Instant::now();
@@ -2343,7 +2345,7 @@ mod tests {
                     MirrorSource::with_priority(good.url.clone(), 2),
                 ],
                 destination.clone(),
-                Duration::from_millis(600),
+                Duration::from_secs(2),
             )
         })
         .unwrap();

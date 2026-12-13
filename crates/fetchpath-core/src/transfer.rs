@@ -2334,17 +2334,17 @@ mod tests {
         let dir = temp_dir("pause-v2-extents");
         let destination = dir.join("file.bin");
         let seg = segment();
+        let gap = seg / 2;
         let body = patterned(8 * seg);
         let served = body.clone();
         let server = range_server(move |req| {
             let mut answer = honest(&served, "\"v1\"", req);
-            if req.index == 0 {
-                // Keep lane 0 slower so lane 1 finishes out-of-order bytes ahead of prefix.
-                answer.chunk = 32 * 1024;
-                answer.pace = Duration::from_millis(8);
-            } else {
-                answer.chunk = 64 * 1024;
-                answer.pace = Duration::from_millis(1);
+            answer.chunk = 32 * 1024;
+            // Whichever range covers the gap stops before it until the pause,
+            // so later bytes always finish out of order however slow the host.
+            let start = req.range.map_or(0, |(start, _)| start);
+            if (start..start + answer.body.len()).contains(&gap) {
+                answer.hold_after = Some((gap - start) / answer.chunk * answer.chunk);
             }
             answer
         });
@@ -2353,7 +2353,12 @@ mod tests {
         first.cancel_cleanup = CancelCleanup::RetainStaging;
         let token = first.cancellation.clone();
         let worker = thread::spawn(move || download(first));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while token.received() < (3 * seg) as u64 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "bytes after the gap never arrived"
+            );
             thread::sleep(Duration::from_millis(5));
         }
         token.cancel();
@@ -2375,6 +2380,9 @@ mod tests {
         assert!(saved.retained_bytes() > saved.committed_len);
         assert!(store.validate_staging_state(&saved).unwrap().is_some());
 
+        server
+            .release
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let before_resume = server.requests().len();
         let resumed = download(checked(
             server.url.clone(),
