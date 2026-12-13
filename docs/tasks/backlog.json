@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-12-13",
   "tasks": [
     {
       "id": "FP-001",
@@ -5220,6 +5220,33 @@
       "evidence": [
         "docs/development/ENGINE-REDESIGN.md"
       ]
+    },
+    {
+      "id": "FP-167",
+      "title": "Port the installer fork to the Tauri 2.13 template",
+      "milestone": "M17",
+      "dependsOn": [
+        "FP-099"
+      ],
+      "status": "proposed",
+      "owner": "agent",
+      "priority": "P3",
+      "review": "strong",
+      "files": [
+        "apps/desktop/src-tauri/installer.nsi",
+        "apps/desktop/src-tauri/installer-hooks.nsh",
+        "apps/desktop/package.json",
+        "apps/desktop/pnpm-lock.yaml",
+        "tests/installer"
+      ],
+      "acceptanceIds": [
+        "A01",
+        "A12"
+      ],
+      "acceptance": "installer.nsi is re-merged onto the template of the current @tauri-apps/cli 2.13 or later, which splits it into included files and removes utils.nsh. Every FP-099 block, switch and page keeps its behavior, and the exact 2.12.4 CLI pin is removed.",
+      "verification": "The installer tests pass against the CLI in use, the NSIS installer builds, and the disposable-guest install, upgrade and uninstall checks pass.",
+      "evidence": [],
+      "note": "Proposed 13 December 2026. The CLI is pinned at 2.12.4 until then; the Tauri crates and API packages are already on 2.13."
     }
   ]
 }

@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,9 +19,11 @@ const config = JSON.parse(readFileSync(join(desktop, 'src-tauri/tauri.conf.json'
 function installedCli() {
   const store = join(desktop, 'node_modules/.pnpm');
   if (!existsSync(store)) return null;
-  const folder = readdirSync(store).find((name) => name.startsWith('@tauri-apps+cli-win32-x64-msvc@'));
-  if (!folder) return null;
-  const version = folder.split('@').pop();
+  const linked = join(desktop, 'node_modules/@tauri-apps/cli/package.json');
+  if (!existsSync(linked)) return null;
+  // The store keeps older versions after an upgrade; check the one in use.
+  const { version } = JSON.parse(readFileSync(linked, 'utf8'));
+  const folder = `@tauri-apps+cli-win32-x64-msvc@${version}`;
   const native = join(store, folder, 'node_modules/@tauri-apps/cli-win32-x64-msvc/cli.win32-x64-msvc.node');
   return existsSync(native) ? { version, native } : null;
 }
