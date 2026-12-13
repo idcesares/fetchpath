@@ -45,6 +45,6 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 ## Release & quality
 
 - [Local development quality](LOCAL-QUALITY.md) — FP-106–112, FP-136, FP-137, FP-139–141, FP-144: build reproducibility, fixtures, stabilization, cleanup.
-- [Release gate](RELEASE-CANDIDATE.md) — 0.5.0 readiness and local candidate (FP-159, FP-162), 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
+- [Release gate](RELEASE-CANDIDATE.md) — 0.5.1 release, 0.5.0 readiness and local candidate (FP-159, FP-162), 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
 - [Windows UX and packaging](WINDOWS-PACKAGING.md) — FP-017.
 - [First end-user test](FIELD-FEEDBACK.md) — FP-040 onward.

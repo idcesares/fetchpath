@@ -1,4 +1,15 @@
-# 0.5.0 release record (FP-159, FP-162)
+# Release record
+
+## 0.5.1
+
+**Published 13 December 2026** as [`v0.5.1`](https://github.com/idcesares/fetchpath/releases/tag/v0.5.1) from `f18a79e`, unsigned. Installer `Fetchpath_0.5.1_x64-setup.exe` (13.81 MiB), SHA-256 `6f2d7350f2e1f0b0c1a426b70088b88202f18fbaf6b5417ec1aeec5271e94bb1`; the downloaded asset is byte-identical to the tested build. Contents are in the [changelog](../../CHANGELOG.md).
+
+- **Checks at `f18a79e`:** CI passed on both jobs. Locally: fmt, strict workspace clippy, 967 Rust tests, 122 repository tests, notices, and `cargo audit` (only `ringbuf` and `chrono`, below). The desktop smoke passed on the release binaries, and the Chromium runtime test on Chrome 159.
+- **Windows Sandbox:** clean install, downloads, quiet component update and uninstall passed ([evidence](evidence/windows/sandbox-lifecycle.json)), and so did installing over the published 0.5.0.
+- **Owner decision (13 December 2026):** the browser extension includes cookies by default. The strong review's bounds on it are in [BROWSER-CAPTURE.md](BROWSER-CAPTURE.md#delivered-boundary).
+- **Not run:** the release was not installed on the owner's PC; no accessibility pass, no Firefox or Edge run, no live signed-in website, no installed downgrade. The limits of 0.5.0 below still hold except Hub Xet and cancel cleanup, which 0.5.1 delivers.
+
+## 0.5.0 (FP-159, FP-162)
 
 Assessed 28 November 2026 at `951a061` (FP-157 CLI and FP-158 desktop on top of FP-156), with the FP-160 Hub fixes at `f2f4cea`. **Published 29 November 2026** as `v0.5.0` from merge commit `e462cd1` after the owner checked the Engine 2.0 window and agent registration on this PC and accepted an unsigned build (no code-signing certificate exists). Installer `Fetchpath_0.5.0_x64-setup.exe`, SHA-256 `b30f1315b0c062563984ebfad7c2b77e0c74cf1d6095fa7e942ed743e54e97fd` (unsigned; the hash checks bytes, not the publisher); the downloaded asset matched `SHA256SUMS.txt`, and the same file is installed on this PC. The Sandbox clean install and `cargo audit` passed after the dependency updates below; CI passed at `72b8684`. Live Hub Xet (`FP-161`) was deferred from `0.5.0` and landed on `main` on 8 December 2026 ([ENGINE-REDESIGN.md](ENGINE-REDESIGN.md#fp-161-live-hub-xet-reconstruction-8-december-2026)). Older release gates (`0.4.0`, `0.4.1`) are archived at tag `v0.4.1` ([ARCHIVE.md](ARCHIVE.md)).
 
