@@ -61,9 +61,9 @@ public static class FetchpathUia
     private const uint SMTO_ABORTIFHUNG = 0x0002;
 
     // Keyboard input delivered straight to the renderer window. Chromium handles
-    // posted WM_KEYDOWN/WM_KEYUP for focus traversal and WM_CHAR for text, which
-    // works even when another process is holding the foreground and synthetic
-    // global input (keybd_event) would be swallowed.
+    // posted WM_KEYDOWN/WM_KEYUP for focus traversal and WM_CHAR for text without
+    // typing into another application. It silently drops them while the page has
+    // lost window focus, so check the result, or use Set-Field for text.
     //
     // A posted key goes through the application's message pump, so
     // TranslateMessage also synthesises the matching WM_CHAR. That is what makes

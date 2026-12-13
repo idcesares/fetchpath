@@ -15,8 +15,9 @@
 #   6. a damaged SQLite queue is read-only from startup and stays that way.
 #   7. a password-authenticated FTP download and credential cleanup after a rejected enqueue.
 #
-# Input goes to the renderer window by window messages (uia-common.ps1), not
-# global keystrokes, so it does not type into whatever else has focus.
+# Fields are set through UI Automation, which works whichever window is in
+# front. Posted keys are dropped while the window is inactive, so the one step
+# that needs them (the sign-in selector) repeats until the form reacts.
 
 [CmdletBinding()]
 param(
@@ -46,7 +47,13 @@ if (-not $outputDirectory.StartsWith($repositoryRoot, [System.StringComparison]:
     throw 'Refusing to use an output directory outside the repository.'
 }
 $dataDirectory = Join-Path $outputDirectory 'data'
-if (Test-Path -LiteralPath $outputDirectory) { Remove-Item -LiteralPath $outputDirectory -Recurse -Force }
+# WebView2 processes from a previous run hold their files for some seconds.
+Wait-ForCondition {
+    if (Test-Path -LiteralPath $outputDirectory) {
+        Remove-Item -LiteralPath $outputDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    -not (Test-Path -LiteralPath $outputDirectory)
+} 60 "the previous run to release $outputDirectory" | Out-Null
 [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
 # An unreadable inbox file, for the notice the engine reports about it.
 [System.IO.Directory]::CreateDirectory($dataDirectory) | Out-Null
@@ -110,18 +117,26 @@ function Start-FtpSmokeFixture {
 function Fill-FtpDownload($Root, $Process, $Fixture, [string] $Destination) {
     $widget = Get-RenderWidgetHandle $Process
     Set-Field $Root 'url' $Fixture.ftp_url
-    (Find-ById $Root 'url').SetFocus()
-    [FetchpathUia]::PostText($widget, 'x')
-    [FetchpathUia]::PostKey($widget, [byte] 0x08) # Let the form react to the new URL.
     Wait-ForCondition { Find-ById $Root 'compat-auth' } 5 'the FTP sign-in selector' | Out-Null
-    Set-ControlFocus $Root 'compat-auth' $Process | Out-Null
-    [FetchpathUia]::PostKey($widget, [byte] 0x24) # Home: Anonymous.
-    [FetchpathUia]::PostKey($widget, [byte] 0x28) # Down: Password.
-    Wait-ForCondition { Find-ById $Root 'compat-password' } 5 'the FTP password field' | Out-Null
+    # The closed list exposes no options to UI Automation, so it takes keys.
+    # Each try waits for its own result: a late Home would clear the password.
+    Wait-ForCondition {
+        Set-ControlFocus $Root 'compat-auth' $Process | Out-Null
+        [FetchpathUia]::PostKey($widget, [byte] 0x24) # Home: Anonymous.
+        [FetchpathUia]::PostKey($widget, [byte] 0x28) # Down: Password.
+        $deadline = [DateTime]::UtcNow.AddSeconds(2)
+        do {
+            if (Find-ById $Root 'compat-password') { return $true }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+    } 20 'the FTP password field' | Out-Null
     Set-Field $Root 'compat-user' $Fixture.username
-    Set-ControlFocus $Root 'compat-password' $Process | Out-Null
-    [FetchpathUia]::PostText($widget, $Fixture.password)
+    Set-Field $Root 'compat-password' $Fixture.password
     Set-Field $Root 'destination' $Destination
+    # The field reads back masked, so only its length can be checked.
+    Wait-ForCondition {
+        (Get-FieldValue $Root 'compat-password').Length -eq $Fixture.password.Length
+    } 5 'the whole FTP password to reach the form' | Out-Null
 }
 
 function Find-VisibleText($Root, [string] $Pattern) {
@@ -171,17 +186,13 @@ $checksumMatchPath = Join-Path $outputDirectory 'checksum-match.bin'
 try {
     $process = Start-Process -FilePath $ApplicationPath -PassThru
     $renderer = Get-RendererRoot $process
-    $renderWidget = Get-RenderWidgetHandle $process
 
     # 5. The recovery notice reaches the window without anyone asking for it.
     $inboxNotice = Wait-ForCondition { Find-VisibleText $renderer 'inbox-v1\.json\.corrupt-' } 15 'the damaged inbox notice'
 
-    # 1. The preview reacts to typing, so a character is typed and removed.
+    # 1. A batch preview.
     Set-Field $renderer 'url' "https://example.test/one.bin`nhttps://example.test/two.bin"
     Set-Field $renderer 'destination' (Join-Path $outputDirectory 'batch-one.bin')
-    (Find-ById $renderer 'url').SetFocus()
-    [FetchpathUia]::PostText($renderWidget, 'x')
-    [FetchpathUia]::PostKey($renderWidget, [byte] 0x08)  # Backspace
     $batchButtonLabel = $null
     $previewDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
@@ -215,10 +226,11 @@ try {
     $displayedHash = Wait-ForCondition { Find-VisibleText $renderer '^[a-f0-9]{64}$' } 10 'the observed SHA-256'
     if ($diskHash -ne $displayedHash.ToLowerInvariant()) { throw 'Displayed observed hash does not match the downloaded file.' }
 
-    # 3. Progress, then cancellation.
+    # 3. Progress, then cancellation. Two minutes of download, because UI
+    #    Automation calls can take seconds each on a busy computer.
     $cancelFixture = Start-SmokeFixture -Size (32 * 1024 * 1024)
     $fixtures.Add($cancelFixture)
-    Add-Download $renderer $process "$($cancelFixture.BaseUrl)/p/per-client-limit?rate=1048576" $cancelledPath
+    Add-Download $renderer $process "$($cancelFixture.BaseUrl)/p/per-client-limit?rate=262144" $cancelledPath
     $startedStatus = Wait-ForStatus $renderer @('Queued', 'Downloading', 'Needs attention') 15
     if ($startedStatus -eq 'Needs attention') { throw 'Slow download failed before progress.' }
     $received = $null
@@ -328,8 +340,7 @@ try {
         )
     )
     if (-not $downloadsTab) { throw 'The Downloads settings category is missing.' }
-    $downloadsTab.SetFocus()
-    [FetchpathUia]::PostKey((Get-RenderWidgetHandle $process), [byte] 0x0d)
+    $downloadsTab.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     Wait-ForCondition { Find-ById $renderer 'setting-concurrency' } 5 'the Downloads settings category' | Out-Null
     foreach ($id in @('setting-concurrency', 'setting-bandwidth', 'setting-per-host', 'setting-auto-retry', 'setting-choose-destination')) {
         $control = Find-ById $renderer $id

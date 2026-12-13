@@ -86,8 +86,9 @@ values are recorded in the observation files.
 The accessibility script delivers keystrokes straight to the `Chrome_RenderWidgetHostHWND` window and reads focus from
 the `HasKeyboardFocus` property of elements inside the renderer subtree. An automated run cannot rely on being the
 foreground session (`foregroundWindowClass` in the observation file), `keybd_event` only reaches the foreground
-window, and `AutomationElement.FocusedElement` reports the rest of the desktop; a message delivered by handle is
-unaffected. The delivery routes are not interchangeable:
+window, and `AutomationElement.FocusedElement` reports the rest of the desktop; a message delivered by handle does not
+need the foreground. The renderer does drop posted keys while its window is losing and regaining focus, so check their
+result; `ui-smoke.ps1` sets text through UI Automation instead. The delivery routes are not interchangeable:
 
 - **`Tab` is sent** (`SendMessage`, bounded by `SendMessageTimeout`), so `TranslateMessage` never synthesises a
   `WM_CHAR`. A *posted* `Tab` moves focus and then types a literal `WM_CHAR(0x09)` into the field it moved into; the
