@@ -147,7 +147,7 @@ installer**. Once the checksum matches, choose **More info → Run anyway**.
 Where **Smart App Control** is on, Windows blocks unsigned programs outright
 and the installer can't run; see the [user guide](docs/user/GUIDE.md#install).
 
-Coming from 0.4.x? The first start of 0.5.0 moves your queue into a new
+Coming from 0.4.x? The first start of 0.5.0 or later moves your queue into a new
 format that 0.4.x can't read. Keep a copy of the data folder if you may go
 back ([changelog](CHANGELOG.md)).
 
@@ -159,7 +159,7 @@ back ([changelog](CHANGELOG.md)).
 - The browser extension is added in developer mode for now. Firefox isn't
   supported yet.
 - Torrents have no pause, individual file selection or seeding after completion.
-- Hugging Face downloads use pinned HTTP; the Hub's live Xet format isn't read yet.
+- Hugging Face downloads work for public repositories only.
 - Always on starts after Windows sign-in; it is not a service. The web UI is
   reachable from this computer only.
 - The share relay hasn't yet been tested on a real VPS with a phone on mobile data.

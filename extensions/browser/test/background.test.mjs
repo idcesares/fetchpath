@@ -93,7 +93,7 @@ test("the popup's send names the page from its title", async () => {
   assert.equal(app.nativeRequests[0].request.suggested_filename, "Example Domain.html");
 });
 
-function automaticHarness({ hostAccepts = true, siteAllowed = true } = {}) {
+function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = [] } = {}) {
   const state = {};
   const nativeRequests = [];
   const calls = [];
@@ -108,7 +108,7 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true } = {}) {
       async request() { throw new Error("no user gesture on the automatic path"); },
       onAdded: noOpEvent,
     },
-    cookies: { async getAll() { return []; } },
+    cookies: { async getAll() { return cookies; } },
     runtime: {
       onInstalled: noOpEvent,
       onStartup: noOpEvent,
@@ -141,6 +141,7 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true } = {}) {
   return {
     nativeRequests,
     calls,
+    send: (message) => messageListener(message, {}),
     enable: () => messageListener({ type: "set_auto_capture", enabled: true }, {}),
     download: async (item) => { downloadListener(item); for (let i = 0; i < 20; i++) await settle(); },
     menu: async (info, tab) => { menuListener(info, tab); for (let i = 0; i < 20; i++) await settle(); },
@@ -450,4 +451,63 @@ test("popup send_link works without site permission, startup sweeps legacy pendi
   assert.equal(removedPermissions.length, 1);
   assert.deepEqual(Array.from(removedPermissions[0].permissions), ["downloads"]);
   assert.equal(removedPermissions[0].origins, undefined);
+});
+
+test("blocking a website stops what its pages send to other addresses", async () => {
+  const app = automaticHarness();
+  const page = { url: "https://example.test/gallery" };
+  const image = { menuItemId: "fetchpath-send-image", srcUrl: "https://cdn.example.test/a.png" };
+  await app.send({ type: "set_excluded", url: page.url, excluded: true });
+  await app.menu(image, page);
+  await app.enable();
+  for (const from of [
+    { url: "https://example.test/dl", finalUrl: "https://cdn.example.test/a.zip" },
+    { url: "https://cdn.example.test/a.zip", referrer: page.url },
+  ]) await app.download({ id: 9, state: "in_progress", ...from });
+  assert.equal(app.nativeRequests.length, 0);
+  assert.deepEqual(app.calls, []);
+
+  await app.send({ type: "set_excluded", url: page.url, excluded: false });
+  await app.menu(image, page);
+  assert.equal(app.nativeRequests.length, 1);
+});
+
+test("a page on another site cannot add cookies the browser would withhold", async () => {
+  const cookie = (name, sameSite) => ({
+    name, sameSite, value: "v", domain: "files.example.test", path: "/", secure: true, hostOnly: true,
+  });
+  const app = automaticHarness({
+    cookies: [cookie("strict", "strict"), cookie("lax", "lax"), cookie("unset", "unspecified"), cookie("none", "no_restriction")],
+  });
+  const url = "https://files.example.test/a.png";
+  const names = async (info, page) => {
+    await app.menu(info, { url: page });
+    return Array.from(app.nativeRequests.at(-1).cookies, (entry) => entry.name);
+  };
+  const image = { menuItemId: "fetchpath-send-image", srcUrl: url };
+  const video = { menuItemId: "fetchpath-send-media", srcUrl: url };
+  const link = { menuItemId: "fetchpath-send-link", linkUrl: url };
+  const all = ["strict", "lax", "unset", "none"];
+  assert.deepEqual(await names(image, "https://other.test/"), ["none"]);
+  assert.deepEqual(await names(video, "https://other.test/"), ["none"]);
+  assert.deepEqual(await names(image, "https://notfiles.example.test/"), ["none"]);
+  assert.deepEqual(await names(link, "https://other.test/"), ["lax", "unset", "none"]);
+  assert.deepEqual(await names(image, "https://files.example.test/page"), all);
+  assert.deepEqual(await names(image, "https://example.test/page"), all);
+  assert.deepEqual(await names(image, "http://files.example.test/page"), ["none"]);
+  assert.deepEqual(await names(link, "https://files.example.test/page"), all);
+  const ad = { frameUrl: "https://other.test/ad" };
+  assert.deepEqual(await names({ ...image, ...ad }, "https://files.example.test/page"), ["none"]);
+  assert.deepEqual(await names({ ...link, ...ad }, "https://files.example.test/page"), ["lax", "unset", "none"]);
+});
+
+test("sending the page from inside a frame sends the page, and private windows are off limits", async () => {
+  const app = automaticHarness();
+  const page = { url: "https://example.test/article", title: "Article" };
+  await app.menu({ menuItemId: "fetchpath-send-page", frameUrl: "https://ads.test/frame" }, page);
+  assert.equal(app.nativeRequests[0].url, page.url);
+  for (const name of ["chromium", "firefox"]) {
+    const manifest = JSON.parse(readFileSync(new URL(`../manifest.${name}.json`, import.meta.url), "utf8"));
+    assert.equal(manifest.incognito, "not_allowed");
+  }
 });

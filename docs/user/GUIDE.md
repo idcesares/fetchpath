@@ -51,7 +51,7 @@ option, sets the terms for using Fetchpath.
 
 1. From the [Fetchpath release page](https://github.com/idcesares/fetchpath/releases/latest),
    download two files: the installer, `Fetchpath_<version>_x64-setup.exe`
-   (for example `Fetchpath_0.5.0_x64-setup.exe`), and `SHA256SUMS.txt`.
+   (for example `Fetchpath_0.5.1_x64-setup.exe`), and `SHA256SUMS.txt`.
 2. *Recommended:* check the installer arrived intact. In File Explorer, open
    the folder you saved them to, click the address bar, type `powershell` and
    press <kbd>Enter</kbd>. Then run:
@@ -88,7 +88,7 @@ option, sets the terms for using Fetchpath.
 history, settings and the components you chose are kept. If downloads are
 running, the installer stops Fetchpath first; each download keeps what it has
 received and carries on from there the next time Fetchpath starts.
-Going from 0.4.x to 0.5.0, the first start moves the queue into a format
+Going from 0.4.x to 0.5.0 or later, the first start moves the queue into a format
 0.4.x can't read; copy `%APPDATA%\app.fetchpath.desktop` first if you may
 go back.
 
@@ -415,23 +415,25 @@ extension reads, sends to the local app, and keeps on your computer.
 - **Click the Fetchpath button** in the toolbar. It shows whether Fetchpath is
   connected, and **Send this page to Fetchpath** sends the page you're on,
   which is how you save a video from its page.
-- **Right-click** a link and choose **Send link to Fetchpath**, a video and
-  choose **Send this video to Fetchpath**, or an empty part of a page and
-  choose **Send this page to Fetchpath**.
+- **Right-click** a link and choose **Send link to Fetchpath**, an image and
+  choose **Send image to Fetchpath**, a video and choose **Send this video to
+  Fetchpath**, or an empty part of a page and choose **Send this page to
+  Fetchpath**.
 - Fetchpath opens (or comes to the front) with what you sent. A file starts
   downloading; a video page opens **Add download** with a quality chosen, so
   you only need to confirm.
 - A file you send starts downloading even if the window can't open. A video
   page waits, however long, until you next open Fetchpath.
 
-Sending a link, page, or video does not ask for site permission and does not
-share your cookies by default. For a file download that requires you to be
-signed in on that website, open the Fetchpath toolbar popup and turn on
-**Share sign-in cookies** for that site. (Video pages are handed over without
-your sign-in.)
+What you send includes your browser's cookies for that address, so files that
+need you to be signed in can download. The cookies go to Fetchpath on this
+computer and then only to the website they belong to. To block Fetchpath on a
+website, open the toolbar popup there and turn off **Allow Fetchpath on** that
+website. The extension does not run in private windows. (Video pages are handed over without your sign-in.) See
+[extension privacy](BROWSER-PRIVACY.md).
 
 **Automatic mode.** In the toolbar popup, turn on **Send downloads to Fetchpath
-automatically** and allow the permissions the browser asks for. From then on,
+automatically** and allow the download permission the browser asks for. From then on,
 downloads you start in the browser go to Fetchpath instead. If the native host
 refuses a handoff, the extension tries to restart the browser download. It's
 off until you turn it on.

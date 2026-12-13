@@ -29,7 +29,8 @@ Set-StrictMode -Version Latest
 
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
 if (-not $InstallerPath) {
-    $InstallerPath = Join-Path $repositoryRoot 'target\release\bundle\nsis\Fetchpath_0.4.1_x64-setup.exe'
+    $version = (Get-Content (Join-Path $repositoryRoot 'apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+    $InstallerPath = Join-Path $repositoryRoot "target\release\bundle\nsis\Fetchpath_${version}_x64-setup.exe"
 }
 if (-not $OutputPath) {
     $OutputPath = Join-Path $repositoryRoot 'docs\development\evidence\windows\sandbox-lifecycle.json'

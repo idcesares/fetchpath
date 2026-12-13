@@ -106,8 +106,9 @@ async function main() {
   await mkdir(extensionDir, { recursive: true });
   await mkdir(profileDir, { recursive: true });
   await mkdir(appDataDir, { recursive: true });
-  for (const filename of ["background.js", "policy.js"]) {
-    await cp(path.join(sourceDir, filename), path.join(extensionDir, filename));
+  // Chrome refuses the whole extension when a file its manifest names is missing.
+  for (const filename of ["background.js", "policy.js", "popup.html", "popup.css", "popup.js", "icons"]) {
+    await cp(path.join(sourceDir, filename), path.join(extensionDir, filename), { recursive: true });
   }
   await mkdir(path.join(extensionDir, "test", "runtime"), { recursive: true });
   await cp(path.join(sourceDir, "test", "runtime", "probe.html"), path.join(extensionDir, "test", "runtime", "probe.html"));
@@ -127,7 +128,6 @@ async function main() {
     "--no-default-browser-check",
     "--disable-background-networking",
     "--disable-component-update",
-    extensionUrl,
   ], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, FETCHPATH_APP_DATA_DIR: appDataDir },
@@ -149,6 +149,8 @@ async function main() {
     await waitFor("cookie fixture", async () => (await targets()).find((target) => target.id === cookieTarget.targetId && target.url.includes("set-cookie")));
     await delay(300);
 
+    await waitFor("extension worker", async () => (await targets()).find((target) => target.url === `chrome-extension://${EXTENSION_ID}/background.js`));
+    await browserClient.send("Target.createTarget", { url: extensionUrl });
     const probeTarget = await waitFor("extension page", async () => (await targets()).find((target) => target.url === extensionUrl));
     probeClient = await CdpClient.connect(probeTarget.webSocketDebuggerUrl);
     await probeClient.send("Runtime.enable");

@@ -1,6 +1,41 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (13 December 2026)
+
+### Added
+
+- Public Hugging Face files you add yourself can use the Hub's own Xet storage,
+  fetching parts in parallel and checking them with SHA-256. Agent and browser
+  downloads still use pinned HTTP.
+- The browser extension can send images (**Send image to Fetchpath**), and
+  shows its version in the popup.
+- **Add download** checks a pasted link by itself and shows the file's type,
+  size and the name the server gives it.
+- The engine and command line run on Linux x64 when built from source. There
+  is no Linux package yet, and creating share links stays Windows-only.
+
+### Changed
+
+- **Browser extension: cookies are now included by default.** What you send to
+  Fetchpath includes the cookies your browser has for that address, including
+  sign-in cookies, so signed-in downloads work. Before, this was off until you
+  turned it on for a site. The extension has access to all websites once
+  loaded. To block Fetchpath on a website, turn off **Allow
+  Fetchpath on** that website in the popup. See the
+  [extension privacy page](docs/user/BROWSER-PRIVACY.md).
+- The extension no longer runs in private windows.
+- Blocking a website now also covers what you send from its pages.
+  **Exclude this site** and **Allow this site** moved from the right-click menu
+  to that popup switch.
+- Updated Tauri to 2.13, the MCP library (rmcp) to 3.12.1 and other
+  dependencies.
+
+### Fixed
+
+- Large downloads over HTTP/2 are faster again on fast, distant connections;
+  0.5.0 had slowed them down.
+- Cancelling a download now removes its hidden partial files. Pausing keeps
+  them, so it can still resume.
 
 ### Security
 
@@ -13,10 +48,11 @@
   replacing because of how Fetchpath used them.
 - Corrected the bundled libcurl and zlib versions in the third-party notices.
 
-### Changed
+### Upgrade notes
 
-- Updated Tauri to 2.13, the MCP library (rmcp) to 3.12.1 and other
-  dependencies.
+- After updating, reload the extension on your browser's extensions page so it
+  picks up the new version. From then on it includes your cookies by default, as
+  described above.
 
 ## 0.5.0 (28 November 2026)
 

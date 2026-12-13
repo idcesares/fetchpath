@@ -192,6 +192,23 @@
     return valid.map((entry) => entry.cookie);
   }
 
+  // A page chooses the addresses of its links, images and videos, so a send
+  // from another site carries only the cookies the browser itself would attach:
+  // no Strict cookie for a link, and only SameSite=None for embedded content.
+  // Without a public suffix list, only the same host or a subdomain of the page
+  // counts as the same site; siblings are treated as another site.
+  function filterCookiesForPage(cookies, url, pageUrl, embedded) {
+    const page = parseHttpUrl(pageUrl ?? "");
+    const sameSite =
+      page !== null &&
+      page.protocol === url.protocol &&
+      (url.hostname === page.hostname || url.hostname.endsWith(`.${page.hostname}`));
+    if (sameSite) return cookies;
+    return cookies.filter((cookie) =>
+      embedded ? cookie.sameSite === "no_restriction" : cookie.sameSite !== "strict",
+    );
+  }
+
   root.FetchpathPolicy = {
     parseHttpUrl,
     normalizeOrigin,
@@ -201,5 +218,6 @@
     suggestedFilename,
     pageFilename,
     filterCookiesForUrl,
+    filterCookiesForPage,
   };
 })(globalThis);

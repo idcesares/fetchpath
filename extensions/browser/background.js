@@ -59,8 +59,9 @@ function originPattern(url) {
 }
 
 /**
- * Checks whether the person has already granted cookie access for this site.
- * Never prompts: manual sends work immediately without cookies, and automatic
+ * Checks whether the extension has cookie access for this site.
+ * Access is granted at install but the browser can withhold it. Never prompts:
+ * manual sends then work immediately without cookies, and automatic
  * capture leaves ungranted sites to the browser.
  */
 async function hasOriginPermission(url) {
@@ -102,10 +103,15 @@ async function probe() {
   }
 }
 
+/** A blocked site blocks both what is sent from its pages and its own addresses. */
+function anyExcluded(urls, state) {
+  return urls.some((url) => policy.parseHttpUrl(url ?? "") && policy.isExcluded(url, state.excludedOrigins));
+}
+
 async function sendLink(
   rawUrl,
   tab,
-  { pageTitle, suggestedFilename, requireSitePermission = false, captureId } = {},
+  { pageTitle, suggestedFilename, requireSitePermission = false, captureId, chosenBy, chosenIn } = {},
 ) {
   const url = policy.parseHttpUrl(rawUrl);
   const state = await readState();
@@ -114,7 +120,7 @@ async function sendLink(
     await setBadge("!", "#a33a2b");
     return { accepted: false, fallback: true, reason: "unsupported_scheme" };
   }
-  if (policy.isExcluded(rawUrl, state.excludedOrigins)) {
+  if (anyExcluded([rawUrl, tab?.url, chosenIn], state)) {
     await recordEvent({ accepted: false, reason: "site_excluded", redactedUrl: policy.redactUrl(rawUrl) });
     await setBadge("—", "#6b7280");
     return { accepted: false, fallback: true, reason: "site_excluded" };
@@ -136,6 +142,9 @@ async function sendLink(
     }
     const rawCookies = await browserApi.cookies.getAll(cookieQuery).catch(() => []);
     cookies = policy.filterCookiesForUrl(rawCookies, url);
+    if (chosenBy) {
+      cookies = policy.filterCookiesForPage(cookies, url, chosenIn, chosenBy === "embedded");
+    }
   }
   const filename =
     typeof suggestedFilename === "string" && suggestedFilename.trim()
@@ -205,7 +214,7 @@ async function sendLink(
 
 /* Automatic capture --------------------------------------------------------
    Off until the person turns it on in the popup, which also grants the
-   downloads permission and access to all sites. When on, a download the
+   downloads permission. When on, a download the
    browser starts is cancelled and handed to Fetchpath; if Fetchpath cannot take
    it, the browser download is started again, so nothing is ever lost. */
 
@@ -286,7 +295,7 @@ async function onDownloadCreated(item) {
   if (!url || item.state !== "in_progress") return;
   const candidates = [item.url, item.finalUrl].filter(Boolean);
   if (await consumeHandingBack(candidates)) return;
-  if (policy.isExcluded(rawUrl, state.excludedOrigins)) return;
+  if (anyExcluded([...candidates, item.referrer], state)) return;
   // Without cookie access Fetchpath could fail where the browser would not.
   if (!(await hasOriginPermission(url))) return;
 
@@ -346,7 +355,7 @@ function createMenus() {
       ignoreLastError,
     );
     browserApi.contextMenus.create(
-      { id: MENU_SEND_PAGE, title: "Send this page to Fetchpath", contexts: ["page", "frame", "selection"] },
+      { id: MENU_SEND_PAGE, title: "Send this page to Fetchpath", contexts: ["page", "selection"] },
       ignoreLastError,
     );
   };
@@ -410,22 +419,20 @@ void sweepStalePending().catch(() => {});
 void watchDownloads();
 
 browserApi.contextMenus.onClicked.addListener((info, tab) => {
+  // Inside a frame, the frame chose the address, not the page around it.
+  const chosenIn = info.frameUrl || tab?.url;
   if (info.menuItemId === MENU_SEND_LINK && info.linkUrl) {
-    void sendLink(info.linkUrl, tab).catch(() => {});
-  } else if (info.menuItemId === MENU_SEND_IMAGE) {
-    const source = policy.parseHttpUrl(info.srcUrl ?? "") ? info.srcUrl : tab?.url;
-    if (source) void sendLink(source, tab).catch(() => {});
-  } else if (info.menuItemId === MENU_SEND_MEDIA) {
+    void sendLink(info.linkUrl, tab, { chosenBy: "link", chosenIn }).catch(() => {});
+  } else if (info.menuItemId === MENU_SEND_IMAGE || info.menuItemId === MENU_SEND_MEDIA) {
     // A video element's source is often a blob: stream the page builds; the
     // page itself is what Fetchpath's media engine understands.
-    const source = policy.parseHttpUrl(info.srcUrl ?? "") ? info.srcUrl : tab?.url;
-    if (source) void sendLink(source, tab).catch(() => {});
-  } else if (info.menuItemId === MENU_SEND_PAGE) {
-    const source = policy.parseHttpUrl(info.frameUrl ?? "") ? info.frameUrl : tab?.url;
-    if (source) {
-      const isFrame = source !== tab?.url;
-      void sendLink(source, tab, isFrame ? {} : { pageTitle: tab?.title ?? "" }).catch(() => {});
+    if (policy.parseHttpUrl(info.srcUrl ?? "")) {
+      void sendLink(info.srcUrl, tab, { chosenBy: "embedded", chosenIn }).catch(() => {});
+    } else if (tab?.url) {
+      void sendLink(tab.url, tab).catch(() => {});
     }
+  } else if (info.menuItemId === MENU_SEND_PAGE && tab?.url) {
+    void sendLink(tab.url, tab, { pageTitle: tab.title ?? "" }).catch(() => {});
   }
 });
 
