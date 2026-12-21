@@ -5270,7 +5270,7 @@
       ],
       "acceptanceIds": ["A07", "A08"],
       "acceptance": "Copy a publication link, distinguish loaded carousel images and direct videos from page-only streams, and send chosen items with existing site, cookie and redaction boundaries. Offer intentional image and video paths for pasted social links.",
-      "verification": "Extension and native-host tests, 4 image and 19 media tests, Chromium fixtures, independent review and bounded recheck. Live Chrome layout inspection and a local Windows installation verified separate downloads of slides 1 and 3 of a mixed Instagram post and no video substitution on slide 2. Signed-in toolbar and Firefox remain unverified.",
+      "verification": "Extension and native-host tests, 4 image and 19 media tests, Chromium fixtures, independent review and bounded recheck. Signed-in Chrome sent photos from slides 2 and 4 and a video from slide 3 of a mixed Instagram post. All decoded. YouTube verification, image suffixes and Firefox limitations are recorded in BROWSER-CAPTURE.md.",
       "evidence": [
         "docs/development/BROWSER-CAPTURE.md",
         "extensions/browser/test/background.test.mjs",

@@ -38,7 +38,7 @@ synthetic clicks, unrelated articles, caption backlinks and Facebook IDs
 with a simulated native reply. A separate composer
 fixture simulated Tauri replies, including a late image result after a mode change.
 In signed-in Chrome, two NASA carousels exposed a standalone layout without
-an article. A GoPro carousel had video on slides 1 and 3, with a PNG between
+an article. A GoPro carousel had video on slides 1 and 3, with a photo between
 them. The original engine failed on that post. The locally installed build
 downloaded slides 1 and 3 from public links in isolated queues. Both MP4s
 had audio and 1080 × 1440 video, lasting 3.946 and 3.087 seconds respectively.
@@ -48,7 +48,24 @@ resolver found no matching metadata for slide 2 and returned no substitute.
 On a separate GoPro photo carousel it retrieved a 640 × 640 JPEG preview
 through Fetchpath HTTP. An isolated Chromium fixture also checked the
 standalone layout and poster exclusion.
-The toolbar in the signed-in profile and Firefox remain unverified.
+
+In signed-in Chrome the unpacked extension initially failed to read the post.
+Reloading the extension cleared the error. With temporary error labels in
+place, **Send selected** on slide 2 and **Pick on page** on slide 4 each
+produced a different 1080 × 1440 JPEG. Both URLs ended in `.png`, which
+the saved names retained. **Review post in Fetchpath** preserved slide 3.
+The 1440p download matched the independently downloaded MP4 byte for byte.
+All three files decoded. The restored build listed two loaded photos on a
+second carousel. Firefox remains unverified.
+
+Separate public link tests produced decodable MP4s with audio on X, Facebook
+and TikTok. YouTube played in signed-in Chrome but asked the standalone
+helper for bot verification with both yt-dlp 2026.08.19 and 2026.12.12.
+`crates/fetchpath-session/src/reconcile.rs` sends the URL to media review
+without passing browser credentials to the helper. A browser-wide cookie
+export would include [unrelated sites](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
+No such export was attempted.
+
 Unmatched markup, unloaded slides, expiring addresses and sign-in-only streams
 remain limitations. [Extractor coverage varies](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
 
