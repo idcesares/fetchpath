@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.5.2
+## 0.5.2 (21 December 2026)
 
 ### Maintenance
 
 - Updated the HTTP, TLS and MCP libraries used by the engine and command line,
   refreshed third-party notices and updated Vite for the desktop and web builds.
-- Made the approval test for a replacement link independent of network timing.
+- Stabilized the approval and HTTP scheduler tests and updated the FTPS test
+  server for the new TLS library.
 
 ## 0.5.1 (13 December 2026)
 

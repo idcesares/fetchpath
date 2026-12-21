@@ -7,6 +7,12 @@ The installer uses Tauri CLI 2.12.4 pending the template port in FP-167.
 TypeScript 7 and the librqbit 9.1 family are separate upgrades.
 The approval regression schedules the original job so connection retries cannot
 race cancellation. It requires fresh approval after the agent replaces the URL.
+The scheduler fixture keeps the origin constrained through the two-second probe
+grace period. The FTPS fixture now selects its existing TLS provider explicitly.
+
+The unsigned installer built at `6c937d5` passed the Windows Sandbox clean
+install, download, component update and uninstall checks. Its SHA-256 is
+`9c41fd91588a04d8ff15fb97336942619a08625f857d004692bc7223f6ec6e58`.
 
 ## 0.5.1
 

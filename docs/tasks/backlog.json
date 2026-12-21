@@ -5267,6 +5267,7 @@
         "extensions/browser/manifest.firefox.json",
         "crates/fetchpath-session/tests/policy.rs",
         "crates/fetchpath-session/tests/compatibility.rs",
+        "crates/fetchpath-http/tests/scheduler.rs",
         "CHANGELOG.md",
         "PROJECT.md",
         "docs/development/RELEASE-CANDIDATE.md",
