@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-21",
   "tasks": [
     {
       "id": "FP-001",
@@ -5247,6 +5247,39 @@
       "verification": "The installer tests pass against the CLI in use, the NSIS installer builds, and the disposable-guest install, upgrade and uninstall checks pass.",
       "evidence": [],
       "note": "Proposed 13 December 2026. The CLI is pinned at 2.12.4 until then; the Tauri crates and API packages are already on 2.13."
+    },
+    {
+      "id": "FP-168",
+      "title": "Prepare the 0.5.2 dependency maintenance release and repair CI",
+      "milestone": "M23",
+      "dependsOn": [
+        "FP-162"
+      ],
+      "status": "in_progress",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "standard",
+      "files": [
+        "Cargo.lock",
+        "apps/cli/Cargo.toml",
+        "apps/desktop",
+        "extensions/browser/manifest.chromium.json",
+        "extensions/browser/manifest.firefox.json",
+        "crates/fetchpath-session/tests/policy.rs",
+        "crates/fetchpath-session/tests/compatibility.rs",
+        "crates/fetchpath-http/tests/scheduler.rs",
+        "CHANGELOG.md",
+        "PROJECT.md",
+        "docs/development/RELEASE-CANDIDATE.md",
+        "docs/tasks/backlog.json"
+      ],
+      "acceptanceIds": [
+        "A09",
+        "A12"
+      ],
+      "acceptance": "Update compatible dependencies, keep TypeScript 6, librqbit 9.0.1 and the FP-167 CLI pin, verify the 0.5.2 installer and resolve stale update PRs.",
+      "verification": "Locked builds and tests, notices, Windows and Linux CI, and installer validation.",
+      "evidence": []
     }
   ]
 }

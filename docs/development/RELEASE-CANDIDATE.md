@@ -1,5 +1,19 @@
 # Release record
 
+## 0.5.2 (FP-168)
+
+Maintenance release for the engine, command line, desktop and browser manifests.
+The installer uses Tauri CLI 2.12.4 pending the template port in FP-167.
+TypeScript 7 and the librqbit 9.1 family are separate upgrades.
+The approval regression schedules the original job so connection retries cannot
+race cancellation. It requires fresh approval after the agent replaces the URL.
+The scheduler fixture keeps the origin constrained through the two-second probe
+grace period. The FTPS fixture now selects its existing TLS provider explicitly.
+
+The unsigned installer built at `6c937d5` passed the Windows Sandbox clean
+install, download, component update and uninstall checks. Its SHA-256 is
+`9c41fd91588a04d8ff15fb97336942619a08625f857d004692bc7223f6ec6e58`.
+
 ## 0.5.1
 
 **Published 13 December 2026** as [`v0.5.1`](https://github.com/idcesares/fetchpath/releases/tag/v0.5.1) from `f18a79e`, unsigned. Installer `Fetchpath_0.5.1_x64-setup.exe` (13.81 MiB), SHA-256 `6f2d7350f2e1f0b0c1a426b70088b88202f18fbaf6b5417ec1aeec5271e94bb1`; the downloaded asset is byte-identical to the tested build. Contents are in the [changelog](../../CHANGELOG.md).
