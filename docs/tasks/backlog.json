@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-21",
   "tasks": [
     {
       "id": "FP-001",
@@ -5277,6 +5277,31 @@
         "extensions/browser/test/policy.test.mjs",
         "adapters/media/src/lib.rs",
         "crates/fetchpath-core/src/page_image.rs"
+      ]
+    },
+    {
+      "id": "FP-170",
+      "title": "Choose a browser session for a post and correct Instagram photo suffixes",
+      "milestone": "M3",
+      "dependsOn": ["FP-169"],
+      "status": "blocked",
+      "blockedReason": "Windows locked before the extension could be reloaded. Reload Fetchpath on the unlocked desktop, check the YouTube toolbar action and verify new direct Instagram captures against the saved bytes.",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "extensions/browser",
+        "docs/user/BROWSER-PRIVACY.md",
+        "docs/user/GUIDE.md",
+        "docs/development/BROWSER-CAPTURE.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Keep session use optional and bound to the selected post. Test YouTube with Chrome. Save supported Instagram photos with an extension consistent with the image bytes.",
+      "verification": "29 extension tests and isolated Chromium checks passed. Actual Instagram photo responses replayed with correct JPG suggestions and verified decoded copies. Signed-in Chrome downloaded a video to YouTube's offline library directly. Live updated toolbar verification pending.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/policy.test.mjs"
       ]
     }
   ]

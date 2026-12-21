@@ -2,7 +2,7 @@
 
 Verified 21 September 2026 for FP-013 and acceptance criteria A07/A08.
 
-## Social publications (FP-169, 21 December 2026)
+## Social publications (FP-169 and FP-170, 21 December 2026)
 
 The toolbar recognizes individual Instagram, Facebook, X, TikTok and YouTube
 links. It matches a permalink on the article timestamp or media. On standalone
@@ -65,6 +65,34 @@ helper for bot verification with both yt-dlp 2026.08.19 and 2026.12.12.
 without passing browser credentials to the helper. A browser-wide cookie
 export would include [unrelated sites](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
 No such export was attempted.
+
+FP-170 makes cookies opt-in for popup selections and picks. A retry in the
+same popup keeps the capture ID and requires the same mode, with a fresh
+check for a signed-in retry. The existing encrypted native retry policy for
+direct files is unchanged. The extension skips cookies for social page review.
+On a YouTube watch page it can instead open the selected video's own offline
+action. The shared overflow menu has no reliable owner, so the user chooses
+Download there. The [offline copy](https://support.google.com/youtube/answer/11977233?hl=en)
+stays in YouTube. Signed-in Chrome showed Downloaded and Remove from downloads
+after using the site's menu. This does not authenticate the media helper.
+
+Before an explicit Instagram image capture, the extension requests bytes
+0–15 without cookies, redirects or referrer and checks the signature. It
+accepts a full response or a partial response starting at zero and stops
+reading after the header. This is a best-effort filename suggestion. Failed
+probes keep the original name, and the native request can receive a different
+representation. This check does not validate a completed download.
+
+All 29 extension tests passed, covering opt-in, origin and tab checks,
+nonzero ranges, recognized signatures and unknown data. Isolated Chromium
+exercised a lost acknowledgement, concurrent popup refresh and fresh consent,
+the direct YouTube button, changed video, dialog and shared menu cases, plus
+mixed photo and video sends. Replaying the two previously downloaded GoPro
+images at PNG addresses through the extension produced two JPG suggestions
+at a simulated native host. The range requests carried no cookies or referrer.
+Both byte-identical corrected copies decoded as 1080 × 1440 JPEGs. The live
+YouTube test used the site's own menu. Testing the updated toolbar in the
+signed-in profile still requires an extension reload on an unlocked desktop.
 
 Unmatched markup, unloaded slides, expiring addresses and sign-in-only streams
 remain limitations. [Extractor coverage varies](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).

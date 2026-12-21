@@ -16,11 +16,22 @@ Windows computer.
   without reading it. **Pick on page** listens for one click for up to 15
   seconds and intercepts a matching click to send that item. Escape cancels.
   There is no continuous page scanner or automatic carousel navigation.
-- When you send a link, image, page, or video, the extension reads the selected
+- **Send selected** and **Pick on page** omit cookies unless you check
+  **Use browser session** for that send or pick. This choice resets after
+  use. It applies only to cookies allowed for the selected file addresses.
+  The native host's encrypted retry storage described below still applies.
+  On an explicit Instagram photo send the extension also requests the first
+  16 bytes from the media host to check the filename extension. That request
+  omits cookies and referrer and refuses redirects.
+- On a YouTube watch page, **Use browser session** opens YouTube's own
+  download action or the video's More menu. YouTube handles offline viewing.
+  This action sends no address or credentials to the native host. Reviewing a
+  recognized social post in Fetchpath sends its address without cookies.
+- When you send a link, image, page, or video to Fetchpath, the extension reads the selected
   HTTP or HTTPS address and a referring page on the same site when available,
   and sends them straight to the Fetchpath native host on this computer.
-  **Since version 0.5.1 it also includes the cookies your browser has for that
-  address, including sign-in cookies, by default.** Fetchpath uses them to
+  **Ordinary page, right-click and automatic file sends include applicable
+  cookies, including sign-in cookies, by default.** Fetchpath uses them to
   download files that need you to be signed in. When the page you are
   on belongs to another site, cookies limited to their own site (`SameSite`) are
   left out. A neighbouring address, such as `media.example.com` on a

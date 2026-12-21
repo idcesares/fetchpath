@@ -123,6 +123,20 @@
     return name;
   }
 
+  // Some Instagram photo URLs end in .png even when the CDN returns a JPEG.
+  // Only substitute known image suffixes, never arbitrary server-provided text.
+  function photoFilename(name, bytes) {
+    const ascii = (offset, text) => [...text].every((ch, i) => bytes[offset + i] === ch.charCodeAt(0));
+    let type;
+    if (ascii(0, "\xff\xd8\xff")) type = "jpg";
+    else if (ascii(0, "\x89PNG\r\n\x1a\n")) type = "png";
+    else if (ascii(0, "RIFF") && ascii(8, "WEBP")) type = "webp";
+    else if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) type = "gif";
+    else if (ascii(4, "ftypavif") || ascii(4, "ftypavis")) type = "avif";
+    if (!type || (type === "jpg" && /\.jpe?g$/i.test(name))) return name;
+    return sanitizeFilename(name.replace(/\.(?:jpe?g|png|gif|webp|avif)$/i, "." + type), name);
+  }
+
   function cleanPiece(text, maxChars) {
     const cleaned = String(text ?? "").replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim();
     return Array.from(cleaned).slice(0, maxChars).join("").replace(/^[. ]+|[. ]+$/g, "");
@@ -277,6 +291,7 @@
     redactUrl,
     sanitizeFilename,
     suggestedFilename,
+    photoFilename,
     pageFilename,
     filterCookiesForUrl,
     filterCookiesForPage,

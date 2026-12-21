@@ -434,7 +434,10 @@ extension reads, sends to the local app, and keeps on your computer.
 2. Check the loaded photos and videos you want and choose **Send selected**.
    To send one directly, choose **Pick on page** and click the image or video
    within 15 seconds. Escape cancels. Your ordinary clicks stay unchanged
-   outside this mode.
+   outside this mode. These two actions omit cookies by default. If a file
+   needs sign-in, check **Use browser session** before the next send or pick.
+   Only cookies allowed for the file address can be used. Check the queue
+   before retrying a timeout and use the same setting for that retry.
 3. The list includes up to 20 matching files. Item numbers follow page order.
    Slide numbers appear when the site supplies them. Advance a carousel and
    reopen the popup to load more. If the site hides the file or Fetchpath
@@ -448,12 +451,21 @@ extension reads, sends to the local app, and keeps on your computer.
    audio qualities. **Use public preview image** asks for the page's advertised
    image, which can be a cover or thumbnail. A pasted link alone cannot show
    all the slides available in a signed-in tab.
+6. To watch offline in YouTube, open the video on `www.youtube.com/watch`,
+   check **Use browser session** and choose **Open YouTube download options**.
+   If the video menu opens, choose **Download**. YouTube may require Premium.
+   This stays in [YouTube's offline library](https://support.google.com/youtube/answer/11977233?hl=en).
+   Fetchpath's video helper remains signed out.
+
+For Instagram photos the extension checks the image signature before sending
+the file. For example, a JPEG served at a `.png` address gets a `.jpg` name.
+If the check fails, the original name is kept. Existing files are unchanged.
 
 Site layouts and access rules change. Signed links can expire. If a transfer
 fails, check the queue before sending again and reopen the post for a fresh link.
 
-What you send includes your browser's cookies for that address, so files that
-need you to be signed in can download. The cookies go to Fetchpath on this
+Right-click and automatic file sends include your browser's applicable cookies
+by default. The cookies go to Fetchpath on this
 computer and then only to the website they belong to. To block Fetchpath on a
 website, open the toolbar popup there and turn off **Allow Fetchpath on** that
 website. The extension does not run in private windows. (Video pages are handed over without your sign-in.) See

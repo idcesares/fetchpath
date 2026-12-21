@@ -93,7 +93,7 @@ test("the popup's send names the page from its title", async () => {
   assert.equal(app.nativeRequests[0].request.suggested_filename, "Example Domain.html");
 });
 
-function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = [], tab, media = [], queryTab = () => tab } = {}) {
+function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = [], tab, media = [], queryTab = () => tab, fetch } = {}) {
   const state = {};
   const nativeRequests = [];
   const calls = [];
@@ -138,6 +138,8 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = []
   const context = vm.createContext({
     URL,
     browser,
+    fetch,
+    AbortSignal,
     crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000002" },
     setTimeout() {},
     clearTimeout() {},
@@ -176,7 +178,7 @@ test("post selections recheck the tab and loaded items, scope cookies and keep s
   assert.equal(found.stream, true);
   assert.deepEqual(Array.from(found.streamSlides), ["3"]);
   assert.equal(app.nativeRequests.length, 0);
-  const send = { ...list, type: "send_post", choices: [image, video].map((url, i) => ({ url, captureId: "id-" + i })) };
+  const send = { ...list, type: "send_post", useSession: true, choices: [image, video].map((url, i) => ({ url, captureId: "id-" + i })) };
   assert.equal((await app.popup(send)).sent.length, 2);
   assert.deepEqual(app.nativeRequests.map((capture) => capture.url), [image, video]);
   assert.deepEqual(app.nativeRequests.map((capture) => capture.capture_id), ["id-0", "id-1"]);
@@ -198,13 +200,61 @@ test("post selections recheck the tab and loaded items, scope cookies and keep s
   assert.equal(app.nativeRequests.length, 2);
 });
 
+test("Instagram sends check image bytes without sharing credentials and default to a public file request", async () => {
+  const page = "https://www.instagram.com/p/ABC/";
+  const tab = { url: page, id: 8 };
+  const url = "https://s.cdninstagram.com/photo.png?sig=secret";
+  const probes = [];
+  const app = automaticHarness({ tab, media: [{ kind: "image", url }],
+    cookies: [{ name: "a", value: "private", domain: "s.cdninstagram.com", sameSite: "no_restriction", path: "/", secure: true }],
+    async fetch(raw, options) {
+      probes.push({ raw, options });
+      const range = probes.length > 2 ? "bytes 4-7/80" : "bytes 0-3/80";
+      return new Response(Uint8Array.of(255, 216, 255, 224), { status: 206, headers: { "Content-Range": range } });
+    },
+  });
+  const request = { tabId: tab.id, page, choices: [{ url, captureId: "one" }] };
+  await app.popup({ ...request, type: "list_post" });
+  assert.equal(probes.length, 0);
+  await app.popup({ ...request, type: "send_post" });
+  assert.equal(probes[0].raw, url);
+  assert.equal(probes[0].options.credentials, "omit");
+  assert.equal(probes[0].options.redirect, "error");
+  assert.equal(probes[0].options.headers.Range, "bytes=0-15");
+  assert.equal(app.nativeRequests[0].suggested_filename, "photo.jpg");
+  assert.equal(app.nativeRequests[0].cookies.length, 0);
+  await app.menu({ menuItemId: "fetchpath-send-image", srcUrl: url }, tab);
+  assert.equal(app.nativeRequests[1].suggested_filename, "photo.jpg");
+  await app.menu({ menuItemId: "fetchpath-send-image", srcUrl: url }, tab);
+  assert.equal(app.nativeRequests[2].suggested_filename, "photo.png");
+});
+
+test("YouTube session requests require the popup and the current, allowed watch page and never forward credentials", async () => {
+  const page = "https://www.youtube.com/watch?v=example";
+  const tab = { url: page, id: 5 };
+  const request = { type: "youtube_download", page, tabId: tab.id, useSession: true };
+  const app = automaticHarness({ tab, media: "requested",
+    cookies: [{ name: "a", value: "private", domain: "www.youtube.com", path: "/", secure: true }] });
+  assert.equal(await app.send(request), undefined);
+  assert.equal((await app.popup({ ...request, useSession: false })).reason, "youtube_unavailable");
+  assert.equal((await app.popup({ ...request, tabId: 11 })).reason, "post_changed");
+  assert.equal(app.calls.length, 0);
+  assert.equal((await app.popup(request)).requested, true);
+  assert.equal(app.nativeRequests.length, 0);
+  await app.send({ type: "send_link", url: page });
+  assert.equal(app.nativeRequests[0].cookies.length, 0);
+  await app.send({ type: "set_excluded", url: page, excluded: true });
+  assert.equal((await app.popup(request)).reason, "post_changed");
+  assert.equal(app.calls.length, 1);
+});
+
 test("a later tab failure preserves acknowledged post items and retry identity", async () => {
   const page = "https://www.instagram.com/p/ABC/";
   const tab = { url: page, id: 2 };
   const media = ["one", "two"].map((name) => ({ kind: "image", url: "https://s.cdninstagram.com/" + name + ".jpg" }));
   let queries = 0;
-  const app = automaticHarness({ tab, media, queryTab() {
-    if (++queries === 3) throw new Error("tab unavailable");
+  const app = automaticHarness({ tab, media: [...media].reverse(), queryTab() {
+    if (++queries === 4) throw new Error("tab unavailable");
     return tab;
   } });
   const choices = media.map(({ url }, i) => ({ url, captureId: "selected-" + i }));

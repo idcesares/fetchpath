@@ -19,8 +19,12 @@ const postActions = document.getElementById("post-actions");
 const sendItems = document.getElementById("send-items");
 const pickItem = document.getElementById("pick-item");
 const copyPost = document.getElementById("copy-post");
+const sessionOption = document.getElementById("session-option");
+const useSession = document.getElementById("use-session");
+const sessionHelp = document.getElementById("session-help");
 
 const REASONS = {
+  youtube_unavailable: "YouTube didn’t offer a download for this video. Check the Download option under More actions on the watch page.",
   post_changed: "The post or its media changed. Reopen Fetchpath on the post.",
   post_unavailable: "Couldn't read this post. Check site access or right-click the image to send it.",
   native_host_unavailable: "Fetchpath isn't installed on this computer, or couldn't be started.",
@@ -45,6 +49,9 @@ const REASONS = {
 
 let currentTab = null;
 let currentOriginPattern = null;
+// Lives only until this popup closes, including across settings rerenders.
+const postAttempts = new Map();
+let pendingPostSend = null;
 
 function pendingStorage() {
   return api.storage?.session ?? api.storage.local;
@@ -71,12 +78,19 @@ function httpUrl(raw) {
 }
 
 async function renderPost(tab, allowed) {
+  sessionOption.hidden = true;
+  useSession.checked = false;
+  useSession.onchange = null;
   const post = allowed && FetchpathPolicy.socialPost(tab.url);
   postSection.hidden = !post;
   document.getElementById("send-help").hidden = Boolean(post);
   if (!post) return;
   const page = tab.url;
-  const request = (type, choices) => api.runtime.sendMessage({ type, page, tabId: tab.id, choices });
+  const request = (type, choices) => {
+    const session = useSession.checked;
+    useSession.checked = false;
+    return api.runtime.sendMessage({ type, page, tabId: tab.id, choices, useSession: session });
+  };
   document.getElementById("post-title").textContent = post.site + " post";
   copyPost.onclick = async () => {
     try {
@@ -88,6 +102,19 @@ async function renderPost(tab, allowed) {
   };
   postItems.replaceChildren();
   postActions.hidden = true;
+  if (post.site === "YouTube") {
+    const url = new URL(page);
+    const canUseSession = url.origin === "https://www.youtube.com" && url.pathname === "/watch" &&
+      url.searchParams.getAll("v").length === 1;
+    sessionOption.hidden = !canUseSession;
+    postHelp.textContent = canUseSession ? "Fetchpath checks public formats without signing in."
+      : "Open the video on the YouTube watch page to use your browser session.";
+    sessionHelp.textContent = "For offline viewing in YouTube only. If a menu opens, choose Download. Premium may be required. No MP4 is added to Fetchpath.";
+    useSession.onchange = () => {
+      sendPage.textContent = useSession.checked ? "Open YouTube download options" : "Review post in Fetchpath";
+    };
+    return;
+  }
   postHelp.textContent = "Looking for loaded photos and videos…";
   const response = await request("list_post").catch(() => null);
   if (currentTab !== tab) return;
@@ -105,11 +132,14 @@ async function renderPost(tab, allowed) {
     return;
   }
   postActions.hidden = false;
+  sessionOption.hidden = false;
+  sessionHelp.textContent = "Include cookies allowed for each selected file in the next send or pick. Video review stays signed out.";
   sendPage.classList.add("secondary");
   postHelp.textContent = (items.length > 1 ? items.length + " direct files. " : "") +
     (stream ? videoHelp : "") +
     "For more slides, advance the carousel and reopen Fetchpath. Pick on page gives you 15 seconds to click an item.";
   const choices = new Map();
+  const key = (url) => JSON.stringify([tab.id, page, url]);
   function updateSelection() {
     const count = [...choices.values()].filter((box) => box.checked).length;
     sendItems.disabled = count === 0;
@@ -120,7 +150,12 @@ async function renderPost(tab, allowed) {
     label.className = "switch";
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.dataset.captureId = crypto.randomUUID();
+    const previous = postAttempts.get(key(item.url));
+    box.dataset.captureId = previous?.captureId ?? crypto.randomUUID();
+    if (previous?.sent) {
+      box.dataset.sent = "true";
+      box.disabled = true;
+    }
     box.onchange = updateSelection;
     choices.set(item.url, box);
     const dimensions = document.createElement("small");
@@ -138,12 +173,31 @@ async function renderPost(tab, allowed) {
     else show(REASONS.post_unavailable, false);
   };
   sendItems.onclick = async () => {
+    if (pendingPostSend) return;
     const selected = [...choices].filter(([, box]) => box.checked).map(([url, box]) => ({ url, captureId: box.dataset.captureId }));
-    sendItems.disabled = pickItem.disabled = true;
+    // A lost reply may mean the host already committed this ID. Retain the
+    // mode without retaining consent or any cookies between attempts.
+    const mode = useSession.checked;
+    const conflict = selected.find(({ url }) => {
+      const previous = postAttempts.get(key(url));
+      return previous && previous.mode !== mode;
+    });
+    if (conflict) {
+      show("Check the queue first. To retry the same files, " + (mode ? "clear" : "check") + " Use browser session.", false);
+      return;
+    }
+    sendItems.disabled = pickItem.disabled = sendPage.disabled = siteCookies.disabled = autoCapture.disabled = true;
     for (const box of choices.values()) box.disabled = true;
     show("Sending…", true);
-    const reply = await request("send_post", selected).catch(() => null);
+    pendingPostSend = request("send_post", selected).catch(() => null);
+    const reply = await pendingPostSend;
+    pendingPostSend = null;
     const sent = reply?.sent ?? [];
+    // A batch stops on the first failed item. Later items have not been sent.
+    const attempted = reply?.sent ? selected.slice(0, sent.length + 1) : selected;
+    for (const { url, captureId } of attempted) {
+      postAttempts.set(key(url), { captureId, mode, sent: sent.includes(url) });
+    }
     for (const [url, box] of choices) {
       if (sent.includes(url)) {
         box.checked = false;
@@ -151,7 +205,7 @@ async function renderPost(tab, allowed) {
       }
       box.disabled = Boolean(box.dataset.sent);
     }
-    pickItem.disabled = false;
+    pickItem.disabled = sendPage.disabled = siteCookies.disabled = autoCapture.disabled = false;
     updateSelection();
     const ok = sent.length === selected.length;
     show("Sent " + sent.length + " of " + selected.length + ". " + (ok ? "" : REASONS[reply?.reason] ?? REASONS.capture_failed), ok);
@@ -164,6 +218,9 @@ async function render() {
     api.runtime.sendMessage({ type: "get_state" }),
     activeTab(),
   ]);
+  // A settings or review request might already have started when Send was
+  // clicked. Let the batch record its IDs before rebuilding the controls.
+  while (pendingPostSend) await pendingPostSend;
   currentTab = tab ?? null;
   const tabUrl = httpUrl(tab?.url ?? "");
   currentOriginPattern = tabUrl ? `${tabUrl.protocol}//${tabUrl.hostname}/*` : null;
@@ -188,6 +245,9 @@ async function render() {
   if (tabUrl) {
     siteCookiesLabel.textContent = `Allow Fetchpath on ${tabUrl.hostname}`;
     siteCookies.checked = siteAllowed;
+    siteCookiesHelp.textContent = FetchpathPolicy.socialPost(tab.url)
+      ? "Turn off to block all sends from this site. Right-click and automatic file sends use their usual cookie settings."
+      : "On by default. What you send includes your cookies for its website, so signed-in downloads work. Turn off to block Fetchpath on this website.";
   }
   autoCapture.checked = state?.autoCapture === true;
 
@@ -207,7 +267,23 @@ sendPage.addEventListener("click", async () => {
   sendPage.disabled = true;
   show("Sending…", true);
   try {
-    const tab = (await activeTab()) ?? currentTab;
+    const original = currentTab;
+    const session = useSession.checked && !sessionOption.hidden;
+    useSession.checked = false;
+    useSession.onchange?.();
+    const tab = await activeTab();
+    if (!tab || !original || tab.id !== original.id || tab.url !== original.url) {
+      show(REASONS.post_changed, false);
+      return;
+    }
+    if (session && FetchpathPolicy.socialPost(tab.url)?.site === "YouTube") {
+      const reply = await api.runtime.sendMessage({
+        type: "youtube_download", page: tab.url, tabId: tab.id, useSession: true,
+      }).catch(() => null);
+      if (reply?.requested || reply?.menu) window.close();
+      else show(REASONS[reply?.reason] ?? REASONS.youtube_unavailable, false);
+      return;
+    }
     const url = httpUrl(tab?.url ?? "");
     if (!url) {
       show(REASONS.unsupported_scheme, false);

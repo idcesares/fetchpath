@@ -7,6 +7,16 @@ const context = vm.createContext({ URL });
 vm.runInContext(readFileSync(new URL("../policy.js", import.meta.url), "utf8"), context);
 const policy = context.FetchpathPolicy;
 
+test("Instagram image names follow recognized bytes and keep the original on unknown data", () => {
+  for (const [header, suffix] of [
+    ["\xff\xd8\xff", "jpg"], ["\x89PNG\r\n\x1a\n", "png"], ["RIFF1234WEBP", "webp"],
+    ["GIF89a", "gif"], ["0000ftypavif", "avif"], ["<html>", "png"],
+  ]) {
+    assert.equal(policy.photoFilename("photo.png", Buffer.from(header, "latin1")), "photo." + suffix);
+  }
+  assert.equal(policy.photoFilename("photo.jpg", Buffer.from("\x89PNG\r\n\x1a\n", "latin1")), "photo.png");
+});
+
 test("social permalinks preserve the publication or slide and discard tracking", () => {
   for (const link of [
     "https://www.instagram.com/p/ABC-12/?img_index=3",

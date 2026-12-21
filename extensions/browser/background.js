@@ -108,10 +108,40 @@ function anyExcluded(urls, state) {
   return urls.some((url) => policy.parseHttpUrl(url ?? "") && policy.isExcluded(url, state.excludedOrigins));
 }
 
+// Read only the image signature, on explicit sends to a known Instagram CDN.
+// Do not follow redirects, request cookies, or trust a server-supplied filename.
+async function photoName(url, name) {
+  let reader;
+  try {
+    const response = await fetch(url, {
+      headers: { Range: "bytes=0-15" }, redirect: "error", credentials: "omit",
+      referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(3000),
+    });
+    reader = response.body?.getReader();
+    if (!reader || ![200, 206].includes(response.status)) return name;
+    if (response.status === 206 && !/^bytes 0-\d+\/(?:\d+|\*)$/i.test(response.headers.get("Content-Range") ?? "")) return name;
+    const header = new Uint8Array(16);
+    let size = 0;
+    while (size < header.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const part = value.subarray(0, header.length - size);
+      header.set(part, size);
+      size += part.length;
+    }
+    return policy.photoFilename(name, header.subarray(0, size));
+  } catch {
+    return name;
+  } finally {
+    if (reader) void reader.cancel().catch(() => {});
+  }
+}
+
 async function sendLink(
   rawUrl,
   tab,
-  { pageTitle, suggestedFilename, requireSitePermission = false, captureId, chosenBy, chosenIn } = {},
+  { pageTitle, suggestedFilename, requireSitePermission = false, captureId, chosenBy, chosenIn,
+    useSession = true, stillCurrent } = {},
 ) {
   const url = policy.parseHttpUrl(rawUrl);
   const state = await readState();
@@ -133,7 +163,9 @@ async function sendLink(
   }
 
   let cookies = [];
-  if (hasSitePermission) {
+  // Media review accepts only a URL. Never collect an account session just
+  // to discard it at that boundary.
+  if (hasSitePermission && useSession && !policy.socialPost(rawUrl)) {
     const cookieUrl = new URL(url.href);
     cookieUrl.hash = "";
     const cookieQuery = { url: cookieUrl.href };
@@ -146,12 +178,18 @@ async function sendLink(
       cookies = policy.filterCookiesForPage(cookies, url, chosenIn, chosenBy === "embedded");
     }
   }
-  const filename =
+  let filename =
     typeof suggestedFilename === "string" && suggestedFilename.trim()
       ? policy.sanitizeFilename(suggestedFilename, policy.suggestedFilename(rawUrl))
       : pageTitle === undefined
         ? policy.suggestedFilename(rawUrl)
         : policy.pageFilename(rawUrl, pageTitle);
+  if (hasSitePermission && chosenBy === "embedded" &&
+      policy.socialPost(chosenIn)?.site === "Instagram" && policy.postFile("Instagram", "image", rawUrl)) {
+    filename = await photoName(rawUrl, filename);
+    if (anyExcluded([rawUrl, tab?.url, chosenIn], await readState())) return { reason: "site_excluded" };
+    if (stillCurrent && !await stillCurrent()) return { reason: "post_changed" };
+  }
   const request = {
     schema_version: SCHEMA_VERSION,
     type: "capture",
@@ -611,6 +649,42 @@ function readPostMedia(page, permalink, pickable) {
   });
 }
 
+// Runs in the isolated world of a single watch page. Use YouTube's own
+// offline action. Never touch sign-in, purchases, confirmations or removal.
+async function youtubeDownload(page) {
+  const id = new URL(page).searchParams.get("v");
+  const visible = (node) => node.getClientRects().length && getComputedStyle(node).visibility === "visible" &&
+    !node.closest('[hidden],[disabled],[aria-disabled=true],[aria-hidden=true]');
+  const one = (root, selector) => {
+    const found = [...root.querySelectorAll(selector)].filter(visible);
+    return found.length === 1 ? found[0] : null;
+  };
+  const watch = one(document, "ytd-watch-flexy[video-id]");
+  const current = () => watch?.isConnected && watch.getAttribute("video-id") === id &&
+    location.href === page && document.visibilityState === "visible" && visible(watch) &&
+    !watch.querySelector("#movie_player.ad-showing") &&
+    ![...document.querySelectorAll('[role="dialog"],tp-yt-paper-dialog')].some(visible);
+  if (!current()) return "post_changed";
+  const actions = one(watch, "ytd-watch-metadata ytd-menu-renderer");
+  if (!actions) return "youtube_unavailable";
+  const menu = "ytd-menu-popup-renderer";
+  if ([...document.querySelectorAll(menu)].some(visible)) return "youtube_unavailable";
+  const target = one(actions, "ytd-download-button-renderer button, yt-download-button-view-model button");
+  if (!target) {
+    const more = one(actions, "#button-shape button");
+    if (!more || !/^(More actions|Mais ações|Más acciones)$/i.test(more.ariaLabel ?? "")) return "youtube_unavailable";
+    // The shared popup has no reliable association with this watch action.
+    // Leave its Download option for the person to select.
+    more.click();
+    return current() ? "menu" : "post_changed";
+  }
+  const label = target?.innerText.trim() || target?.ariaLabel;
+  if (!target || !/^(Download|Baixar|Fazer download|Descargar)$/i.test(label ?? "")) return "youtube_unavailable";
+  if (!current()) return "post_changed";
+  target.click();
+  return "requested";
+}
+
 async function postAction(message) {
   const { page, tabId, type } = message;
   const post = policy.socialPost(page);
@@ -620,6 +694,17 @@ async function postAction(message) {
     return tab;
   };
   if (!await current()) return { reason: "post_changed" };
+  if (type === "youtube_download") {
+    const url = new URL(page);
+    if (message.useSession !== true || post.site !== "YouTube" || url.origin !== "https://www.youtube.com" ||
+        url.pathname !== "/watch" || url.searchParams.getAll("v").length !== 1) return { reason: "youtube_unavailable" };
+    const [frame] = await browserApi.scripting.executeScript({
+      target: { tabId }, func: youtubeDownload, args: [page],
+    });
+    return frame?.result === "menu" ? { menu: true }
+      : frame?.result === "requested" ? { requested: true }
+      : { reason: frame?.result === "post_changed" ? "post_changed" : "youtube_unavailable" };
+  }
   const scan = async (choices) => {
     const [frame] = await browserApi.scripting.executeScript({
       target: { tabId }, func: readPostMedia, args: [page, post.link, choices],
@@ -644,15 +729,20 @@ async function postAction(message) {
   }
   if (type === "list_post") return { items, stream, streamSlides: [...streamSlides] };
   const choices = new Map(message.choices?.map(({ url, captureId }) => [url, captureId]));
-  const selected = type === "pick_post" ? await scan(items) : items.filter((item) => choices.has(item.url));
-  if (!selected.length || (type === "send_post" && selected.length !== choices.size)) return { reason: "post_changed" };
+  // Preserve popup order even if the page rearranged its loaded slides.
+  const selected = type === "pick_post" ? await scan(items)
+    : [...choices.keys()].map((url) => items.find((item) => item.url === url));
+  if (!selected.length || selected.some((item) => !item)) return { reason: "post_changed" };
   const sent = [];
   try {
     for (const item of selected) {
       const tab = await current();
       if (!tab || !items.some((choice) => choice.url === item.url)) return { sent, reason: "post_changed" };
       if (type === "pick_post" && !(await scan(null)).some((entry) => entry.url === item.url)) return { sent, reason: "post_changed" };
-      const response = await sendLink(item.url, tab, { chosenBy: "embedded", chosenIn: page, captureId: choices.get(item.url) });
+      const response = await sendLink(item.url, tab, {
+        chosenBy: "embedded", chosenIn: page, captureId: choices.get(item.url),
+        useSession: message.useSession === true, stillCurrent: current,
+      });
       if (!response?.accepted) return { sent, reason: response?.reason ?? "capture_failed" };
       sent.push(item.url);
     }
@@ -663,7 +753,7 @@ async function postAction(message) {
 }
 
 function handleMessage(message, sender) {
-  if (["list_post", "send_post", "pick_post"].includes(message?.type)) {
+  if (["list_post", "send_post", "pick_post", "youtube_download"].includes(message?.type)) {
     if (sender.url !== browserApi.runtime.getURL("popup.html")) return undefined;
     if (message.type === "pick_post") {
       void postAction(message).then((reply) => {
