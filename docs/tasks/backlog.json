@@ -5255,7 +5255,7 @@
       "dependsOn": [
         "FP-162"
       ],
-      "status": "in_progress",
+      "status": "done",
       "owner": "lead",
       "priority": "P1",
       "review": "standard",
@@ -5270,6 +5270,7 @@
         "crates/fetchpath-http/tests/scheduler.rs",
         "CHANGELOG.md",
         "PROJECT.md",
+        "docs/development/README.md",
         "docs/development/RELEASE-CANDIDATE.md",
         "docs/tasks/backlog.json"
       ],
@@ -5279,7 +5280,9 @@
       ],
       "acceptance": "Update compatible dependencies, keep TypeScript 6, librqbit 9.0.1 and the FP-167 CLI pin, verify the 0.5.2 installer and resolve stale update PRs.",
       "verification": "Locked builds and tests, notices, Windows and Linux CI, and installer validation.",
-      "evidence": []
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md"
+      ]
     }
   ]
 }

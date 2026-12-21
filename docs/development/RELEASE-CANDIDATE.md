@@ -2,7 +2,8 @@
 
 ## 0.5.2 (FP-168)
 
-Maintenance release for the engine, command line, desktop and browser manifests.
+**Published 21 December 2026** as [v0.5.2](https://github.com/idcesares/fetchpath/releases/tag/v0.5.2)
+from `590baf5` ([PR #94](https://github.com/idcesares/fetchpath/pull/94)).
 The installer uses Tauri CLI 2.12.4 pending the template port in FP-167.
 TypeScript 7 and the librqbit 9.1 family are separate upgrades.
 The approval regression schedules the original job so connection retries cannot
@@ -10,9 +11,15 @@ race cancellation. It requires fresh approval after the agent replaces the URL.
 The scheduler fixture keeps the origin constrained through the two-second probe
 grace period. The FTPS fixture now selects its existing TLS provider explicitly.
 
-The unsigned installer built at `6c937d5` passed the Windows Sandbox clean
-install, download, component update and uninstall checks. Its SHA-256 is
-`9c41fd91588a04d8ff15fb97336942619a08625f857d004692bc7223f6ec6e58`.
+[Windows and Linux CI](https://github.com/idcesares/fetchpath/actions/runs/50846207645)
+passed at `20b07f7`, whose tree matches the merge. Windows ran 116 repository
+tests. The six release binary import checks skipped in CI passed locally.
+The desktop smoke and Windows Sandbox clean install and upgrade from 0.5.1
+passed, including downloads, component update, uninstall and data retention.
+
+The unsigned installer was built at `6c937d5`. Only tests and documentation
+changed before the merge. Both downloaded assets matched the tested files.
+Installer SHA-256 `9c41fd91588a04d8ff15fb97336942619a08625f857d004692bc7223f6ec6e58`.
 
 ## 0.5.1
 
