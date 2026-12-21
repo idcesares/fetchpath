@@ -164,7 +164,7 @@ test("post selections recheck the tab and loaded items, scope cookies and keep s
   const image = "https://media.cdninstagram.com/a.jpg?sig=sensitive";
   const video = "https://media.cdninstagram.com/b.mp4";
   const media = [{ kind: "image", url: image }, { kind: "image", url: image },
-    { kind: "video", url: video }, { kind: "video", url: "blob:https://www.instagram.com/stream" }];
+    { kind: "video", url: video }, { kind: "video", slide: "3", url: "blob:https://www.instagram.com/stream" }];
   const cookies = ["strict", "lax", "no_restriction"].map((sameSite) => ({
     name: sameSite, sameSite, value: "private", domain: "media.cdninstagram.com", path: "/", secure: true, hostOnly: true,
   }));
@@ -174,6 +174,7 @@ test("post selections recheck the tab and loaded items, scope cookies and keep s
   const found = await app.popup(list);
   assert.deepEqual(Array.from(found.items, (item) => item.url), [image, video]);
   assert.equal(found.stream, true);
+  assert.deepEqual(Array.from(found.streamSlides), ["3"]);
   assert.equal(app.nativeRequests.length, 0);
   const send = { ...list, type: "send_post", choices: [image, video].map((url, i) => ({ url, captureId: "id-" + i })) };
   assert.equal((await app.popup(send)).sent.length, 2);

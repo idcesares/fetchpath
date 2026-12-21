@@ -307,7 +307,7 @@ impl MediaTools {
         validate_source(source)?;
         let cancel = AtomicBool::new(false);
         let pid = AtomicU32::new(0);
-        let args = inspect_args(source, self.js_runtime.as_ref());
+        let args = inspect_args(source, self.js_runtime.as_ref())?;
         let output = run_helper(&self.yt_dlp, &args, &cancel, &pid, INSPECT_TIMEOUT)?;
         if !output.status.success() {
             return Err(classify_helper_failure(&output.stderr));
@@ -516,7 +516,7 @@ impl MediaJob {
     }
 
     fn inspect_for_job(&self) -> Result<MediaInspection, MediaError> {
-        let args = inspect_args(&self.source, self.tools.js_runtime.as_ref());
+        let args = inspect_args(&self.source, self.tools.js_runtime.as_ref())?;
         let output = run_helper(
             &self.tools.yt_dlp,
             &args,
@@ -567,6 +567,7 @@ impl MediaJob {
                 "0".into(),
             ]),
         }
+        select_instagram_slide(&mut args, &self.source)?;
         args.push(self.source.clone());
         // What has arrived is the size of the work folder, measured while the
         // helper runs. The engine reads it as progress and stops an agent's
@@ -679,11 +680,45 @@ impl MediaJob {
     }
 }
 
+// Instagram mixed posts are playlists even with --no-playlist. Inspect and
+// download exactly the same entry. Never pass playlist syntax from a URL.
+fn select_instagram_slide(args: &mut Vec<String>, source: &str) -> Result<(), MediaError> {
+    let url = Url::parse(source).map_err(|_| MediaError::InvalidSource)?;
+    if !matches!(
+        url.host_str(),
+        Some("instagram.com" | "www.instagram.com" | "m.instagram.com")
+    ) {
+        return Ok(());
+    }
+    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    if !matches!(parts.as_slice(), ["p", _] | [_, "p", _]) {
+        return Ok(());
+    }
+    let mut indices = url.query_pairs().filter(|(key, _)| key == "img_index");
+    let Some((_, value)) = indices.next() else {
+        // An unindexed publication can also be a standalone video.
+        args.extend(["--playlist-items".into(), "1".into()]);
+        return Ok(());
+    };
+    let index = value
+        .parse::<u8>()
+        .ok()
+        .filter(|n| (1..=20).contains(n))
+        .ok_or(MediaError::InvalidSource)?;
+    if indices.next().is_some() {
+        return Err(MediaError::InvalidSource);
+    }
+    args.extend(["--playlist-items".into(), index.to_string()]);
+    // A stale link resolving to a single video must not stand in for N.
+    args.extend(["--match-filter".into(), format!("playlist_index = {index}")]);
+    Ok(())
+}
+
 /// Asks the helper for only the fields `parse_inspection` reads. The full
 /// `--dump-single-json` record of an ordinary YouTube talk is over 800 KiB,
 /// mostly automatic captions in 160 languages; it overran the output limit,
 /// was cut off mid-JSON, and every such video failed as "verification_failed".
-fn inspect_args(source: &str, js_runtime: Option<&JsRuntime>) -> Vec<String> {
+fn inspect_args(source: &str, js_runtime: Option<&JsRuntime>) -> Result<Vec<String>, MediaError> {
     let mut args = vec![
         "--ignore-config".into(),
         "--no-playlist".into(),
@@ -693,12 +728,13 @@ fn inspect_args(source: &str, js_runtime: Option<&JsRuntime>) -> Vec<String> {
     if let Some(runtime) = js_runtime {
         args.extend(["--js-runtimes".into(), runtime.yt_dlp_arg()]);
     }
+    select_instagram_slide(&mut args, source)?;
     args.extend([
         "--print".into(),
         "%(.{title,duration,formats})j".into(),
         source.into(),
     ]);
-    args
+    Ok(args)
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -1304,15 +1340,56 @@ mod tests {
     }
 
     #[test]
+    fn instagram_post_inspection_selects_one_bounded_slide() {
+        let base = "https://www.instagram.com/creator/p/ABC/";
+        let args = inspect_args(&format!("{base}?img_index=3"), None).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--playlist-items", "3"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--match-filter", "playlist_index = 3"])
+        );
+        let first = inspect_args("https://instagram.com/p/ABC/", None).unwrap();
+        assert!(!first.iter().any(|arg| arg == "--match-filter"));
+        let explicit = inspect_args(&format!("{base}?img_index=1"), None).unwrap();
+        assert!(
+            explicit
+                .windows(2)
+                .any(|pair| pair == ["--match-filter", "playlist_index = 1"])
+        );
+        assert!(
+            first
+                .windows(2)
+                .any(|pair| pair == ["--playlist-items", "1"])
+        );
+        for invalid in ["0", "1:5", "2,3", "21", "2&img_index=3"] {
+            assert!(inspect_args(&format!("{base}?img_index={invalid}"), None).is_err());
+        }
+        for source in [
+            "https://instagram.com.example.org/p/ABC/",
+            "https://instagram.com/reel/ABC/",
+        ] {
+            assert!(
+                !inspect_args(source, None)
+                    .unwrap()
+                    .iter()
+                    .any(|arg| arg == "--playlist-items")
+            );
+        }
+    }
+
+    #[test]
     fn js_runtime_arg_is_passed_to_yt_dlp_when_present() {
-        let without = inspect_args("https://example.test/watch?v=1", None);
+        let without = inspect_args("https://example.test/watch?v=1", None).unwrap();
         assert!(!without.iter().any(|arg| arg == "--js-runtimes"));
 
         let rt = JsRuntime {
             name: "node",
             path: PathBuf::from(r"C:\Program Files\nodejs\node.exe"),
         };
-        let with = inspect_args("https://example.test/watch?v=1", Some(&rt));
+        let with = inspect_args("https://example.test/watch?v=1", Some(&rt)).unwrap();
         let pos = with.iter().position(|arg| arg == "--js-runtimes").unwrap();
         assert_eq!(with[pos + 1], r"node:C:\Program Files\nodejs\node.exe");
     }

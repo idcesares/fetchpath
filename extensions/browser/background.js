@@ -486,16 +486,48 @@ function readPostMedia(page, permalink, pickable) {
   // Require a permalink on the publication timestamp or media. A text link
   // in another article's caption can point back to this same publication.
   const roots = new Set();
+  const instagram = /(^|\.)instagram\.com$/.test(expected.hostname);
+  // Standalone Instagram posts use sibling media and discussion columns
+  // without an article. Walk out from the exact timestamp only as far as the
+  // first shared wrapper, stopping before the recommendations grid.
+  function instagramMedia(link) {
+    const boundary = link.closest('[role="dialog"], main');
+    if (!boundary || !link.querySelector("time")) return null;
+    let discussion = link;
+    for (let node = link.parentElement; node && node !== boundary; discussion = node, node = node.parentElement) {
+      if (node.querySelector('a[href*="/p/"] img, a[href*="/reel/"] img')) return null;
+      const column = discussion.previousElementSibling;
+      if (!column || column.closest(articles) || column.querySelector('article, [role=article], time, [role=dialog]')) continue;
+      const lists = [...column.querySelectorAll('[role="presentation"] ul')].filter((list) =>
+        list.querySelector(':scope > li[style*="translateX"] img, :scope > li[style*="translateX"] video') &&
+        !list.closest("a, aside, nav"));
+      if (lists.length) return lists.length === 1 ? lists[0] : null;
+      const media = [...column.querySelectorAll('div[role=button] img, video')].filter((element) =>
+        !element.closest('a, li, header, aside, nav, article, [role=article]') && element.getBoundingClientRect().width >= 240);
+      if (media.length) return media.length === 1 ? media[0] : null;
+    }
+    return null;
+  }
   for (const link of document.querySelectorAll("a[href]")) {
-    if (!matches(link) || !link.querySelector("time, img, video") || link.closest("blockquote, aside, nav, [role=link]")) continue;
+    if (!matches(link) || !link.querySelector("time, img, video") || link.closest("blockquote, aside, nav") ||
+        link.parentElement.closest("[role=link]")) continue;
     const article = link.closest(articles);
     if (article && !article.parentElement.closest(articles) &&
         link.closest('[role="dialog"]') === article.closest('[role="dialog"]')) roots.add(article);
+    if (!article && instagram) {
+      const media = instagramMedia(link);
+      if (media && media.closest('[role="dialog"]') === link.closest('[role="dialog"]')) roots.add(media);
+    }
   }
   const [root] = roots;
   if (roots.size !== 1) return [];
   function belongs(element) {
-    return element.closest(articles) === root && element.closest('[role="dialog"]') === root.closest('[role="dialog"]') &&
+    const cell = element.closest("li");
+    if (root.matches("ul") && (cell?.parentElement !== root || !/^translateX\(\d+(?:\.\d+)?px\)$/.test(cell.style.transform))) return false;
+    return root.contains(element) &&
+      element.closest(articles) === root.closest(articles) &&
+      element.closest('[role="dialog"]') === root.closest('[role="dialog"]') &&
+      (!instagram || !element.closest("a")) &&
       !element.closest("header, nav, aside, [role=banner]");
   }
   function hitMedia(x, y) {
@@ -503,8 +535,12 @@ function readPostMedia(page, permalink, pickable) {
     if (!top || top.matches("img, video")) return top;
     // Instagram can place an empty transparent sibling on top of the photo.
     // Never reach through arbitrary controls, content or opaque layers.
-    if (!under?.matches("img, video") || top.parentElement !== under.parentElement || !top.matches("div:empty, span:empty") ||
-        top.closest("a,[role=button]") || !belongs(top)) return null;
+    const wrapped = instagram && under?.matches("img") && under.parentElement.childElementCount === 1 &&
+      under.parentElement.parentElement === top.parentElement;
+    const control = top.closest("[role=button]");
+    if (!under?.matches("img, video") || (!wrapped && top.parentElement !== under.parentElement) || !top.matches("div:empty, span:empty") ||
+        top.closest("a,button") || (control && (!wrapped || control !== top.parentElement || control.parentElement.closest("[role=button]"))) ||
+        !(belongs(top) || (wrapped && root === under))) return null;
     const style = getComputedStyle(top);
     if (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
         style.boxShadow !== "none" || style.backdropFilter !== "none" || style.filter !== "none" ||
@@ -513,9 +549,12 @@ function readPostMedia(page, permalink, pickable) {
     return under;
   }
   const candidates = new Map();
-  for (const element of root.querySelectorAll("img, video")) {
+  for (const element of root.matches("img, video") ? [root] : root.querySelectorAll("img, video")) {
     if (!belongs(element)) continue;
     const video = element.tagName === "VIDEO";
+    // Instagram keeps a separate photo of the poster in a video cell while
+    // the player is buffering or off screen. It isn't another carousel item.
+    if (instagram && !video && element.closest("li")?.querySelector("video")) continue;
     const box = element.getBoundingClientRect();
     const width = video ? element.videoWidth : element.naturalWidth;
     const height = video ? element.videoHeight : element.naturalHeight;
@@ -523,7 +562,13 @@ function readPostMedia(page, permalink, pickable) {
     const url = element.currentSrc || element.src;
     if (url.length > 8192 || (!video && !url.startsWith("https:"))) continue;
     const kind = video ? "video" : "image";
-    const slide = element.closest("[aria-posinset]")?.getAttribute("aria-posinset");
+    let slide = element.closest("[aria-posinset]")?.getAttribute("aria-posinset");
+    if (!slide && instagram) {
+      const cell = element.closest("li");
+      const shift = /^translateX\((\d+(?:\.\d+)?)px\)$/.exec(cell?.style.transform ?? "");
+      const width = cell?.getBoundingClientRect().width;
+      if (shift && width) slide = String(1 + Math.round(Number(shift[1]) / width));
+    }
     const item = { url, kind, width, height,
       slide: /^[1-9]\d?$/.test(slide ?? "") ? slide : null,
       visible: box.width > 0 && box.height > 0 && hitMedia(box.x + box.width / 2, box.y + box.height / 2) === element,
@@ -550,7 +595,7 @@ function readPostMedia(page, permalink, pickable) {
     function key(event) { if (event.key === "Escape") cancel(); }
     function click(event) {
       if (!event.isTrusted || event.button !== 0 || !event.detail) return;
-      if (location.href !== page || !root.contains(event.target) || event.target.closest("button,input")) return cancel();
+      if (location.href !== page || event.target.closest("button,input")) return cancel();
       if (event.target !== document.elementFromPoint(event.clientX, event.clientY)) return cancel();
       const hit = hitMedia(event.clientX, event.clientY);
       const item = candidates.get(hit);
@@ -583,17 +628,21 @@ async function postAction(message) {
   };
   const state = await readState();
   const items = [];
+  const streamSlides = new Set();
   let stream = post.site === "YouTube";
   for (const item of stream ? [] : await scan(null)) {
     if (!policy.postFile(post.site, item.kind, item.url)) {
-      if (item.kind === "video") stream = true;
+      if (item.kind === "video") {
+        stream = true;
+        if (item.slide) streamSlides.add(item.slide);
+      }
       continue;
     }
     if (anyExcluded([item.url], state) || items.some((other) => other.url === item.url)) continue;
     items.push(item);
     if (items.length === 20) break;
   }
-  if (type === "list_post") return { items, stream };
+  if (type === "list_post") return { items, stream, streamSlides: [...streamSlides] };
   const choices = new Map(message.choices?.map(({ url, captureId }) => [url, captureId]));
   const selected = type === "pick_post" ? await scan(items) : items.filter((item) => choices.has(item.url));
   if (!selected.length || (type === "send_post" && selected.length !== choices.size)) return { reason: "post_changed" };

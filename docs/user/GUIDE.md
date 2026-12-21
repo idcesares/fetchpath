@@ -439,7 +439,11 @@ extension reads, sends to the local app, and keeps on your computer.
    Slide numbers appear when the site supplies them. Advance a carousel and
    reopen the popup to load more. If the site hides the file or Fetchpath
    cannot match the post, try right-clicking the image itself.
-4. For a stream or YouTube video, choose **Review post in Fetchpath** or paste
+4. For an Instagram video, move to the video slide first. Reopen the popup
+   and choose **Review post in Fetchpath**. Keep the `img_index` in a copied
+   link. Without it the video helper checks only the first slide. Photo slides
+   are available through **Send selected**.
+5. For a stream or YouTube video, choose **Review post in Fetchpath** or paste
    the publication link into **Add download**. Check the available video or
    audio qualities. **Use public preview image** asks for the page's advertised
    image, which can be a cover or thumbnail. A pasted link alone cannot show

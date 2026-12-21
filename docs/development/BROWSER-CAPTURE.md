@@ -5,13 +5,21 @@ Verified 21 September 2026 for FP-013 and acceptance criteria A07/A08.
 ## Social publications (FP-169, 21 December 2026)
 
 The toolbar recognizes individual Instagram, Facebook, X, TikTok and YouTube
-links. For supported direct files it matches one article by a permalink on its timestamp or media, reads
+links. It matches a permalink on the article timestamp or media. On standalone
+Instagram posts it checks the media column next to the matching timestamp and
+excludes linked recommendations and video posters. It reads
 the browser's [selected source](https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement/currentSrc)
 using [on-demand scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 and offers up to 20 distinct files on known media hosts. Selection uses the
 existing embedded capture policy, with a stable ID per item for retries in
 the same popup. The click picker lasts 15 seconds. Streams and YouTube go to
 desktop inspection without exporting cookies to a helper.
+
+Instagram can serve a mixed post as a playlist even in single-video mode.
+`adapters/media/src/lib.rs` selects one entry during inspection and download.
+An explicit `img_index` must be a single number from 1 through 20 and match
+the helper's playlist index. A bare post checks the first item. The extension
+labels loaded streaming slides separately from direct files.
 
 [Instagram carousel children](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-media/children/),
 [Facebook attachments](https://developers.facebook.com/docs/graph-api/reference/page-post/attachments/)
@@ -29,7 +37,18 @@ transparent and opaque overlays (including inset shadows), moved elements,
 synthetic clicks, unrelated articles, caption backlinks and Facebook IDs
 with a simulated native reply. A separate composer
 fixture simulated Tauri replies, including a late image result after a mode change.
-No live account, Firefox runtime or end-to-end social transfer was tested.
+In signed-in Chrome, two NASA carousels exposed a standalone layout without
+an article. A GoPro carousel had video on slides 1 and 3, with a PNG between
+them. The original engine failed on that post. The locally installed build
+downloaded slides 1 and 3 from public links in isolated queues. Both MP4s
+had audio and 1080 × 1440 video, lasting 3.946 and 3.087 seconds respectively.
+Slide 3 matched the browser player. Video inspection found no media on
+slide 2, as expected for a photo. The public image
+resolver found no matching metadata for slide 2 and returned no substitute.
+On a separate GoPro photo carousel it retrieved a 640 × 640 JPEG preview
+through Fetchpath HTTP. An isolated Chromium fixture also checked the
+standalone layout and poster exclusion.
+The toolbar in the signed-in profile and Firefox remain unverified.
 Unmatched markup, unloaded slides, expiring addresses and sign-in-only streams
 remain limitations. [Extractor coverage varies](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
 

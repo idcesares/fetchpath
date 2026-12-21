@@ -95,16 +95,19 @@ async function renderPost(tab, allowed) {
     postHelp.textContent = REASONS[response?.reason] ?? REASONS.post_unavailable;
     return;
   }
-  const { items, stream } = response;
+  const { items, stream, streamSlides = [] } = response;
+  const videoHelp = streamSlides.length
+    ? "Streaming video on " + (streamSlides.length === 1 ? "slide " : "slides ") + streamSlides.join(", ") + ". Open the video slide, then choose Review post in Fetchpath. "
+    : "Review the post for video and audio options. ";
   if (!items.length) {
-    postHelp.textContent = stream ? "Send the post to check available video and audio qualities in Fetchpath."
+    postHelp.textContent = stream ? videoHelp
       : "No direct files found. Open a slide and reopen Fetchpath, or send the post for inspection.";
     return;
   }
   postActions.hidden = false;
   sendPage.classList.add("secondary");
-  postHelp.textContent = (items.length > 1 ? items.length + " loaded items. " : "") +
-    (stream ? "For streaming video, send the post. " : "") +
+  postHelp.textContent = (items.length > 1 ? items.length + " direct files. " : "") +
+    (stream ? videoHelp : "") +
     "For more slides, advance the carousel and reopen Fetchpath. Pick on page gives you 15 seconds to click an item.";
   const choices = new Map();
   function updateSelection() {

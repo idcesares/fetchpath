@@ -5261,6 +5261,7 @@
         "extensions/browser",
         "apps/desktop/index.html",
         "apps/desktop/src/ui/composer.ts",
+        "adapters/media/src/lib.rs",
         "crates/fetchpath-core/src/page_image.rs",
         "docs/user/GUIDE.md",
         "docs/user/BROWSER-PRIVACY.md",
@@ -5269,11 +5270,12 @@
       ],
       "acceptanceIds": ["A07", "A08"],
       "acceptance": "Copy a publication link, distinguish loaded carousel images and direct videos from page-only streams, and send chosen items with existing site, cookie and redaction boundaries. Offer intentional image and video paths for pasted social links.",
-      "verification": "27 extension and native-host tests, 4 Rust image tests, desktop frontend build, Chromium popup and composer fixtures. Independent boundary review and bounded recheck informed repairs. Live accounts and Firefox unverified.",
+      "verification": "Extension and native-host tests, 4 image and 19 media tests, Chromium fixtures, independent review and bounded recheck. Live Chrome layout inspection and a local Windows installation verified separate downloads of slides 1 and 3 of a mixed Instagram post and no video substitution on slide 2. Signed-in toolbar and Firefox remain unverified.",
       "evidence": [
         "docs/development/BROWSER-CAPTURE.md",
         "extensions/browser/test/background.test.mjs",
         "extensions/browser/test/policy.test.mjs",
+        "adapters/media/src/lib.rs",
         "crates/fetchpath-core/src/page_image.rs"
       ]
     }
