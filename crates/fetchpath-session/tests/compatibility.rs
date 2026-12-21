@@ -427,7 +427,7 @@ fn handle_ftp_client(
 }
 
 fn build_ftps_tls_material() -> (Arc<rustls::ServerConfig>, Vec<u8>) {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut ca_params = rcgen::CertificateParams::default();
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let mut ca_dn = rcgen::DistinguishedName::new();
@@ -461,7 +461,9 @@ fn build_ftps_tls_material() -> (Arc<rustls::ServerConfig>, Vec<u8>) {
     ];
     let key = rustls_pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
 
-    let mut server_cfg = rustls::ServerConfig::builder()
+    let mut server_cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .unwrap();

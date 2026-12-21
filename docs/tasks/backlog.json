@@ -5266,7 +5266,7 @@
         "extensions/browser/manifest.chromium.json",
         "extensions/browser/manifest.firefox.json",
         "crates/fetchpath-session/tests/policy.rs",
-        ".github/workflows/checks.yml",
+        "crates/fetchpath-session/tests/compatibility.rs",
         "CHANGELOG.md",
         "PROJECT.md",
         "docs/development/RELEASE-CANDIDATE.md",
