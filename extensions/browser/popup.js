@@ -12,8 +12,17 @@ const autoCapture = document.getElementById("auto-capture");
 const result = document.getElementById("result");
 const recentSection = document.getElementById("recent-section");
 const recent = document.getElementById("recent");
+const postSection = document.getElementById("post");
+const postHelp = document.getElementById("post-help");
+const postItems = document.getElementById("post-items");
+const postActions = document.getElementById("post-actions");
+const sendItems = document.getElementById("send-items");
+const pickItem = document.getElementById("pick-item");
+const copyPost = document.getElementById("copy-post");
 
 const REASONS = {
+  post_changed: "The post or its media changed. Reopen Fetchpath on the post.",
+  post_unavailable: "Couldn't read this post. Check site access or right-click the image to send it.",
   native_host_unavailable: "Fetchpath isn't installed on this computer, or couldn't be started.",
   native_host_timeout: "Fetchpath took too long to answer. Try again once it is running.",
   capture_failed: "Fetchpath couldn't take this download.",
@@ -61,6 +70,91 @@ function httpUrl(raw) {
   }
 }
 
+async function renderPost(tab, allowed) {
+  const post = allowed && FetchpathPolicy.socialPost(tab.url);
+  postSection.hidden = !post;
+  document.getElementById("send-help").hidden = Boolean(post);
+  if (!post) return;
+  const page = tab.url;
+  const request = (type, choices) => api.runtime.sendMessage({ type, page, tabId: tab.id, choices });
+  document.getElementById("post-title").textContent = post.site + " post";
+  copyPost.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(post.link);
+      show("Post link copied.", true);
+    } catch {
+      show("Couldn't copy. Copy the post address from your browser instead.", false);
+    }
+  };
+  postItems.replaceChildren();
+  postActions.hidden = true;
+  postHelp.textContent = "Looking for loaded photos and videos…";
+  const response = await request("list_post").catch(() => null);
+  if (currentTab !== tab) return;
+  if (!response?.items) {
+    postHelp.textContent = REASONS[response?.reason] ?? REASONS.post_unavailable;
+    return;
+  }
+  const { items, stream } = response;
+  if (!items.length) {
+    postHelp.textContent = stream ? "Send the post to check available video and audio qualities in Fetchpath."
+      : "No direct files found. Open a slide and reopen Fetchpath, or send the post for inspection.";
+    return;
+  }
+  postActions.hidden = false;
+  sendPage.classList.add("secondary");
+  postHelp.textContent = (items.length > 1 ? items.length + " loaded items. " : "") +
+    (stream ? "For streaming video, send the post. " : "") +
+    "For more slides, advance the carousel and reopen Fetchpath. Pick on page gives you 15 seconds to click an item.";
+  const choices = new Map();
+  function updateSelection() {
+    const count = [...choices.values()].filter((box) => box.checked).length;
+    sendItems.disabled = count === 0;
+    sendItems.textContent = count ? "Send selected (" + count + ")" : "Send selected";
+  }
+  for (const [index, item] of items.entries()) {
+    const label = document.createElement("label");
+    label.className = "switch";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.captureId = crypto.randomUUID();
+    box.onchange = updateSelection;
+    choices.set(item.url, box);
+    const dimensions = document.createElement("small");
+    if (item.width && item.height) dimensions.textContent = item.width + " × " + item.height;
+    const name = document.createElement("span");
+    name.textContent = (item.slide ? "Slide " + item.slide : "Item " + (index + 1)) +
+      (item.kind === "image" ? " · Photo" : " · Video") + (item.visible ? " · In view" : "");
+    label.append(box, name, dimensions);
+    postItems.append(label);
+  }
+  updateSelection();
+  pickItem.onclick = async () => {
+    const reply = await request("pick_post").catch(() => null);
+    if (reply?.picking) window.close();
+    else show(REASONS.post_unavailable, false);
+  };
+  sendItems.onclick = async () => {
+    const selected = [...choices].filter(([, box]) => box.checked).map(([url, box]) => ({ url, captureId: box.dataset.captureId }));
+    sendItems.disabled = pickItem.disabled = true;
+    for (const box of choices.values()) box.disabled = true;
+    show("Sending…", true);
+    const reply = await request("send_post", selected).catch(() => null);
+    const sent = reply?.sent ?? [];
+    for (const [url, box] of choices) {
+      if (sent.includes(url)) {
+        box.checked = false;
+        box.dataset.sent = "true";
+      }
+      box.disabled = Boolean(box.dataset.sent);
+    }
+    pickItem.disabled = false;
+    updateSelection();
+    const ok = sent.length === selected.length;
+    show("Sent " + sent.length + " of " + selected.length + ". " + (ok ? "" : REASONS[reply?.reason] ?? REASONS.capture_failed), ok);
+  };
+}
+
 async function render() {
   const [connection, state, tab] = await Promise.all([
     api.runtime.sendMessage({ type: "probe" }),
@@ -83,6 +177,9 @@ async function render() {
   statusHelp.hidden = connected;
   sendPage.disabled = !tabUrl || !siteAllowed;
   sendPage.textContent = tabUrl && !siteAllowed ? "Blocked on this website" : "Send this page to Fetchpath";
+  sendPage.classList.remove("secondary");
+  if (siteAllowed && FetchpathPolicy.socialPost(tab.url)) sendPage.textContent = "Review post in Fetchpath";
+  void renderPost(tab, siteAllowed);
   siteCookiesRow.hidden = !tabUrl;
   siteCookiesHelp.hidden = !tabUrl;
   if (tabUrl) {

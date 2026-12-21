@@ -93,7 +93,7 @@ test("the popup's send names the page from its title", async () => {
   assert.equal(app.nativeRequests[0].request.suggested_filename, "Example Domain.html");
 });
 
-function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = [] } = {}) {
+function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = [], tab, media = [], queryTab = () => tab } = {}) {
   const state = {};
   const nativeRequests = [];
   const calls = [];
@@ -109,7 +109,14 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = []
       onAdded: noOpEvent,
     },
     cookies: { async getAll() { return cookies; } },
+    tabs: { async query() { return [queryTab()]; } },
+    scripting: { async executeScript({ target }) {
+      assert.equal(target.tabId, tab.id);
+      calls.push(["scan"]);
+      return [{ result: media }];
+    } },
     runtime: {
+      getURL: (path) => "chrome-extension://test/" + path,
       onInstalled: noOpEvent,
       onStartup: noOpEvent,
       onMessage: { addListener(listener) { messageListener = listener; } },
@@ -142,6 +149,7 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = []
     nativeRequests,
     calls,
     send: (message) => messageListener(message, {}),
+    popup: (message) => messageListener(message, { url: browser.runtime.getURL("popup.html") }),
     enable: () => messageListener({ type: "set_auto_capture", enabled: true }, {}),
     download: async (item) => { downloadListener(item); for (let i = 0; i < 20; i++) await settle(); },
     menu: async (info, tab) => { menuListener(info, tab); for (let i = 0; i < 20; i++) await settle(); },
@@ -149,6 +157,72 @@ function automaticHarness({ hostAccepts = true, siteAllowed = true, cookies = []
 }
 
 const started = { id: 7, url: "https://files.example.test/big.iso", state: "in_progress", referrer: "https://files.example.test/" };
+
+test("post selections recheck the tab and loaded items, scope cookies and keep signatures out of storage", async () => {
+  const page = "https://www.instagram.com/p/ABC/?img_index=2";
+  const tab = { url: page, id: 1 };
+  const image = "https://media.cdninstagram.com/a.jpg?sig=sensitive";
+  const video = "https://media.cdninstagram.com/b.mp4";
+  const media = [{ kind: "image", url: image }, { kind: "image", url: image },
+    { kind: "video", url: video }, { kind: "video", url: "blob:https://www.instagram.com/stream" }];
+  const cookies = ["strict", "lax", "no_restriction"].map((sameSite) => ({
+    name: sameSite, sameSite, value: "private", domain: "media.cdninstagram.com", path: "/", secure: true, hostOnly: true,
+  }));
+  const app = automaticHarness({ cookies, tab, media });
+  const list = { type: "list_post", tabId: 1, page };
+  assert.equal(await app.send(list), undefined);
+  const found = await app.popup(list);
+  assert.deepEqual(Array.from(found.items, (item) => item.url), [image, video]);
+  assert.equal(found.stream, true);
+  assert.equal(app.nativeRequests.length, 0);
+  const send = { ...list, type: "send_post", choices: [image, video].map((url, i) => ({ url, captureId: "id-" + i })) };
+  assert.equal((await app.popup(send)).sent.length, 2);
+  assert.deepEqual(app.nativeRequests.map((capture) => capture.url), [image, video]);
+  assert.deepEqual(app.nativeRequests.map((capture) => capture.capture_id), ["id-0", "id-1"]);
+  assert.equal(app.nativeRequests[0].referrer, null);
+  assert.deepEqual(Array.from(app.nativeRequests[0].cookies, (cookie) => cookie.name), ["no_restriction"]);
+  assert.doesNotMatch(JSON.stringify(await app.send({ type: "get_state" })), /sensitive|private/);
+  media.pop();
+  media.pop();
+  assert.equal((await app.popup(send)).reason, "post_changed");
+  await app.send({ type: "set_excluded", url: image, excluded: true });
+  assert.equal((await app.popup(list)).items.length, 0);
+  const scans = app.calls.length;
+  tab.url = "https://www.instagram.com/p/DIFFERENT/";
+  assert.equal((await app.popup(send)).reason, "post_changed");
+  tab.url = page;
+  await app.send({ type: "set_excluded", url: page, excluded: true });
+  assert.equal((await app.popup(list)).reason, "post_changed");
+  assert.equal(app.calls.length, scans);
+  assert.equal(app.nativeRequests.length, 2);
+});
+
+test("a later tab failure preserves acknowledged post items and retry identity", async () => {
+  const page = "https://www.instagram.com/p/ABC/";
+  const tab = { url: page, id: 2 };
+  const media = ["one", "two"].map((name) => ({ kind: "image", url: "https://s.cdninstagram.com/" + name + ".jpg" }));
+  let queries = 0;
+  const app = automaticHarness({ tab, media, queryTab() {
+    if (++queries === 3) throw new Error("tab unavailable");
+    return tab;
+  } });
+  const choices = media.map(({ url }, i) => ({ url, captureId: "selected-" + i }));
+  const request = { type: "send_post", tabId: 2, page, choices };
+  const result = await app.popup(request);
+  assert.deepEqual(Array.from(result.sent), [media[0].url]);
+  assert.equal(result.reason, "post_unavailable");
+  await app.popup({ ...request, choices: choices.slice(1) });
+  assert.deepEqual(app.nativeRequests.map((capture) => capture.capture_id), ["selected-0", "selected-1"]);
+});
+
+test("a partial social video and a YouTube player send the post for quality inspection", async () => {
+  const app = automaticHarness();
+  const ig = "https://www.instagram.com/reel/ABC/";
+  const yt = "https://www.youtube.com/watch?v=ABC";
+  await app.menu({ menuItemId: "fetchpath-send-media", srcUrl: "https://v.cdninstagram.com/a.mp4?bytestart=100" }, { url: ig });
+  await app.menu({ menuItemId: "fetchpath-send-media", srcUrl: "https://v.example.test/playback" }, { url: yt });
+  assert.deepEqual(app.nativeRequests.map((capture) => capture.url), [ig, yt]);
+});
 
 test("automatic capture does nothing until the person turns it on", async () => {
   const app = automaticHarness();

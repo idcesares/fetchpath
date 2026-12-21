@@ -425,6 +425,29 @@ extension reads, sends to the local app, and keeps on your computer.
 - A file you send starts downloading even if the window can't open. A video
   page waits, however long, until you next open Fetchpath.
 
+**Choosing photos and videos from a post**
+
+1. Open the individual Instagram post or reel, Facebook publication, X post
+   or TikTok post in its own page and click Fetchpath in the toolbar.
+   **Copy post link** keeps the publication identifier and, when present,
+   Instagram's slide number. It leaves out share tracking.
+2. Check the loaded photos and videos you want and choose **Send selected**.
+   To send one directly, choose **Pick on page** and click the image or video
+   within 15 seconds. Escape cancels. Your ordinary clicks stay unchanged
+   outside this mode.
+3. The list includes up to 20 matching files. Item numbers follow page order.
+   Slide numbers appear when the site supplies them. Advance a carousel and
+   reopen the popup to load more. If the site hides the file or Fetchpath
+   cannot match the post, try right-clicking the image itself.
+4. For a stream or YouTube video, choose **Review post in Fetchpath** or paste
+   the publication link into **Add download**. Check the available video or
+   audio qualities. **Use public preview image** asks for the page's advertised
+   image, which can be a cover or thumbnail. A pasted link alone cannot show
+   all the slides available in a signed-in tab.
+
+Site layouts and access rules change. Signed links can expire. If a transfer
+fails, check the queue before sending again and reopen the post for a fresh link.
+
 What you send includes your browser's cookies for that address, so files that
 need you to be signed in can download. The cookies go to Fetchpath on this
 computer and then only to the website they belong to. To block Fetchpath on a

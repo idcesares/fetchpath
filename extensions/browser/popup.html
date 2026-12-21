@@ -19,6 +19,19 @@
       Install Fetchpath for Windows, open it once, then reopen this window.
     </p>
 
+    <section id="post" hidden aria-labelledby="post-title">
+      <div class="post-head">
+        <h2 id="post-title"></h2>
+        <button id="copy-post" type="button" class="secondary">Copy post link</button>
+      </div>
+      <p class="help" id="post-help" role="status"></p>
+      <div id="post-items"></div>
+      <div id="post-actions" hidden>
+        <button id="send-items" type="button" disabled>Send selected</button>
+        <button id="pick-item" class="secondary" type="button">Pick on page</button>
+      </div>
+    </section>
+    <p id="result" class="result" role="status" hidden></p>
     <button id="send-page" type="button" disabled>Send this page to Fetchpath</button>
     <p class="help" id="send-help">Use it on any page, raw code, or video, or right-click any link, image, or video to send it to Fetchpath.</p>
 
@@ -34,13 +47,12 @@
     </label>
     <p class="help">When on, downloads you start in this browser go to Fetchpath instead. If Fetchpath can't take one, the browser downloads it as usual.</p>
 
-    <p id="result" class="result" role="status" hidden></p>
-
     <section id="recent-section" hidden>
       <h2>Recently sent</h2>
       <ul id="recent"></ul>
     </section>
 
+    <script src="policy.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

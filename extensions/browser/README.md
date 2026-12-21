@@ -20,7 +20,10 @@ send actions; `cookies` with HTTP/HTTPS host access
 (required since 0.5.1) reads the cookies for a sent address;
 `nativeMessaging` sends captures to the installed app; `storage` keeps local
 settings and recent redacted results; `activeTab` lets the popup use the page
-the person opened it on. `downloads` is optional: automatic capture
+the person opened it on. `scripting` runs the on-demand top-frame post picker
+for recognized publications (FP-169). The picker returns loaded file choices
+to the popup and routes selections through the embedded-media cookie policy.
+`downloads` is optional: automatic capture
 requests it only when turned on and revokes it when turned off.
 
 Run the policy and native tests from the repository root:

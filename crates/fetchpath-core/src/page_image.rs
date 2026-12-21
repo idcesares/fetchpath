@@ -25,6 +25,10 @@ pub fn inspect_page_image(page_url: &str) -> Result<Option<PageImage>, String> {
     if !is_http_url(&current) {
         return Err("Enter an HTTP or HTTPS address.".into());
     }
+    let index = photo_index_hint(page_url.trim());
+    if index == Some(0) {
+        return Ok(None);
+    }
 
     for _hop in 0..=5 {
         let response = fetchpath_http::fetch_page_head(&current, MAX_HTML_BYTES, INSPECT_TIMEOUT)
@@ -65,7 +69,7 @@ pub fn inspect_page_image(page_url: &str) -> Result<Option<PageImage>, String> {
         }
 
         let html = String::from_utf8_lossy(&response.body).into_owned();
-        return Ok(extract_image_from_html(&current, &html));
+        return Ok(extract_image(&current, &html, index));
     }
 
     Ok(None)
@@ -79,7 +83,12 @@ fn is_http_url(raw: &str) -> bool {
 
 /// Pure HTML metadata parser, unit-tested offline.
 pub fn extract_image_from_html(page_url: &str, html: &str) -> Option<PageImage> {
+    extract_image(page_url, html, photo_index_hint(page_url))
+}
+
+fn extract_image(page_url: &str, html: &str, index: Option<usize>) -> Option<PageImage> {
     let mut og_images: Vec<String> = Vec::new();
+    let mut secure_image = None;
     let mut twitter_images: Vec<String> = Vec::new();
     let mut og_image_type: Option<String> = None;
     let mut title: Option<String> = None;
@@ -97,7 +106,10 @@ pub fn extract_image_from_html(page_url: &str, html: &str) -> Option<PageImage> 
             continue;
         }
         match key.as_str() {
-            "og:image:secure_url" | "og:image" => {
+            "og:image:secure_url" if secure_image.is_none() => {
+                secure_image = resolve_image_url(page_url, &content);
+            }
+            "og:image" => {
                 if let Some(resolved) = resolve_image_url(page_url, &content)
                     && !og_images.contains(&resolved)
                 {
@@ -124,22 +136,21 @@ pub fn extract_image_from_html(page_url: &str, html: &str) -> Option<PageImage> 
         }
     }
 
-    let candidates: Vec<String> = og_images
-        .into_iter()
-        .chain(twitter_images)
-        .filter(|candidate| !is_placeholder_image(candidate))
-        .collect();
-    if candidates.is_empty() {
-        return None;
+    // Cards often repeat the cover at another resolution. Never count a
+    // second metadata family as extra slides or substitute the cover for N.
+    og_images.retain(|url| !is_placeholder_image(url));
+    if og_images.is_empty() {
+        og_images.extend(secure_image.filter(|url| !is_placeholder_image(url)));
     }
-
-    // For URLs ending in `/photo/<N>` (e.g. X multi-photo posts), prefer the
-    // Nth image when the page advertises multiple og:image entries.
-    let chosen_index = photo_index_hint(page_url)
-        .and_then(|n| n.checked_sub(1))
-        .filter(|&idx| idx < candidates.len())
-        .unwrap_or(0);
-    let image_url = candidates[chosen_index].clone();
+    let candidates = if og_images.is_empty() {
+        twitter_images
+    } else {
+        og_images
+    };
+    let image_url = candidates
+        .into_iter()
+        .filter(|url| !is_placeholder_image(url))
+        .nth(index.unwrap_or(1).checked_sub(1)?)?;
     let filename = derive_filename(&image_url, og_image_type.as_deref(), title.as_deref());
     Some(PageImage {
         url: image_url,
@@ -309,12 +320,26 @@ fn is_placeholder_image(url: &str) -> bool {
 }
 
 fn photo_index_hint(page_url: &str) -> Option<usize> {
+    let page = page_url.split('#').next()?;
+    if let Some((base, query)) = page.split_once('?')
+        && let Some((host, path)) = base.split_once("://")?.1.split_once('/')
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "instagram.com" | "www.instagram.com" | "m.instagram.com"
+        )
+        && (path.starts_with("p/") || path.contains("/p/"))
+    {
+        return query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("img_index="))
+            .map(|value| value.parse().unwrap_or(0));
+    }
     let path = page_url.split(['?', '#']).next().unwrap_or(page_url);
     let mut parts = path.trim_end_matches('/').rsplit('/');
     let last = parts.next()?;
     let prev = parts.next()?;
     if prev.eq_ignore_ascii_case("photo") {
-        last.parse::<usize>().ok().filter(|&n| n >= 1)
+        Some(last.parse::<usize>().unwrap_or(0))
     } else {
         None
     }
@@ -516,6 +541,28 @@ mod tests {
         </head></html>"#;
         assert!(
             extract_image_from_html("https://x.com/user/status/999", only_placeholder).is_none()
+        );
+    }
+
+    #[test]
+    fn explicit_slide_never_falls_back_to_a_cover_or_alternate_card() {
+        let cover = r#"<meta property="og:image" content="https://images.example.test/one.jpg">
+            <meta property="og:image:secure_url" content="https://images.example.test/one-large.jpg">
+            <meta name="twitter:image" content="https://images.example.test/preview.jpg">"#;
+        let url = "https://www.instagram.com/p/Example/?a=b&img_index=2#slide";
+        assert!(extract_image_from_html(url, cover).is_none());
+        assert!(extract_image_from_html("https://x.com/a/status/1/photo/2", cover).is_none());
+        for index in ["0", "999999999999999999999999"] {
+            let url = format!("https://x.com/a/status/1/photo/{index}");
+            assert!(extract_image_from_html(&url, cover).is_none());
+            assert_eq!(photo_index_hint(&url), Some(0));
+        }
+        let html = format!(
+            r#"{cover}<meta property="og:image" content="https://images.example.test/two.jpg">"#
+        );
+        assert_eq!(
+            extract_image_from_html(url, &html).unwrap().filename,
+            "two.jpg"
         );
     }
 

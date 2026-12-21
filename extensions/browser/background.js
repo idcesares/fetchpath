@@ -426,7 +426,10 @@ browserApi.contextMenus.onClicked.addListener((info, tab) => {
   } else if (info.menuItemId === MENU_SEND_IMAGE || info.menuItemId === MENU_SEND_MEDIA) {
     // A video element's source is often a blob: stream the page builds; the
     // page itself is what Fetchpath's media engine understands.
-    if (policy.parseHttpUrl(info.srcUrl ?? "")) {
+    const post = policy.socialPost(tab?.url);
+    const inspectVideo = info.menuItemId === MENU_SEND_MEDIA && post && !info.frameUrl &&
+      !policy.postFile(post.site, "video", info.srcUrl ?? "");
+    if (!inspectVideo && policy.parseHttpUrl(info.srcUrl ?? "")) {
       void sendLink(info.srcUrl, tab, { chosenBy: "embedded", chosenIn }).catch(() => {});
     } else if (tab?.url) {
       void sendLink(tab.url, tab).catch(() => {});
@@ -460,7 +463,167 @@ browserApi.permissions.onAdded?.addListener(async (permissions) => {
   });
 });
 
+// Runs once in the top frame's isolated world. Never inspect the surrounding
+// feed, comments in embedded posts, private application state or other tabs.
+function readPostMedia(page, permalink, pickable) {
+  if (location.href !== page) return [];
+  globalThis.fetchpathCancelPick?.();
+  const articles = 'article, [role="article"]';
+  const expected = new URL(permalink);
+  expected.searchParams.delete("img_index");
+  function path(url) {
+    if (/(^|\.)instagram\.com$/.test(url.hostname)) {
+      return url.pathname.replace(/^\/[\w.]+\/(p|reels?|tv)\//, "/$1/").replace(/\/$/, "");
+    }
+    if (/(^|\.)(twitter|x)\.com$/.test(url.hostname)) return url.pathname.replace(/\/(photo|video)\/\d+\/?$|\/$/, "");
+    return url.pathname.replace(/\/$/, "");
+  }
+  function matches(link) {
+    if (link.origin !== expected.origin || path(link) !== path(expected)) return false;
+    const query = new URL(link.href).searchParams;
+    return [...expected.searchParams].every(([key, value]) => query.get(key) === value);
+  }
+  // Require a permalink on the publication timestamp or media. A text link
+  // in another article's caption can point back to this same publication.
+  const roots = new Set();
+  for (const link of document.querySelectorAll("a[href]")) {
+    if (!matches(link) || !link.querySelector("time, img, video") || link.closest("blockquote, aside, nav, [role=link]")) continue;
+    const article = link.closest(articles);
+    if (article && !article.parentElement.closest(articles) &&
+        link.closest('[role="dialog"]') === article.closest('[role="dialog"]')) roots.add(article);
+  }
+  const [root] = roots;
+  if (roots.size !== 1) return [];
+  function belongs(element) {
+    return element.closest(articles) === root && element.closest('[role="dialog"]') === root.closest('[role="dialog"]') &&
+      !element.closest("header, nav, aside, [role=banner]");
+  }
+  function hitMedia(x, y) {
+    const [top, under] = document.elementsFromPoint(x, y);
+    if (!top || top.matches("img, video")) return top;
+    // Instagram can place an empty transparent sibling on top of the photo.
+    // Never reach through arbitrary controls, content or opaque layers.
+    if (!under?.matches("img, video") || top.parentElement !== under.parentElement || !top.matches("div:empty, span:empty") ||
+        top.closest("a,[role=button]") || !belongs(top)) return null;
+    const style = getComputedStyle(top);
+    if (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+        style.boxShadow !== "none" || style.backdropFilter !== "none" || style.filter !== "none" ||
+        style.borderImageSource !== "none" || ["Top", "Bottom", "Right", "Left"].some((side) => style["border" + side + "Width"] !== "0px") ||
+        ["::before", "::after"].some((pseudo) => getComputedStyle(top, pseudo).content !== "none")) return null;
+    return under;
+  }
+  const candidates = new Map();
+  for (const element of root.querySelectorAll("img, video")) {
+    if (!belongs(element)) continue;
+    const video = element.tagName === "VIDEO";
+    const box = element.getBoundingClientRect();
+    const width = video ? element.videoWidth : element.naturalWidth;
+    const height = video ? element.videoHeight : element.naturalHeight;
+    if (!video && (Math.min(width, height) < 140 || (box.width && box.width < 96))) continue;
+    const url = element.currentSrc || element.src;
+    if (url.length > 8192 || (!video && !url.startsWith("https:"))) continue;
+    const kind = video ? "video" : "image";
+    const slide = element.closest("[aria-posinset]")?.getAttribute("aria-posinset");
+    const item = { url, kind, width, height,
+      slide: /^[1-9]\d?$/.test(slide ?? "") ? slide : null,
+      visible: box.width > 0 && box.height > 0 && hitMedia(box.x + box.width / 2, box.y + box.height / 2) === element,
+    };
+    if (!pickable || pickable.some((choice) => choice.kind === kind && choice.url === url)) candidates.set(element, item);
+    if (candidates.size >= 64) break;
+  }
+  if (!pickable) return [...candidates.values()];
+  if (!candidates.size) return [];
+
+  // A single deliberate click, even on a transparent carousel overlay. A
+  // different click or Escape cancels. Never leave a content script installed.
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish(), 15000);
+    function finish(item) {
+      clearTimeout(timer);
+      delete globalThis.fetchpathCancelPick;
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pagehide", cancel);
+      resolve(item ? [item] : []);
+    }
+    function cancel() { finish(); }
+    function key(event) { if (event.key === "Escape") cancel(); }
+    function click(event) {
+      if (!event.isTrusted || event.button !== 0 || !event.detail) return;
+      if (location.href !== page || !root.contains(event.target) || event.target.closest("button,input")) return cancel();
+      if (event.target !== document.elementFromPoint(event.clientX, event.clientY)) return cancel();
+      const hit = hitMedia(event.clientX, event.clientY);
+      const item = candidates.get(hit);
+      if (!item || !belongs(hit) || (hit.currentSrc || hit.src) !== item.url) return cancel();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      finish(item);
+    }
+    globalThis.fetchpathCancelPick = cancel;
+    window.addEventListener("click", click, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pagehide", cancel);
+  });
+}
+
+async function postAction(message) {
+  const { page, tabId, type } = message;
+  const post = policy.socialPost(page);
+  const current = async () => {
+    const [tab] = await browserApi.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!post || tab?.id !== tabId || tab.url !== page || tab.incognito || anyExcluded([page], await readState())) return null;
+    return tab;
+  };
+  if (!await current()) return { reason: "post_changed" };
+  const scan = async (choices) => {
+    const [frame] = await browserApi.scripting.executeScript({
+      target: { tabId }, func: readPostMedia, args: [page, post.link, choices],
+    });
+    return frame?.result ?? [];
+  };
+  const state = await readState();
+  const items = [];
+  let stream = post.site === "YouTube";
+  for (const item of stream ? [] : await scan(null)) {
+    if (!policy.postFile(post.site, item.kind, item.url)) {
+      if (item.kind === "video") stream = true;
+      continue;
+    }
+    if (anyExcluded([item.url], state) || items.some((other) => other.url === item.url)) continue;
+    items.push(item);
+    if (items.length === 20) break;
+  }
+  if (type === "list_post") return { items, stream };
+  const choices = new Map(message.choices?.map(({ url, captureId }) => [url, captureId]));
+  const selected = type === "pick_post" ? await scan(items) : items.filter((item) => choices.has(item.url));
+  if (!selected.length || (type === "send_post" && selected.length !== choices.size)) return { reason: "post_changed" };
+  const sent = [];
+  try {
+    for (const item of selected) {
+      const tab = await current();
+      if (!tab || !items.some((choice) => choice.url === item.url)) return { sent, reason: "post_changed" };
+      if (type === "pick_post" && !(await scan(null)).some((entry) => entry.url === item.url)) return { sent, reason: "post_changed" };
+      const response = await sendLink(item.url, tab, { chosenBy: "embedded", chosenIn: page, captureId: choices.get(item.url) });
+      if (!response?.accepted) return { sent, reason: response?.reason ?? "capture_failed" };
+      sent.push(item.url);
+    }
+  } catch {
+    return { sent, reason: "post_unavailable" };
+  }
+  return { sent };
+}
+
 function handleMessage(message, sender) {
+  if (["list_post", "send_post", "pick_post"].includes(message?.type)) {
+    if (sender.url !== browserApi.runtime.getURL("popup.html")) return undefined;
+    if (message.type === "pick_post") {
+      void postAction(message).then((reply) => {
+        if (!reply.sent?.length) return setBadge("—", "#6b7280");
+      }).catch(() => setBadge("!", "#a33a2b"));
+      return Promise.resolve({ picking: true });
+    }
+    return postAction(message).catch(() => ({ reason: "post_unavailable" }));
+  }
   if (message?.type === "get_state") return readState();
   if (message?.type === "probe") return probe();
   if (message?.type === "send_link" && message.url) {

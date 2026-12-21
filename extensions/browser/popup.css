@@ -36,6 +36,16 @@ button {
 }
 button:hover:not(:disabled) { background: var(--fp-accent-strong); }
 button:disabled { opacity: .55; cursor: not-allowed; }
+.post-head, #post-actions:not([hidden]) { display: flex; align-items: center; gap: var(--fp-space-2); margin-bottom: var(--fp-space-2); }
+.post-head h2 { margin: 0 auto 0 0; }
+.secondary { background: transparent; color: var(--fp-text); border-color: var(--fp-line-strong); }
+.secondary:hover:not(:disabled) { background: var(--fp-surface-inset); }
+.post-head button { width: auto; min-height: 30px; font-size: var(--fp-text-sm); }
+#post-items { max-height: 172px; overflow: auto; margin-bottom: var(--fp-space-2); }
+#post-items label { padding: 6px; border-bottom: 1px solid var(--fp-line); cursor: pointer; }
+#post-items small { margin-left: auto; color: var(--fp-text-muted); }
+#post-actions button { font-size: var(--fp-text-sm); }
+#result { margin-bottom: var(--fp-space-2); }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--fp-focus); outline-offset: 2px; }
 .switch { display: flex; align-items: flex-start; gap: 10px; margin-top: var(--fp-space-1); font-weight: var(--fp-weight-strong); }
 .switch input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--fp-accent); }

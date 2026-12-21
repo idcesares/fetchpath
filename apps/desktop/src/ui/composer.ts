@@ -135,17 +135,19 @@ function classifyLink(value: string): LinkKind {
   const lastSegment = url.pathname.split("/").pop() ?? "";
   const extension = lastSegment.includes(".") ? lastSegment.split(".").pop()!.toLowerCase() : "";
   if (url.protocol === "https:" && extension === "torrent") return "torrent";
+  if (host === "facebook.com" && /^\/(?:photo|story|permalink|video)\.php$/i.test(url.pathname)) return "media";
   // A direct file on a media site (an .mp4 on archive.org) is still a file.
   if (FILE_EXTENSIONS.has(extension)) return "file";
   if (MEDIA_HOSTS.some((media) => host === media || host.endsWith(`.${media}`))) return "media";
   return "unknown";
 }
 
-function isPhotoPageLink(value: string): boolean {
+function isSocialPage(value: string): boolean {
   try {
     const url = new URL(value);
-    const host = url.hostname.toLowerCase().replace(/^www\.|^m\./, "");
-    return (host === "x.com" || host === "twitter.com") && /\/status\/\d+\/photo\/\d+\/?$/i.test(url.pathname);
+    const host = url.hostname.replace(/^(www|m|mobile|music)\./, "");
+    return /^https?:$/.test(url.protocol) && !hasUserInfo(value) && classifyLink(value) === "media" &&
+      ["x.com", "twitter.com", "instagram.com", "facebook.com", "fb.watch", "tiktok.com", "youtube.com", "youtu.be"].includes(host);
   } catch {
     return false;
   }
@@ -185,6 +187,10 @@ export function createComposer(ctx: ComposerContext): Composer {
   const linkFields = required<HTMLElement>("link-fields");
   const linkHint = required<HTMLElement>("url-hint");
   const defaultLinkHint = linkHint.innerHTML;
+  const postOptions = required<HTMLElement>("post-options");
+  const postImage = required<HTMLButtonElement>("post-image");
+  const postHint = required<HTMLElement>("post-hint");
+  const defaultPostHint = postHint.textContent;
   const metalinkOptions = required<HTMLElement>("metalink-options");
   const metalinkPath = required<HTMLInputElement>("metalink-path");
   const compatibilityOptions = required<HTMLElement>("compatibility-options");
@@ -218,6 +224,9 @@ export function createComposer(ctx: ComposerContext): Composer {
   let mediaInspection: MediaInspection | null = null;
   let inspectedMediaUrl = "";
   let inspectingMedia = false;
+  let imageIntent = 0;
+  let checkingImage = false;
+  let imageFilename: string | undefined;
   let composerFocus: HTMLElement | null = null;
   let destinationIsSuggested = true;
   let ruleFolder: string | null = null;
@@ -422,7 +431,7 @@ export function createComposer(ctx: ComposerContext): Composer {
       destinationInput.value = ruleFolder ?? ctx.defaultDestinationDir() ?? "";
       return;
     }
-    destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), suggestedFilename(first));
+    destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), imageFilename ?? suggestedFilename(first));
   }
 
   function buildDrafts(): JobDraft[] {
@@ -444,6 +453,10 @@ export function createComposer(ctx: ComposerContext): Composer {
 
   function renderPreview(): void {
     renderSourceFields();
+    const links = parseUrls();
+    postOptions.hidden = Boolean(editingJobId) || sourceMode() !== "links" || downloadKind() === "torrent" ||
+      links.length !== 1 || !isSocialPage(links[0]);
+    postImage.disabled = checkingImage || submitting || !ctx.canChangeQueue();
     const drafts = buildDrafts();
     // Single links already display their filename and URL directly in the form;
     // reserve Batch preview for 2+ links so the common single-link path stays crisp.
@@ -462,7 +475,7 @@ export function createComposer(ctx: ComposerContext): Composer {
       }
     }
     const waitingMedia = inspectingMedia && downloadKind() === "media";
-    startButton.disabled = waitingMedia || submitting || !ctx.canChangeQueue();
+    startButton.disabled = waitingMedia || checkingImage || submitting || !ctx.canChangeQueue();
     startButton.textContent = waitingMedia
       ? "Inspecting…"
       : editingJobId
@@ -514,22 +527,44 @@ export function createComposer(ctx: ComposerContext): Composer {
     }
   }
 
-  async function resolvePageImage(url: string): Promise<boolean> {
+  function cancelImageLookup(): void {
+    imageIntent++;
+    checkingImage = false;
+    postHint.textContent = defaultPostHint;
+  }
+
+  async function resolvePageImage(url: string, explicit = false): Promise<boolean> {
+    const intent = ++imageIntent;
+    if (explicit) {
+      checkingImage = true;
+      postHint.textContent = "Checking the public image metadata…";
+      renderPreview();
+    }
     try {
       const found = await invoke<PageImageView | null>("inspect_page_image", { url });
-      if (!found || parseUrls()[0] !== url) return false;
+      if (!found || imageIntent !== intent || parseUrls().length !== 1 || parseUrls()[0] !== url || editingJobId ||
+          sourceMode() !== "links" || downloadKind() === "torrent" || submitting) return false;
       kindChosenByPerson = false;
       setKind("file");
       urlInput.value = found.url;
       analyzedUrl = found.url;
-      destinationIsSuggested = true;
-      destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), found.filename);
+      imageFilename = found.filename;
+      if (destinationIsSuggested) destinationInput.value = joinPath(ruleFolder ?? ctx.defaultDestinationDir(), found.filename);
       clearFormError();
-      showNotice("Found the photo on this page — ready to add to the queue.");
+      showNotice("Using the page image. Check the file name before adding it to the queue.");
+      if (isSocialPage(url)) void adviseRules();
       renderPreview();
       return true;
     } catch {
       return false;
+    } finally {
+      if (explicit && imageIntent === intent) {
+        checkingImage = false;
+        if (parseUrls()[0] === url) {
+          postHint.textContent = "No matching public image found. Open the post in your browser and use Fetchpath to choose a loaded item.";
+        }
+        renderPreview();
+      }
     }
   }
 
@@ -605,11 +640,10 @@ export function createComposer(ctx: ComposerContext): Composer {
       repositoryUrl = "";
       showRepository(null);
     }
-    if (isPhotoPageLink(url)) {
-      setKind("file");
-      showNotice("Checking for a photo on this page…");
-      if (await resolvePageImage(url)) return;
-      clearNotice();
+    // An explicit X photo permalink already identifies the person's choice.
+    if (!checkingImage && !kindChosenByPerson && /^https?:\/\/(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com\/[^/]+\/status\/\d+\/photo\/\d+\/?(?:[?#]|$)/i.test(url)) {
+      setKind("media");
+      if (await resolvePageImage(url) || parseUrls()[0] !== url || parseUrls().length !== 1) return;
     }
     const ready = ctx.mediaToolsReady();
     if (kindChosenByPerson) {
@@ -629,14 +663,15 @@ export function createComposer(ctx: ComposerContext): Composer {
       setKind("media");
       if (!ready) {
         // Still try resolving a photo page (no yt-dlp needed for images).
-        await resolvePageImage(url);
+        if (!isSocialPage(url)) await resolvePageImage(url);
         return;
       }
       const inspection = await inspectMedia(url, true);
       if (!inspection) {
-        await resolvePageImage(url);
+        if (!isSocialPage(url) && parseUrls()[0] === url && !kindChosenByPerson) await resolvePageImage(url);
         return;
       }
+      if (downloadKind() !== "media" || parseUrls().length !== 1) return;
       setKind("media");
       applyInspection(url, inspection);
       return;
@@ -722,6 +757,8 @@ export function createComposer(ctx: ComposerContext): Composer {
   }
 
   function clearComposer(): void {
+    cancelImageLookup();
+    imageFilename = undefined;
     editingJobId = null;
     editingChecksum = false;
     form.reset();
@@ -940,6 +977,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     });
 
   kindChooser.addEventListener("change", () => {
+    if (!settingKindAutomatically) cancelImageLookup();
     mediaInspection = null;
     inspectedMediaUrl = "";
     mediaQuality.replaceChildren(new Option("Inspect a link first", ""));
@@ -996,6 +1034,7 @@ export function createComposer(ctx: ComposerContext): Composer {
   });
 
   fileSource.addEventListener("change", () => {
+    cancelImageLookup();
     clearFormError();
     clearNotice();
     advisedUrl = "";
@@ -1040,7 +1079,14 @@ export function createComposer(ctx: ComposerContext): Composer {
     });
   }
 
+  postImage.addEventListener("click", async () => {
+    const [url] = parseUrls();
+    if (checkingImage || postOptions.hidden || !isSocialPage(url)) return;
+    if (await resolvePageImage(url, true)) urlInput.focus();
+  });
+
   inspectMediaButton.addEventListener("click", async () => {
+    cancelImageLookup();
     clearFormError();
     const urls = parseUrls();
     if (urls.length !== 1) {
@@ -1054,12 +1100,14 @@ export function createComposer(ctx: ComposerContext): Composer {
     const inspection = await inspectMedia(urls[0], false);
     if (inspection) {
       applyInspection(urls[0], inspection);
-    } else if (await resolvePageImage(urls[0])) {
+    } else if (!isSocialPage(urls[0]) && parseUrls()[0] === urls[0] && await resolvePageImage(urls[0])) {
       return;
     }
   });
 
   urlInput.addEventListener("input", () => {
+    cancelImageLookup();
+    imageFilename = undefined;
     if (!urlInput.value.trim()) {
       kindChosenByPerson = false;
       analyzedUrl = "";
@@ -1122,7 +1170,7 @@ export function createComposer(ctx: ComposerContext): Composer {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!ctx.canChangeQueue() || submitting) return;
+    if (!ctx.canChangeQueue() || submitting || checkingImage) return;
     clearFormError();
     const urls = sourceMode() === "metalink" ? [] : parseUrls();
     if (urls.some(hasUserInfo)) {

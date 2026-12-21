@@ -209,7 +209,68 @@
     );
   }
 
+  // Only copy publication identifiers. Share tokens, tracking and media
+  // signatures must never become part of a copied post link.
+  function socialPost(raw) {
+    const url = parseHttpUrl(raw);
+    if (!url || url.protocol !== "https:" || url.port || url.username || url.password) return null;
+    const host = url.hostname.replace(/^(www|m|mobile)\./, "");
+    const path = url.pathname;
+    const query = url.searchParams;
+    const clean = new URL(path, url.origin);
+    let site;
+    if (host === "instagram.com" && /^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/[\w-]+\/?$/.test(path)) {
+      site = "Instagram";
+      const slide = query.get("img_index");
+      if (/^[1-9]\d?$/.test(slide ?? "")) clean.searchParams.set("img_index", slide);
+    } else if (["x.com", "twitter.com"].includes(host) && /^\/(?:\w+|i\/web)\/status\/\d+(?:\/(?:photo|video)\/\d+)?\/?$/.test(path)) {
+      site = "X";
+    } else if (host === "facebook.com") {
+      site = "Facebook";
+      const key = /^\/photo(?:\.php|\/)?$/.test(path) ? "fbid"
+        : /^\/watch\/?$/.test(path) ? "v" : /^\/(?:story|permalink)\.php$/.test(path) ? "story_fbid" : null;
+      if (key) {
+        if (!/^[\da-zA-Z]+$/.test(query.get(key) ?? "")) return null;
+        clean.searchParams.set(key, query.get(key));
+        if (key === "story_fbid" && /^\d+$/.test(query.get("id") ?? "")) clean.searchParams.set("id", query.get("id"));
+      } else if (!/^\/(?:(?:groups\/)?[\w.-]+\/(?:posts|videos|permalink)|reel|share\/[prv])\/[\w-]+\/?$/.test(path)) return null;
+    } else if (["youtube.com", "music.youtube.com", "youtu.be"].includes(host)) {
+      site = "YouTube";
+      if (host === "youtu.be") {
+        if (!/^\/[\w-]+\/?$/.test(path)) return null;
+      } else if (path === "/watch" && /^[\w-]+$/.test(query.get("v") ?? "")) {
+        clean.searchParams.set("v", query.get("v"));
+      } else if (!/^\/(?:shorts|live|embed)\/[\w-]+\/?$/.test(path)) return null;
+    } else if (host === "tiktok.com" && /^\/@[\w.]+\/(?:video|photo)\/\d+\/?$/.test(path)) {
+      site = "TikTok";
+    } else return null;
+    return { site, link: clean.href };
+  }
+
+  // The DOM is untrusted. Only offer recognizable files on the platform's
+  // media hosts. Never replay stream manifests, byte slices or blob URLs.
+  function postFile(site, kind, raw) {
+    const url = parseHttpUrl(raw);
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.port || raw.length > 8192) return false;
+    const host = url.hostname;
+    const path = url.pathname;
+    if (site === "Instagram" || site === "Facebook") {
+      if (!/\.(?:cdninstagram\.com|fbcdn\.net)$/.test(host) || /\/(?:p|s)\d+x\d+\/|\/t51\.2885-19\//i.test(path)) return false;
+    } else if (site === "X") {
+      if (kind === "image") return host === "pbs.twimg.com" && path.startsWith("/media/") &&
+        /\.(?:jpe?g|png|webp|avif)$/i.test(suggestedFilename(raw));
+      if (host !== "video.twimg.com") return false;
+    } else if (site === "TikTok") {
+      if (!/\.(?:tiktokcdn\.com|tiktokcdn-us\.com)$/.test(host)) return false;
+    } else return false;
+    if (kind === "image") return /\.(?:jpe?g|png|webp|avif|gif)$/i.test(path);
+    return kind === "video" && /\.(?:mp4|webm|mov)$/i.test(path) &&
+      !Array.from(url.searchParams.keys()).some((key) => /^(?:bytestart|byteend|range|start|end)$/i.test(key));
+  }
+
   root.FetchpathPolicy = {
+    socialPost,
+    postFile,
     parseHttpUrl,
     normalizeOrigin,
     isExcluded,

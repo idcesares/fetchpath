@@ -5,7 +5,7 @@
   "description": "Send links, images, pages and downloads to the Fetchpath download manager.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyk7GrL+N7Uc12BCU+MBrgSNjRltRNU/VBjmbq8CrzKBWxS7TRKEh5ZDtV7XsK4NtvFwPyocrfDXjLag8zYYvAnxuvKG9THp8pvnXapazBIbI6PxuDVBDXX/+rOYsuWozImi47yr5d3K+ETEOiWpTnUuPmeRgRHBJHnxR0DtW+uJg/w/ERtRV9pGJetbJclfWVs05LrS0doaX1lIt+QD2O33Oh+P9eja+1X6wOJHg41yI0/vbrTnmevXKpinlOg4G6fOg7eSBZOtb2KdLf9t/zXQ2E8QFRivCq0124bmiLbAeOo0z+O+yqAdk5WzJUSPAwsMLgth93AzOFENRLVKurwIDAQAB",
   "incognito": "not_allowed",
-  "permissions": ["contextMenus", "cookies", "nativeMessaging", "storage", "activeTab"],
+  "permissions": ["contextMenus", "cookies", "nativeMessaging", "storage", "activeTab", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "optional_permissions": ["downloads"],
   "background": {

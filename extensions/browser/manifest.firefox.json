@@ -4,7 +4,7 @@
   "version": "0.5.1",
   "description": "Send links, images, pages and downloads to the Fetchpath download manager.",
   "incognito": "not_allowed",
-  "permissions": ["contextMenus", "cookies", "nativeMessaging", "storage", "activeTab"],
+  "permissions": ["contextMenus", "cookies", "nativeMessaging", "storage", "activeTab", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "optional_permissions": ["downloads"],
   "background": {

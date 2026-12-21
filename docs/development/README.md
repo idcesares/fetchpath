@@ -36,7 +36,7 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 - [Local web UI](WEB-UI.md) — FP-104: `fetchpath.localhost` browser client, sign-in, device principal.
 - [Desktop queue and recovery](DESKTOP-QUEUE-RECOVERY.md) — FP-012.
 - [Desktop checksum](DESKTOP-CHECKSUM.md) — FP-031.
-- [Browser capture](BROWSER-CAPTURE.md) — FP-013, FP-036, FP-056, FP-078, FP-081, FP-142, FP-143.
+- [Browser capture](BROWSER-CAPTURE.md) — FP-013, FP-036, FP-056, FP-078, FP-081, FP-142, FP-143, FP-169.
 - [Media integration](MEDIA-INTEGRATION.md) — FP-014, FP-039, FP-081 (`yt-dlp` / `ffmpeg` setup and supervision).
 - [Model and dataset providers](PROVIDERS.md) — FP-022: commit-pinned Hugging Face resolution.
 - [Torrents and magnets](TORRENTS.md) — FP-021: isolated `librqbit` helper, consent boundaries, publication.

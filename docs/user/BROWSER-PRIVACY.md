@@ -1,14 +1,21 @@
 # Fetchpath browser extension privacy
 
-Updated 13 December 2026 for version 0.5.1. This page describes the Fetchpath extension for
+Updated 21 December 2026, including the unreleased post picker. This page describes the Fetchpath extension for
 Chrome and Microsoft Edge. It works with the Fetchpath app installed on your
 Windows computer.
 
 ## What the extension uses
 
 - Installing the extension gives it access to all HTTP and HTTPS websites. It
-  uses that access to read cookies for an address you send. It does not read or
-  change the pages you visit.
+  uses that access to read cookies for an address you send.
+- Opening the popup on a recognized social post lets the extension run a
+  script in the active tab's main page. It matches publication links and checks
+  image and video elements, their addresses, sizes, slide positions and
+  visibility. The results stay in memory. Listing items sends no files or
+  cookies to Fetchpath. **Copy post link** writes a link to your clipboard
+  without reading it. **Pick on page** listens for one click for up to 15
+  seconds and intercepts a matching click to send that item. Escape cancels.
+  There is no continuous page scanner or automatic carousel navigation.
 - When you send a link, image, page, or video, the extension reads the selected
   HTTP or HTTPS address and a referring page on the same site when available,
   and sends them straight to the Fetchpath native host on this computer.

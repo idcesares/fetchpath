@@ -2,6 +2,37 @@
 
 Verified 21 September 2026 for FP-013 and acceptance criteria A07/A08.
 
+## Social publications (FP-169, 21 December 2026)
+
+The toolbar recognizes individual Instagram, Facebook, X, TikTok and YouTube
+links. For supported direct files it matches one article by a permalink on its timestamp or media, reads
+the browser's [selected source](https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement/currentSrc)
+using [on-demand scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
+and offers up to 20 distinct files on known media hosts. Selection uses the
+existing embedded capture policy, with a stable ID per item for retries in
+the same popup. The click picker lasts 15 seconds. Streams and YouTube go to
+desktop inspection without exporting cookies to a helper.
+
+[Instagram carousel children](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-media/children/),
+[Facebook attachments](https://developers.facebook.com/docs/graph-api/reference/page-post/attachments/)
+and [X media expansions](https://docs.x.com/x-api/users/get-posts) are platform
+API features with their own access requirements. The extension uses no API
+tokens or private endpoints. [Photo-only Instagram posts can fail video inspection](https://github.com/yt-dlp/yt-dlp/issues/17077).
+The desktop therefore offers public preview images separately. Card metadata
+does not prove carousel order or availability. Missing indexed images do not
+fall back to the first card. An explicit X photo link still checks its image first.
+
+Verified with extension policy, background and Windows native-host tests,
+four Rust page-image tests and a production desktop frontend build. Isolated
+Chromium fixtures exercised the popup, injected script, mixed selections,
+transparent and opaque overlays (including inset shadows), moved elements,
+synthetic clicks, unrelated articles, caption backlinks and Facebook IDs
+with a simulated native reply. A separate composer
+fixture simulated Tauri replies, including a late image result after a mode change.
+No live account, Firefox runtime or end-to-end social transfer was tested.
+Unmatched markup, unloaded slides, expiring addresses and sign-in-only streams
+remain limitations. [Extractor coverage varies](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
 ## Delivered boundary
 
 Fetchpath exposes an explicit **Send link to Fetchpath** browser context-menu action. Automatic capture is separate and off by default; when enabled it observes browser downloads, hands supported ones to Fetchpath and tries to restart a browser download if the host refuses it. An unsupported URL, denied site permission, excluded origin, POST, or `blob:` workflow remains on the browser path.
