@@ -224,6 +224,8 @@ export function createComposer(ctx: ComposerContext): Composer {
   let mediaInspection: MediaInspection | null = null;
   let inspectedMediaUrl = "";
   let inspectingMedia = false;
+  let mediaIntent = 0;
+  let checkingMediaUrl = "";
   let imageIntent = 0;
   let checkingImage = false;
   let imageFilename: string | undefined;
@@ -475,7 +477,9 @@ export function createComposer(ctx: ComposerContext): Composer {
       }
     }
     const waitingMedia = inspectingMedia && downloadKind() === "media";
-    startButton.disabled = waitingMedia || checkingImage || submitting || !ctx.canChangeQueue();
+    const needsQuality = !editingJobId && downloadKind() === "media" &&
+      (links.length !== 1 || inspectedMediaUrl !== links[0] || !selectedMediaVariant());
+    startButton.disabled = waitingMedia || needsQuality || checkingImage || submitting || !ctx.canChangeQueue();
     startButton.textContent = waitingMedia
       ? "Inspecting…"
       : editingJobId
@@ -568,7 +572,22 @@ export function createComposer(ctx: ComposerContext): Composer {
     }
   }
 
-  async function inspectMedia(url: string, quiet: boolean): Promise<MediaInspection | null> {
+  function invalidateMediaCheck(): void {
+    mediaIntent++;
+    checkingMediaUrl = "";
+    if (!inspectingMedia) return;
+    inspectingMedia = false;
+    mediaInspectSpinner.hidden = true;
+    inspectMediaButton.disabled = submitting;
+    inspectMediaButton.textContent = "Inspect again";
+  }
+
+  // Only a current failure (null) may trigger an image fallback. A superseded
+  // request (undefined) has no further effects, even if its URL comes back.
+  async function inspectMedia(url: string, quiet: boolean): Promise<MediaInspection | null | undefined> {
+    const intent = ++mediaIntent;
+    checkingMediaUrl = url;
+    const current = () => intent === mediaIntent && parseUrls()[0] === url;
     const wasFocused = document.activeElement === inspectMediaButton;
     inspectingMedia = true;
     mediaInspectSpinner.hidden = false;
@@ -581,29 +600,34 @@ export function createComposer(ctx: ComposerContext): Composer {
       const inspection = await invoke<MediaInspection>("inspect_media", { url });
       // The link may have changed while the helper ran; a late answer for an
       // old link must not overwrite the current one.
-      if (parseUrls()[0] !== url) return null;
+      if (!current()) return undefined;
       return inspection;
     } catch (error) {
-      if (parseUrls()[0] !== url) return null;
+      if (!current()) return undefined;
       mediaInspection = null;
       inspectedMediaUrl = "";
+      mediaQuality.replaceChildren(new Option("No confirmed quality", ""));
+      mediaQuality.disabled = true;
+      if (downloadKind() === "media" && destinationIsSuggested) destinationInput.value = "";
       if (!quiet) {
         mediaTitle.textContent = "";
         showFormError(error);
       } else if (downloadKind() === "media") {
         mediaTitle.textContent = errorMessage(error);
+        dialogs.announce(mediaTitle.textContent);
       }
-      // The helpers may have gone missing since the last check; re-reading the
-      // status turns a repeated failure into the setup path.
-      void ctx.refreshToolsStatus();
+      // Access errors do not need another launch of the helper to check its version.
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/^(?:media\.)?(?:helper_unavailable|helper_crash|runtime_required):/.test(reason)) {
+        void ctx.refreshToolsStatus();
+      }
       return null;
     } finally {
-      inspectingMedia = false;
-      mediaInspectSpinner.hidden = true;
-      inspectMediaButton.disabled = false;
-      inspectMediaButton.textContent = "Inspect again";
-      renderPreview();
-      if (wasFocused) inspectMediaButton.focus({ preventScroll: true });
+      if (intent === mediaIntent) {
+        invalidateMediaCheck();
+        renderPreview();
+        if (wasFocused) inspectMediaButton.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -668,7 +692,7 @@ export function createComposer(ctx: ComposerContext): Composer {
       }
       const inspection = await inspectMedia(url, true);
       if (!inspection) {
-        if (!isSocialPage(url) && parseUrls()[0] === url && !kindChosenByPerson) await resolvePageImage(url);
+        if (inspection === null && !isSocialPage(url) && parseUrls()[0] === url && !kindChosenByPerson) await resolvePageImage(url);
         return;
       }
       if (downloadKind() !== "media" || parseUrls().length !== 1) return;
@@ -679,10 +703,11 @@ export function createComposer(ctx: ComposerContext): Composer {
 
     // Automatically inspect HTTP(S) link headers so file type, format, and
     // server-supplied filename are detected without manual selection.
+    const headerIntent = mediaIntent;
     const linkInfo = /^https?:\/\//i.test(url)
       ? await invoke<LinkInspectionView>("inspect_link", { url }).catch(() => null)
       : null;
-    if (parseUrls()[0] !== url) return;
+    if (headerIntent !== mediaIntent || parseUrls()[0] !== url) return;
 
     if (linkInfo?.kind === "media_page") {
       setKind("media");
@@ -775,8 +800,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     window.clearTimeout(analysisTimer);
     mediaInspection = null;
     inspectedMediaUrl = "";
-    inspectingMedia = false;
-    mediaInspectSpinner.hidden = true;
+    invalidateMediaCheck();
     mediaOptions.hidden = true;
     torrentOptions.hidden = true;
     checksumField.hidden = false;
@@ -977,6 +1001,7 @@ export function createComposer(ctx: ComposerContext): Composer {
     });
 
   kindChooser.addEventListener("change", () => {
+    invalidateMediaCheck();
     if (!settingKindAutomatically) cancelImageLookup();
     mediaInspection = null;
     inspectedMediaUrl = "";
@@ -1034,6 +1059,7 @@ export function createComposer(ctx: ComposerContext): Composer {
   });
 
   fileSource.addEventListener("change", () => {
+    invalidateMediaCheck();
     cancelImageLookup();
     clearFormError();
     clearNotice();
@@ -1097,26 +1123,34 @@ export function createComposer(ctx: ComposerContext): Composer {
       showFormError("Remove the user name and password from the address.");
       return;
     }
+    // A manual check also satisfies the pending debounced check for this URL.
+    analyzedUrl = urls[0];
     const inspection = await inspectMedia(urls[0], false);
     if (inspection) {
       applyInspection(urls[0], inspection);
-    } else if (!isSocialPage(urls[0]) && parseUrls()[0] === urls[0] && await resolvePageImage(urls[0])) {
-      return;
+    } else if (inspection === null && !isSocialPage(urls[0]) && parseUrls()[0] === urls[0]) {
+      await resolvePageImage(urls[0]);
     }
   });
 
   urlInput.addEventListener("input", () => {
+    const links = parseUrls();
+    const single = links.length === 1 ? links[0] : "";
+    if (single !== analyzedUrl) analyzedUrl = "";
+    if (single !== checkingMediaUrl) invalidateMediaCheck();
     cancelImageLookup();
     imageFilename = undefined;
     if (!urlInput.value.trim()) {
       kindChosenByPerson = false;
       analyzedUrl = "";
     }
-    if (downloadKind() === "media" && parseUrls()[0] !== inspectedMediaUrl) {
+    if (downloadKind() === "media" && (!single || single !== inspectedMediaUrl)) {
       mediaInspection = null;
+      inspectedMediaUrl = "";
       mediaQuality.replaceChildren(new Option("Inspect this link to continue", ""));
       mediaQuality.disabled = true;
-      mediaTitle.textContent = "";
+      if (!inspectingMedia) mediaTitle.textContent = "";
+      if (destinationIsSuggested && !editingJobId) destinationInput.value = "";
     }
     suggestDestination();
     window.clearTimeout(analysisTimer);

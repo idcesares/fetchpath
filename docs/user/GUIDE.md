@@ -346,7 +346,7 @@ Fetchpath can save video and audio from pages that the free tool `yt-dlp`
 supports, and lets you choose the quality. It needs two programs, `yt-dlp` and
 `ffmpeg`, which don't come with Fetchpath (Fetchpath also detects copies already
 on your `PATH`, and automatically passes a detected JavaScript runtime such as
-Deno or Node.js 22+ to `yt-dlp` for full YouTube format extraction).
+Deno or Node.js 22+ to `yt-dlp` when a site needs player scripts).
 
 **Set them up once:** choose the optional setup step in the installer, or open
 **Settings → Integrations → Video and audio** and choose
@@ -379,8 +379,15 @@ sticks for that link.
   change often, and whether a page can be saved depends on `yt-dlp`.
 - Only save what you have the right to save. Respect the website's terms and
   the creator's rights.
-- If a download fails with a sign-in or "expired" message, open the page in
-  your browser again and send the link again.
+- Fetchpath checks video pages without your browser login. If a page needs
+  sign-in or human verification, open it in your browser. A site can play
+  a video there and still refuse a separate download.
+- If the site limits requests, wait before choosing **Inspect again**.
+  Fetchpath leaves that retry to you. If YouTube requires a Proof of Origin
+  (PO) token, the current tools cannot confirm that stream.
+- For a player script error, check the yt-dlp and JavaScript runtime versions
+  under **Settings → Integrations → Video and audio**. If a quality disappears
+  or the link expires, inspect the current link and select an available quality.
 
 ## Sending links from your browser
 

@@ -5302,6 +5302,34 @@
         "extensions/browser/test/background.test.mjs",
         "extensions/browser/test/policy.test.mjs"
       ]
+    },
+    {
+      "id": "FP-171",
+      "title": "Improve signed-out media diagnostics and avoid repeated failed inspections",
+      "milestone": "M3",
+      "dependsOn": ["FP-170"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-session/src/record.rs",
+        "crates/fetchpath-session/src/characterization.rs",
+        "apps/desktop/src/ui/composer.ts",
+        "apps/desktop/src/ui/format.ts",
+        "docs/user/GUIDE.md",
+        "docs/development/MEDIA-INTEGRATION.md"
+      ],
+      "acceptanceIds": ["A05", "A09"],
+      "acceptance": "Distinguish verification, PO Token, runtime, sign-in and rate limits without leaking helper output. Stop automatic retries on access failures, clear stale format choices and test public links. No account or token provider integration.",
+      "verification": "20 media and 27 session characterization tests passed. Isolated Chromium checked overlapping requests, mode changes, disabled queue submission and specific errors. Independent review and repair recheck passed. Signed-out release CLI identified YouTube verification and downloaded an Instagram MP4 that decoded with audio.",
+      "evidence": [
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-session/src/characterization.rs",
+        "apps/desktop/src/ui/composer.ts",
+        "docs/development/MEDIA-INTEGRATION.md"
+      ]
     }
   ]
 }

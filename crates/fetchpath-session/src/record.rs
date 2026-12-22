@@ -1230,8 +1230,13 @@ pub(crate) fn action_for_code(code: &str, error: &str) -> &'static str {
         // A checksum failure needs a person: the source or the checksum is
         // wrong. It is deliberately not "retry", so it is never repeated.
         "integrity.checksum_mismatch" | "integrity.checksum_unreadable" => "check_checksum",
-        "media.source_expired" | "media.unknown_variant" => "refresh_source",
-        "media.helper_unavailable" => "configure_media_tools",
+        "media.source_expired"
+        | "media.unknown_variant"
+        | "media.auth_required"
+        | "media.verification_required"
+        | "media.attestation_required"
+        | "media.format_unavailable" => "refresh_source",
+        "media.helper_unavailable" | "media.runtime_required" => "configure_media_tools",
         "storage.destination_conflict" | "media.destination_conflict" | "destination.conflict" => {
             "choose_new_path"
         }
@@ -1306,7 +1311,7 @@ pub(crate) fn failure_code(view: &JobSnapshot) -> Option<String> {
 /// requires.
 pub(crate) fn retried_automatically(code: &str) -> bool {
     // A full drive repeats until a person frees space.
-    !code.starts_with("internal.") && code != "storage.disk_full"
+    !code.starts_with("internal.") && !matches!(code, "storage.disk_full" | "media.rate_limited")
 }
 
 /// True for an HTTP client error that repeating will not change, such as 404

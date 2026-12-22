@@ -1,6 +1,29 @@
 # Media download integration
 
-FP-014 (integration), FP-039 (pinned helpers).
+FP-014 (integration), FP-039 (pinned helpers), FP-171 (media diagnostics).
+
+## Signed-out checks (FP-171, 21 December 2026)
+
+Inspection and download retain bounded helper warnings in memory. Successful
+formats take precedence. When a request fails, the adapter checks the last
+error first and uses warnings to explain missing formats. Only fixed messages
+reach the client. Verification, account access, Proof of Origin requirements,
+player script failures and a missing quality require user action. A rate
+limit allows a manual retry but the queue does not schedule one. Fetchpath
+does not supply a browser login or a token provider to yt-dlp.
+
+The desktop clears stale quality choices after a failed inspection and keeps
+the specific reason visible in the queue. A manual inspection satisfies the
+pending automatic check. Changing links, download type or file source
+invalidates earlier results, including photo fallbacks.
+
+The media suite and session characterization tests passed. Isolated Chromium
+checked stale responses, switching to mirrors, duplicate inspections, the
+queue button and error text. A release build in an isolated data directory
+with yt-dlp 2026.08.19 returned `verification_required` for the public YouTube
+test instead of requesting account access. It listed two video qualities
+and audio for a public Instagram carousel and saved slide 3 as a 720 × 960
+MP4. Both the VP9 and AAC streams decoded. No account was used.
 
 ## User flow
 
@@ -13,7 +36,7 @@ Media and ordinary file downloads share the bounded desktop queue, history, sche
 `fetchpath-media` supervises `yt-dlp`, FFmpeg, and ffprobe as untrusted child processes:
 
 - commands receive argument arrays without a shell and `--ignore-config` prevents ambient configuration from changing behavior;
-- stdout and stderr are drained with a 512 KiB retention bound;
+- stdout and stderr are drained with an 8 MiB retention bound per stream;
 - inspection has a 60-second limit and downloads have a six-hour upper bound;
 - Windows helpers run in a new process group and cancellation terminates the process tree;
 - work stays in a unique hidden directory beside the destination;
