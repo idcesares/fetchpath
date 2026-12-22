@@ -90,9 +90,31 @@ the direct YouTube button, changed video, dialog and shared menu cases, plus
 mixed photo and video sends. Replaying the two previously downloaded GoPro
 images at PNG addresses through the extension produced two JPG suggestions
 at a simulated native host. The range requests carried no cookies or referrer.
-Both byte-identical corrected copies decoded as 1080 × 1440 JPEGs. The live
-YouTube test used the site's own menu. Testing the updated toolbar in the
-signed-in profile still requires an extension reload on an unlocked desktop.
+After reloading the unpacked build in signed-in Chrome, **Send selected**
+on slide 2 (session off) and **Pick on page** on slide 4 (session on) both
+saved new `.jpg` files. Each decoded as a 1080 × 1440 JPEG and matched the
+prior photo byte for byte. Slide 3 reached desktop review with its index
+intact. The default 960p MP4 decoded with VP9 video and AAC audio. Its
+3.087 seconds matched the player, and the 92 frames matched the earlier
+1440p selection closely (SSIM 0.991 after scaling the reference to 720 × 960).
+
+On the same YouTube video, **Use browser session** opened the menu showing
+Remove from downloads and left the offline copy in place. Reopening the
+popup reset the choice. **Review post in Fetchpath** reached the desktop
+and returned a sign-in error. An isolated check with the installed helper
+confirmed a bot verification prompt. Both `inspect_args` and `download_to_work`
+in `adapters/media/src/lib.rs` ignore external configuration and have no
+browser session input. [yt-dlp documents account risks and unavailable
+YouTube OAuth login](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies).
+
+For an authenticated file handoff, test a user-selected
+[Studio export of an owned upload](https://support.google.com/youtube/answer/56100?hl=en)
+before adding a one-shot capture. Confirm that Chrome offers a complete
+HTTP GET and that the engine can finish it before the export link expires.
+For supported regions, Google's [Data Portability API](https://developers.google.com/data-portability/user-guide/overview)
+also covers [uploaded media](https://developers.google.com/data-portability/schema-reference/youtube)
+via [signed archive URLs](https://developers.google.com/data-portability/reference/rest/v1/archiveJobs/getPortabilityArchiveState).
+Neither route was tested here or provides a general Premium-to-MP4 export.
 
 Unmatched markup, unloaded slides, expiring addresses and sign-in-only streams
 remain limitations. [Extractor coverage varies](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
