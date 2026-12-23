@@ -2,11 +2,22 @@
 
 ## 0.5.3 (FP-174)
 
-Windows x64 candidate combining the [browser integration](BROWSER-CAPTURE.md)
-and [media diagnostics](MEDIA-INTEGRATION.md) changes from FP-169 through
-FP-173 with the 0.5.2 dependency updates. The installer remains unsigned.
-Publication requires passing Windows and Linux checks, installer validation
-and verification of the downloadable installer and SHA-256 file.
+**Published 23 December 2026** as [v0.5.3](https://github.com/idcesares/fetchpath/releases/tag/v0.5.3)
+from `32d67f4` ([PR #95](https://github.com/idcesares/fetchpath/pull/95)).
+This release combines the [browser integration](BROWSER-CAPTURE.md) and
+[media diagnostics](MEDIA-INTEGRATION.md) changes from FP-169 through
+FP-173 with the 0.5.2 dependency updates.
+
+[Windows and Linux CI](https://github.com/idcesares/fetchpath/actions/runs/51245476089)
+passed at `0c03510`. The merge and tag have the same source tree. All 142
+local repository tests passed, including the binary import and native host
+checks. The desktop smoke and Windows Sandbox clean installation and upgrade
+from the published 0.5.2 passed. The lifecycle checks covered downloads,
+component updates, uninstall and data preservation.
+
+Both published files matched the local files byte for byte. The unsigned
+Windows x64 installer matched both Sandbox reports.
+Installer SHA-256 `6efda1ae76e492766dc0e81510308a408d050372d208e6eaed3356460ddcd29e`.
 
 ## 0.5.2 (FP-168)
 
