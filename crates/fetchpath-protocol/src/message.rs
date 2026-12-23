@@ -188,6 +188,10 @@ pub enum CommandResult {
     ShuttingDown,
     /// Browser captures waiting in the inbox were taken in (FP-056).
     CapturesTaken,
+    /// No job details, file names, links or failure messages are returned.
+    BrowserCaptureStatus {
+        disposition: String,
+    },
     /// `SignOutBrowsers`: every web UI session ended.
     BrowsersSignedOut,
 }

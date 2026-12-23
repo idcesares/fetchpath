@@ -143,7 +143,10 @@ pub(crate) fn authorize(principal: &Principal, command: &Command) -> Result<(), 
         Principal::User => true,
         Principal::Browser => matches!(
             command,
-            Command::CreateJob { .. } | Command::TakeBrowserCaptures
+            Command::CreateJob { .. }
+                | Command::TakeBrowserCaptures
+                | Command::BrowserCaptureStatus { .. }
+                | Command::CancelBrowserCapture { .. }
         ),
         // The person through a signed-in device (D6): view and submit only.
         // Approvals, settings, access and shutdown stay with `user`, and a

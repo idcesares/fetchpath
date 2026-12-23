@@ -109,6 +109,12 @@ export function friendlyError(job: JobSnapshot): string {
     return "This link needs attention. Paste a refreshed address to continue safely.";
   }
   if (job.action === "recapture") return "The protected browser context is unavailable. Send the link from your browser again.";
+  // Media checks return fixed, redacted explanations. Keep the specific
+  // reason visible even when several failures share a recovery action.
+  if (job.kind === "media" && job.error) {
+    const diagnostic = /^(?:media\.)?(?:auth_required|verification_required|attestation_required|rate_limited|runtime_required|format_unavailable):\s+(.+)$/.exec(job.error);
+    if (diagnostic) return diagnostic[1];
+  }
   if (job.action === "refresh_source") return "This media session expired or its qualities changed. Paste a refreshed source to retry.";
   if (job.action === "configure_media_tools") return "Video and audio need yt-dlp and ffmpeg. Set them up, then retry.";
   if (job.action === "check_checksum") {

@@ -36,7 +36,7 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 - [Local web UI](WEB-UI.md) — FP-104: `fetchpath.localhost` browser client, sign-in, device principal.
 - [Desktop queue and recovery](DESKTOP-QUEUE-RECOVERY.md) — FP-012.
 - [Desktop checksum](DESKTOP-CHECKSUM.md) — FP-031.
-- [Browser capture](BROWSER-CAPTURE.md) — FP-013, FP-036, FP-056, FP-078, FP-081, FP-142, FP-143.
+- [Browser capture](BROWSER-CAPTURE.md) — FP-013, FP-036, FP-056, FP-078, FP-081, FP-142, FP-143, FP-169.
 - [Media integration](MEDIA-INTEGRATION.md) — FP-014, FP-039, FP-081 (`yt-dlp` / `ffmpeg` setup and supervision).
 - [Model and dataset providers](PROVIDERS.md) — FP-022: commit-pinned Hugging Face resolution.
 - [Torrents and magnets](TORRENTS.md) — FP-021: isolated `librqbit` helper, consent boundaries, publication.
@@ -45,6 +45,6 @@ Task state lives only in [backlog.json](../tasks/backlog.json); these pages hold
 ## Release & quality
 
 - [Local development quality](LOCAL-QUALITY.md) — FP-106–112, FP-136, FP-137, FP-139–141, FP-144: build reproducibility, fixtures, stabilization, cleanup.
-- [Release gate](RELEASE-CANDIDATE.md) — 0.5.2 maintenance (FP-168), 0.5.1 release, 0.5.0 readiness and local candidate (FP-159, FP-162), 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
+- [Release gate](RELEASE-CANDIDATE.md) — 0.5.3 browser and media updates (FP-174), 0.5.2 maintenance (FP-168), 0.5.1 release, 0.5.0 readiness and local candidate (FP-159, FP-162), 0.4.1 security patch (FP-114), 0.4.0 release gate (FP-113), security scope and publication verdict.
 - [Windows UX and packaging](WINDOWS-PACKAGING.md) — FP-017.
 - [First end-user test](FIELD-FEEDBACK.md) — FP-040 onward.

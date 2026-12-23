@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -47,6 +47,8 @@ pub struct InboxRecord {
     pub suggested_filename: String,
     pub credential_ref: String,
     pub created_at_ms: u64,
+    #[serde(default)]
+    pub automatic: bool,
     pub processed_job_id: Option<String>,
 }
 
@@ -79,6 +81,14 @@ impl BridgeStore {
     }
 
     pub fn accept(&self, request: &CaptureRequest) -> Result<bool, String> {
+        self.accept_with_routing(request, false)
+    }
+
+    pub fn accept_with_routing(
+        &self,
+        request: &CaptureRequest,
+        automatic: bool,
+    ) -> Result<bool, String> {
         let prepared = validate_capture(request)?;
         fs::create_dir_all(self.inbox_dir()).map_err(storage_reason)?;
         fs::create_dir_all(self.secrets_dir()).map_err(storage_reason)?;
@@ -86,7 +96,9 @@ impl BridgeStore {
         let inbox_path = self.inbox_path(&request.capture_id);
         if inbox_path.exists() {
             let existing: InboxRecord = read_json(&inbox_path).map_err(storage_reason)?;
-            if existing.request_fingerprint == prepared.fingerprint {
+            if existing.automatic == automatic
+                && existing.request_fingerprint == prepared.fingerprint
+            {
                 return Ok(true);
             }
             return Err("contract.idempotency_conflict".into());
@@ -119,13 +131,19 @@ impl BridgeStore {
             suggested_filename: prepared.filename,
             credential_ref: request.capture_id.clone(),
             created_at_ms: now_ms(),
+            automatic,
             processed_job_id: None,
         };
         match write_json_once(&inbox_path, &record) {
             Ok(()) => Ok(false),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let existing: InboxRecord = read_json(&inbox_path).map_err(storage_reason)?;
-                if existing.request_fingerprint == record.request_fingerprint {
+                if existing.automatic && existing.processed_job_id.as_deref() == Some("returned") {
+                    let _ = self.remove_secret(&request.capture_id);
+                }
+                if existing.automatic == automatic
+                    && existing.request_fingerprint == record.request_fingerprint
+                {
                     Ok(true)
                 } else {
                     Err("contract.idempotency_conflict".into())
@@ -166,6 +184,45 @@ impl BridgeStore {
         let plaintext = unprotect_secret(&protected)?;
         serde_json::from_slice(&plaintext)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+
+    /// Resolve an ambiguous native disconnect. Compete for the same create-new
+    /// slot as accept, so an answer of true rules out even a late delivery.
+    /// A pending, unreadable or previously processed capture is never replaced.
+    pub fn return_if_missing(&self, id: &str) -> io::Result<bool> {
+        validate_id(id).map_err(invalid_data)?;
+        fs::create_dir_all(self.inbox_dir())?;
+        let closed = InboxRecord {
+            schema_version: SCHEMA_VERSION,
+            capture_id: id.into(),
+            request_fingerprint: String::new(),
+            redacted_url: String::new(),
+            suggested_filename: String::new(),
+            credential_ref: id.into(),
+            created_at_ms: now_ms(),
+            automatic: true,
+            processed_job_id: Some("returned".into()),
+        };
+        match write_json_once(&self.inbox_path(id), &closed) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                Ok(self.processed_job(id).as_deref() == Some("returned"))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The job receipt is keyed by the browser's UUID, never a caller-supplied job ID.
+    pub fn processed_job(&self, capture_id: &str) -> Option<String> {
+        validate_id(capture_id).ok()?;
+        let record: InboxRecord = read_json(&self.inbox_path(capture_id)).ok()?;
+        if !record.automatic
+            || record.capture_id != capture_id
+            || record.schema_version != SCHEMA_VERSION
+        {
+            return None;
+        }
+        record.processed_job_id
     }
 
     pub fn mark_processed(&self, capture_id: &str, job_id: &str) -> io::Result<()> {
@@ -364,10 +421,17 @@ fn write_json_once(path: &Path, value: &impl Serialize) -> io::Result<()> {
 }
 
 fn write_once_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    // Never expose a partially written receipt or protected context. Competing
+    // writers publish in the same directory without replacing the winner.
+    let dir = path
+        .parent()
+        .ok_or_else(|| invalid_data("missing inbox folder"))?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;
     file.flush()?;
-    file.sync_all()
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn write_json_replace(path: &Path, value: &impl Serialize) -> io::Result<()> {
@@ -584,6 +648,25 @@ mod tests {
             validate_capture(&capture).err().unwrap(),
             "bridge.cookie_scope_mismatch"
         );
+    }
+
+    #[test]
+    fn automatic_return_fences_late_delivery_and_never_reclaims_pending_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = BridgeStore::new(temp.path().to_path_buf());
+        let id = Uuid::new_v4().to_string();
+        assert!(store.return_if_missing(&id).unwrap());
+        assert!(store.return_if_missing(&id).unwrap());
+        assert!(store.accept_with_routing(&request(&id), true).is_err());
+        assert!(store.pending().unwrap().is_empty());
+        let sent = Uuid::new_v4().to_string();
+        store.accept_with_routing(&request(&sent), true).unwrap();
+        assert!(!store.return_if_missing(&sent).unwrap());
+        assert_eq!(store.pending().unwrap().len(), 1);
+        store.mark_processed(&sent, "test-job").unwrap();
+        assert!(!store.return_if_missing(&sent).unwrap());
+        assert_eq!(store.processed_job(&sent).as_deref(), Some("test-job"));
+        assert!(store.return_if_missing("../invalid").is_err());
     }
 
     #[test]

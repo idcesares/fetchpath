@@ -7,6 +7,51 @@ const context = vm.createContext({ URL });
 vm.runInContext(readFileSync(new URL("../policy.js", import.meta.url), "utf8"), context);
 const policy = context.FetchpathPolicy;
 
+test("Instagram image names follow recognized bytes and keep the original on unknown data", () => {
+  for (const [header, suffix] of [
+    ["\xff\xd8\xff", "jpg"], ["\x89PNG\r\n\x1a\n", "png"], ["RIFF1234WEBP", "webp"],
+    ["GIF89a", "gif"], ["0000ftypavif", "avif"], ["<html>", "png"],
+  ]) {
+    assert.equal(policy.photoFilename("photo.png", Buffer.from(header, "latin1")), "photo." + suffix);
+  }
+  assert.equal(policy.photoFilename("photo.jpg", Buffer.from("\x89PNG\r\n\x1a\n", "latin1")), "photo.png");
+});
+
+test("social permalinks preserve the publication or slide and discard tracking", () => {
+  for (const link of [
+    "https://www.instagram.com/p/ABC-12/?img_index=3",
+    "https://instagram.com/creator/reel/Q_2/",
+    "https://www.facebook.com/photo.php?fbid=123",
+    "https://m.facebook.com/story.php?story_fbid=pfbidABC&id=7",
+    "https://www.facebook.com/author/posts/123",
+    "https://x.com/author/status/123/photo/2",
+    "https://twitter.com/author/status/123",
+    "https://www.youtube.com/watch?v=video-1",
+    "https://youtu.be/video-1",
+    "https://www.youtube.com/shorts/video-1",
+    "https://www.tiktok.com/@creator/video/1234",
+  ]) {
+    const url = new URL(link);
+    url.searchParams.set("share", "private");
+    assert.equal(policy.socialPost(url.href + "#tracking")?.link, link);
+  }
+  for (const url of ["https://instagram.com/", "https://instagram.com/creator/", "https://www.youtube.com/feed",
+    "https://x.com.example.org/a/status/1", "https://user@x.com/a/status/1", "https://facebook.com/photo.php"]) {
+    assert.equal(policy.socialPost(url), null);
+  }
+});
+
+test("post files exclude unrelated hosts, avatars, segmented streams and credentials", () => {
+  assert.ok(policy.postFile("X", "image", "https://pbs.twimg.com/media/abc?format=jpg&name=large"));
+  assert.ok(policy.postFile("Facebook", "video", "https://video.xx.fbcdn.net/a.mp4?sig=a"));
+  assert.equal(policy.postFile("X", "image", "https://pbs.twimg.com/profile_images/a.jpg"), false);
+  for (const raw of ["blob:https://instagram.com/id", "https://a.cdninstagram.com/file.m3u8",
+    "https://a.cdninstagram.com/file.mp4?bytestart=5", "https://a.cdninstagram.com.evil.test/a.mp4",
+    "https://me@a.fbcdn.net/file.mp4", "http://a.fbcdn.net/file.mp4"]) {
+    assert.equal(policy.postFile("Instagram", "video", raw), false);
+  }
+});
+
 test("accepts only HTTP sources and enforces exact-origin exclusions", () => {
   assert.equal(policy.normalizeOrigin("https://files.example.test/a"), "https://files.example.test");
   assert.equal(policy.normalizeOrigin("blob:https://files.example.test/id"), null);

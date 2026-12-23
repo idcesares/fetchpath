@@ -606,6 +606,11 @@ fn each_failure_maps_to_the_step_a_person_or_the_queue_takes_next() {
             "refresh_source",
         ),
         ("media.unknown_variant: 137+140", "refresh_source"),
+        ("auth_required: account needed", "refresh_source"),
+        ("verification_required: check stopped", "refresh_source"),
+        ("attestation_required: missing token", "refresh_source"),
+        ("format_unavailable: choose a quality", "refresh_source"),
+        ("runtime_required: missing runtime", "configure_media_tools"),
         (
             "media.helper_unavailable: yt-dlp not found",
             "configure_media_tools",
@@ -650,6 +655,7 @@ fn each_failure_maps_to_the_step_a_person_or_the_queue_takes_next() {
 #[test]
 fn unrecognized_and_internal_errors_offer_a_retry_but_are_never_retried_automatically() {
     for error in [
+        "rate_limited: wait before trying again",
         "",
         "internal.unknown: something new",
         "internal.metadata_failure: journal",

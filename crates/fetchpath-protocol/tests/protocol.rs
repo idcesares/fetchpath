@@ -320,6 +320,12 @@ fn every_command() -> Vec<Command> {
         Command::GetSettings,
         Command::TakeLinkReviews,
         Command::TakeBrowserCaptures,
+        Command::CancelBrowserCapture {
+            capture_id: "4430cd29-84d6-47ce-ae88-6f3ed40989cf".into(),
+        },
+        Command::BrowserCaptureStatus {
+            capture_id: "4430cd29-84d6-47ce-ae88-6f3ed40989cf".into(),
+        },
         Command::UpdateSettings {
             settings: settings(),
         },
@@ -443,6 +449,8 @@ fn every_command() -> Vec<Command> {
             | Command::WithdrawOffer { .. }
             | Command::GetSettings
             | Command::TakeLinkReviews
+            | Command::CancelBrowserCapture { .. }
+            | Command::BrowserCaptureStatus { .. }
             | Command::TakeBrowserCaptures
             | Command::UpdateSettings { .. }
             | Command::ApproveJob { .. }
@@ -796,6 +804,9 @@ fn every_result() -> Vec<CommandResult> {
         },
         CommandResult::ShuttingDown,
         CommandResult::CapturesTaken,
+        CommandResult::BrowserCaptureStatus {
+            disposition: "pending".into(),
+        },
         CommandResult::WebUiLink { url: secret_url() },
         CommandResult::BrowsersSignedOut,
     ];
@@ -829,6 +840,7 @@ fn every_result() -> Vec<CommandResult> {
             | CommandResult::Offer { .. }
             | CommandResult::Inbox { .. }
             | CommandResult::ShuttingDown
+            | CommandResult::BrowserCaptureStatus { .. }
             | CommandResult::CapturesTaken
             | CommandResult::BrowsersSignedOut
             | CommandResult::CompatibilityCredentialRegistered { .. }
@@ -1342,6 +1354,7 @@ fn commands_are_classified_for_mutation_dispatch() {
         "GetSettings",
         "TakeLinkReviews",
         "TakeBrowserCaptures",
+        "BrowserCaptureStatus",
         "GetAgentPolicies",
         "ListRules",
         "CacheStatus",

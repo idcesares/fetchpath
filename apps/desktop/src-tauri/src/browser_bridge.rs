@@ -13,8 +13,21 @@ const FIREFOX_EXTENSION_ID: &str = "browser@fetchpath.app";
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum HostRequest {
-    Probe { schema_version: u32 },
+    Probe {
+        schema_version: u32,
+        browser: Option<String>,
+        revision: Option<String>,
+    },
     Capture(CaptureRequest),
+    Automatic(CaptureRequest),
+    CaptureStatus {
+        #[serde(default)]
+        resolve_missing: bool,
+        #[serde(default)]
+        cancel: bool,
+        schema_version: u32,
+        capture_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,29 +55,92 @@ pub fn run_native_host() {
         match read_message(io::stdin())
             .and_then(|bytes| serde_json::from_slice::<HostRequest>(&bytes).map_err(invalid_data))
         {
-            Ok(HostRequest::Probe { schema_version }) if schema_version == SCHEMA_VERSION => {
+            Ok(HostRequest::Probe {
+                schema_version,
+                browser,
+                revision,
+            }) if schema_version == SCHEMA_VERSION => {
+                if let (Some(browser), Some(revision)) = (browser, revision)
+                    && args
+                        .iter()
+                        .any(|arg| arg == &format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/"))
+                {
+                    crate::browser_setup::record_probe(&browser, &revision);
+                }
                 accepted(None, false, "probe_ack")
             }
             Ok(HostRequest::Probe { .. }) => rejected(None, "contract.unsupported_version"),
-            Ok(HostRequest::Capture(request)) => match BridgeStore::default_for_user()
-                .map_err(storage_reason)
-                .and_then(|store| store.accept(&request))
-            {
-                Ok(deduplicated) => {
-                    nudge_engine();
-                    launch_desktop();
-                    accepted(Some(request.capture_id), deduplicated, "capture_ack")
+            Ok(HostRequest::CaptureStatus {
+                resolve_missing,
+                cancel,
+                schema_version,
+                capture_id,
+            }) => {
+                if schema_version != SCHEMA_VERSION {
+                    rejected(None, "contract.unsupported_version")
+                } else if resolve_missing
+                    && !cancel
+                    && BridgeStore::default_for_user()
+                        .and_then(|store| store.return_if_missing(&capture_id))
+                        .unwrap_or(false)
+                {
+                    accepted(Some(capture_id), false, "resume")
+                } else if let Some(status) = capture_status(&capture_id, cancel) {
+                    accepted(Some(capture_id), false, status)
+                } else {
+                    rejected(None, "bridge.status_unavailable")
                 }
-                Err(reason) => rejected(Some(request.capture_id), &reason),
-            },
+            }
+            Ok(HostRequest::Automatic(request)) => capture(request, true),
+            Ok(HostRequest::Capture(request)) => capture(request, false),
             Err(error) => rejected(None, &format!("bridge.invalid_message:{error}")),
         }
     };
     let _ = write_message(io::stdout(), &response);
 }
 
-/// How long the browser waits on the engine for a capture, at most. The
-/// capture is already safe in the inbox; this only decides how soon it shows.
+fn capture_status(id: &str, cancel: bool) -> Option<&'static str> {
+    use fetchpath_protocol::launch::{self, EngineHome};
+    let home = EngineHome::from_env().ok()?;
+    match launch::browser_capture_status(&home, id, cancel)?.as_str() {
+        "pending" => Some("pending"),
+        "active" => Some("active"),
+        "stopping" => Some("stopping"),
+        "completed" => Some("completed"),
+        "cancelled" => Some("cancelled"),
+        "removed" => Some("removed"),
+        "resume" => Some("resume"),
+        "review" => Some("review"),
+        _ => None,
+    }
+}
+
+fn capture(request: CaptureRequest, automatic: bool) -> HostResponse {
+    // An automatic transfer still has a live original in Chrome. Confirm the
+    // engine can track it before writing a capture it might ingest much later.
+    if automatic
+        && (request.schema_version != SCHEMA_VERSION
+            || !nudge_engine()
+            || capture_status(&request.capture_id, false).is_none())
+    {
+        return rejected(Some(request.capture_id), "bridge.engine_unavailable");
+    }
+    match BridgeStore::default_for_user()
+        .map_err(storage_reason)
+        .and_then(|store| store.accept_with_routing(&request, automatic))
+    {
+        Ok(deduplicated) => {
+            nudge_engine();
+            if !automatic || capture_status(&request.capture_id, false) == Some("review") {
+                launch_desktop();
+            }
+            accepted(Some(request.capture_id), deduplicated, "capture_ack")
+        }
+        Err(reason) => rejected(Some(request.capture_id), &reason),
+    }
+}
+
+/// Bound each engine wake while the browser waits for a response.
 const NUDGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Hands the capture to the engine as the `browser` principal (FP-056): a
@@ -72,18 +148,21 @@ const NUDGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// beside this host is started and takes it in as it starts. No window is
 /// needed. A failure changes nothing: the capture waits in the inbox for the
 /// next engine, which is what the extension was told.
-fn nudge_engine() {
+fn nudge_engine() -> bool {
     use fetchpath_protocol::launch::{self, EngineHome};
     use fetchpath_protocol::pipe::Limits;
     let Some(engine) = std::env::current_exe()
         .ok()
         .and_then(|host| host.parent().map(|dir| dir.join("fetchpath.exe")))
     else {
-        return;
+        return false;
     };
-    if let Ok(home) = EngineHome::from_env() {
-        let _ = launch::nudge_for_browser(&home, &engine, Limits::default(), NUDGE_WAIT);
-    }
+    EngineHome::from_env().is_ok_and(|home| {
+        matches!(
+            launch::nudge_for_browser(&home, &engine, Limits::default(), NUDGE_WAIT),
+            Ok(launch::Nudged::Taken)
+        )
+    })
 }
 
 /// Starts Fetchpath, or brings it forward when it is already running (a

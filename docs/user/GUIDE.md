@@ -72,10 +72,10 @@ option, sets the terms for using Fetchpath.
    [Choosing components](#choosing-components). On the same page, an unticked
    box offers to download the video and audio tools from their publishers now;
    it defaults to No, and you can do it later in Settings. If you installed
-   browser integration, you can also choose to open the bundled browser
-   extension folder and see the Chrome or Edge setup steps; that choice
-   defaults to No too, and silent setup skips both. The browser still asks you
-   to load the extension.
+   browser integration, choose **Run Fetchpath and connect my browser** on
+   the finish page to see the Chrome or Edge setup steps. Without the desktop
+   app, Setup offers to open the extension folder instead. Silent setup skips
+   both. You choose whether to load the extension in the browser.
    Fetchpath installs just for you, doesn't ask for administrator rights,
    and goes into `%LOCALAPPDATA%\Fetchpath`. If you install the desktop app
    and your PC doesn't have the Microsoft Edge WebView2 Runtime (almost every
@@ -346,7 +346,7 @@ Fetchpath can save video and audio from pages that the free tool `yt-dlp`
 supports, and lets you choose the quality. It needs two programs, `yt-dlp` and
 `ffmpeg`, which don't come with Fetchpath (Fetchpath also detects copies already
 on your `PATH`, and automatically passes a detected JavaScript runtime such as
-Deno or Node.js 22+ to `yt-dlp` for full YouTube format extraction).
+Deno or Node.js 22+ to `yt-dlp` when a site needs player scripts).
 
 **Set them up once:** choose the optional setup step in the installer, or open
 **Settings → Integrations → Video and audio** and choose
@@ -379,8 +379,15 @@ sticks for that link.
   change often, and whether a page can be saved depends on `yt-dlp`.
 - Only save what you have the right to save. Respect the website's terms and
   the creator's rights.
-- If a download fails with a sign-in or "expired" message, open the page in
-  your browser again and send the link again.
+- Fetchpath checks video pages without your browser login. If a page needs
+  sign-in or human verification, open it in your browser. A site can play
+  a video there and still refuse a separate download.
+- If the site limits requests, wait before choosing **Inspect again**.
+  Fetchpath leaves that retry to you. If YouTube requires a Proof of Origin
+  (PO) token, the current tools cannot confirm that stream.
+- For a player script error, check the yt-dlp and JavaScript runtime versions
+  under **Settings → Integrations → Video and audio**. If a quality disappears
+  or the link expires, inspect the current link and select an available quality.
 
 ## Sending links from your browser
 
@@ -391,24 +398,21 @@ extension to your browser once:
 The [browser extension privacy page](BROWSER-PRIVACY.md) explains what the
 extension reads, sends to the local app, and keeps on your computer.
 
-1. Open **Settings → Integrations → Browser extension**. It should say Fetchpath is
-   connected to Chrome and Edge.
-2. Choose **Connect Chrome** or **Connect Edge** to open your browser's
-   extensions page and copy the extension folder path (or use **Copy Chrome
-   address** / **Copy Edge address** to open the page manually).
-3. Turn on **Developer mode** (a switch on that page).
-4. Choose **Load unpacked**. In the folder picker, paste the copied folder path
-   into the address bar at the top and press <kbd>Enter</kbd>, then choose
-   **Select Folder**:
+1. Open **Settings → Integrations → Browser extension** and choose
+   **Install Chrome extension** or **Set up Edge**.
+2. In the profile you want, choose **Extensions → Manage extensions** and
+   turn on **Developer mode**. In Chrome, you can also enter `chrome://extensions`.
+3. Drag the **browser-extension** folder selected in File Explorer onto that page.
+   Leave the folder in its original location. If dragging fails, expand **Copy
+   addresses or use Load unpacked** in Settings and follow the folder picker instructions.
+4. Settings confirms the connection automatically. To recheck, click Fetchpath
+   in the browser toolbar. The popup should say **Connected to Fetchpath**.
 
-   ```text
-   %LOCALAPPDATA%\Fetchpath\browser-extension
-   ```
-
-   **Copy folder path** in Settings copies exactly this folder, and
-   **Open extension folder** shows it in File Explorer.
-5. Pin Fetchpath to the toolbar (the puzzle-piece icon, then the pin) and
-   click it. It should say **Connected to Fetchpath**.
+Desktop updates replace the files in the same folder while Browser integration
+is installed. Click Fetchpath in the toolbar and choose **Reload extension**
+when offered, or choose **Reload** on its card in **Manage extensions**.
+A past confirmation in Settings shows
+the last check for that browser on this PC, across profiles.
 
 **Using it:**
 
@@ -425,18 +429,72 @@ extension reads, sends to the local app, and keeps on your computer.
 - A file you send starts downloading even if the window can't open. A video
   page waits, however long, until you next open Fetchpath.
 
-What you send includes your browser's cookies for that address, so files that
-need you to be signed in can download. The cookies go to Fetchpath on this
+**Choosing photos and videos from a post**
+
+1. Open the individual Instagram post or reel, Facebook publication, X post
+   or TikTok post in its own page and click Fetchpath in the toolbar.
+   **Copy post link** keeps the publication identifier and, when present,
+   Instagram's slide number. It leaves out share tracking.
+2. Check the loaded photos and videos you want and choose **Send selected**.
+   To send one directly, choose **Pick on page** and click the image or video
+   within 15 seconds. Escape cancels. Your ordinary clicks stay unchanged
+   outside this mode. These two actions omit cookies by default. If a file
+   needs sign-in, check **Use browser session** before the next send or pick.
+   Only cookies allowed for the file address can be used. Check the queue
+   before retrying a timeout and use the same setting for that retry.
+3. The list includes up to 20 matching files. Item numbers follow page order.
+   Slide numbers appear when the site supplies them. Advance a carousel and
+   reopen the popup to load more. If the site hides the file or Fetchpath
+   cannot match the post, try right-clicking the image itself.
+4. For an Instagram video, move to the video slide first. Reopen the popup
+   and choose **Review post in Fetchpath**. Keep the `img_index` in a copied
+   link. Without it the video helper checks only the first slide. Photo slides
+   are available through **Send selected**.
+5. For a stream or YouTube video, choose **Review post in Fetchpath** or paste
+   the publication link into **Add download**. Check the available video or
+   audio qualities. **Use public preview image** asks for the page's advertised
+   image, which can be a cover or thumbnail. A pasted link alone cannot show
+   all the slides available in a signed-in tab.
+6. To watch offline in YouTube, open the video on `www.youtube.com/watch`,
+   check **Use browser session** and choose **Open YouTube download options**.
+   If the video menu opens, choose **Download**. YouTube may require Premium.
+   This stays in [YouTube's offline library](https://support.google.com/youtube/answer/11977233?hl=en).
+   Fetchpath's video helper remains signed out.
+
+For Instagram photos the extension checks the image signature before sending
+the file. For example, a JPEG served at a `.png` address gets a `.jpg` name.
+If the check fails, the original name is kept. Existing files are unchanged.
+
+Site layouts and access rules change. Signed links can expire. If a transfer
+fails, check the queue before sending again and reopen the post for a fresh link.
+
+Right-click and automatic file sends include your browser's applicable cookies
+by default. The cookies go to Fetchpath on this
 computer and then only to the website they belong to. To block Fetchpath on a
 website, open the toolbar popup there and turn off **Allow Fetchpath on** that
 website. The extension does not run in private windows. (Video pages are handed over without your sign-in.) See
 [extension privacy](BROWSER-PRIVACY.md).
 
 **Automatic mode.** In the toolbar popup, turn on **Send downloads to Fetchpath
-automatically** and allow the download permission the browser asks for. From then on,
-downloads you start in the browser go to Fetchpath instead. If the native host
-refuses a handoff, the extension tries to restart the browser download. It's
-off until you turn it on.
+automatically** and allow the download and request permissions. Fetchpath
+becomes the default for eligible HTTP and HTTPS file downloads in this profile.
+Form submissions, private windows, unverified requests and files Chrome
+finishes before they can be paused stay in the browser.
+
+- Choose **Keep next download in browser** for a one-time exception. It expires
+  after two minutes. Use **File types to keep in the browser** to save a list
+  such as `pdf, zip, tar.gz`. Clear the list and save to remove the exceptions.
+  You can also turn off **Allow Fetchpath on** for the current website.
+- Chrome keeps the original paused while Fetchpath works, including retries.
+  When Fetchpath succeeds, the extension clears that paused copy. If the host
+  is unavailable before handoff, refuses the request or reports a final transfer
+  failure, the extension tries to resume the original. The site must still
+  allow the download to continue.
+- Cancelling a job, a required review or a checksum failure does not start
+  a browser retry. If contact is lost after submission, the extension waits
+  for the result to avoid a duplicate. Reopen Fetchpath to restore contact.
+  Manage active jobs in Fetchpath. If you resume or cancel the original in
+  Chrome, the extension also asks Fetchpath to stop that transfer.
 
 **Why "Developer mode"?** The extension isn't listed in the Chrome Web Store
 or Edge Add-ons yet, so the browser treats it as an extension you added

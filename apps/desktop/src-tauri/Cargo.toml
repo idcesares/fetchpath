@@ -1,6 +1,6 @@
 [package]
 name = "fetchpath-desktop"
-version = "0.5.2"
+version = "0.5.3"
 description = "Fetchpath Windows desktop application"
 authors = ["Fetchpath contributors"]
 edition.workspace = true
@@ -19,6 +19,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dependencies]
 fetchpath-protocol = { path = "../../../crates/fetchpath-protocol" }
@@ -34,5 +36,4 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 # Setup test link QR code (FP-117): the encoder only, no image or SVG features.
 qrcode = { workspace = true }
 
-[dev-dependencies]
 tempfile = { workspace = true }

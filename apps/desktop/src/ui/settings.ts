@@ -90,6 +90,12 @@ interface SetupReport {
   };
 }
 
+interface BrowserConnection {
+  browser: string;
+  checkedAt: number;
+  needsReload: boolean;
+}
+
 interface BrowserSetupStatus {
   extensionDir: string | null;
   browsers: Array<{ browser: string; registered: boolean }>;
@@ -270,6 +276,7 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
       }
       settingsForm.setAttribute("aria-label", `${button.textContent} settings`);
       settingsForm.scrollTop = 0;
+      if (settingsDialog.open) watchConnections();
     });
   }
 
@@ -282,6 +289,7 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
   settingsCloseButton.addEventListener("click", () => settingsDialog.close());
   settingsCloseX.addEventListener("click", () => settingsDialog.close());
   settingsDialog.addEventListener("close", () => {
+    watchConnections();
     sharePanel.onDialogClose();
     lanPanel.onDialogClose();
     dialogs.restoreDialogFocus(openSettingsButton, settingsDialog);
@@ -321,38 +329,87 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
     }
   }
 
-  function renderBrowserSetup(status: BrowserSetupStatus): void {
-    // Firefox's host is registered for a future signed add-on, but it cannot load
-    // this extension yet, so it is not named as connected.
-    const registered = status.browsers
-      .filter((entry) => entry.registered && entry.browser !== "Firefox")
-      .map((entry) => entry.browser);
-    const ready = registered.length > 0 && status.extensionDir !== null;
-    browserSetupState.dataset.ready = String(ready);
-    browserSetupState.textContent = ready
-      ? `Fetchpath is connected to ${registered.join(" and ")}. Add the extension to your browser to send links.`
-      : "The browser connection is set up by the Fetchpath installer.";
-    browserSetupDetail.textContent = ready
-      ? "Firefox is not supported yet: it only accepts signed add-ons."
-      : "This copy was not installed with the installer, so browser capture is unavailable here.";
-    browserSetupSteps.hidden = !ready;
-    browserManualDetails.hidden = !ready;
-    browserExtensionPath.textContent = status.extensionDir ?? "";
-    for (const button of [
-      browserConnectChrome,
-      browserConnectEdge,
-      browserOpenFolder,
-      browserCopyFolder,
-      browserCopyChrome,
-      browserCopyEdge,
-    ]) {
-      button.hidden = !ready;
+  let registeredBrowsers: string[] = [];
+  let watchGeneration = 0;
+  let watchTimer: number | undefined;
+  let waitingFor: string | undefined;
+  let watchStarted = 0;
+
+  function renderConnections(connections: BrowserConnection[], baseline: Map<string, number>): void {
+    const now = Date.now();
+    const known = connections.filter((entry) => registeredBrowsers.includes(entry.browser) && entry.checkedAt <= now);
+    const latest = known.sort((a, b) => b.checkedAt - a.checkedAt)[0];
+    const target = waitingFor ? known.find((entry) => entry.browser === waitingFor) : latest;
+    const stale = known.filter((entry) => entry.needsReload).map((entry) => entry.browser);
+    const fresh = target && !target.needsReload && target.checkedAt >= watchStarted
+      && target.checkedAt !== baseline.get(target.browser) && now - target.checkedAt < 30000;
+    if (fresh) waitingFor = undefined;
+    let headline = "Add or reload the extension";
+    let detail = "Already installed? Click Reload on the Fetchpath card in Extensions to use the updated files.";
+    delete browserSetupState.dataset.ready;
+    if (waitingFor && !target?.needsReload) {
+      headline = `Waiting for ${waitingFor}…`;
+      const address = waitingFor === "Chrome" ? "chrome://extensions" : "edge://extensions";
+      detail = `Open ${address} in your preferred profile. If Fetchpath is already listed, click Reload on its card.`;
+    } else if (target?.needsReload || (stale.length && !fresh)) {
+      headline = `Reload Fetchpath in ${stale.join(" and ")}`;
+      detail = "Desktop Setup updated the files. Click Fetchpath in the browser toolbar and choose Reload extension, or use Reload in Manage extensions.";
+      browserSetupState.dataset.ready = "false";
+    } else if (target) {
+      headline = fresh ? `${target.browser} connected` : `${target.browser} last confirmed ${new Date(target.checkedAt).toLocaleString()}`;
+      detail = fresh
+        ? "Right-click a link and choose Send link to Fetchpath."
+        : "Open the Fetchpath toolbar button to check again. Desktop updates keep the extension files in place.";
+      browserSetupState.dataset.ready = "true";
     }
+    if (browserSetupState.textContent !== headline) browserSetupState.textContent = headline;
+    if (browserSetupDetail.textContent !== detail) browserSetupDetail.textContent = detail;
+    browserSetupSteps.hidden = Boolean(target && !waitingFor);
+    const label = known.some((entry) => entry.browser === "Chrome") ? "Set up Chrome" : "Install Chrome extension";
+    if (browserConnectChrome.textContent !== label) browserConnectChrome.textContent = label;
+  }
+
+  // Only read local check-ins while this panel is visible. Do not repeatedly
+  // query the registry or start a browser, host or engine to check availability.
+  function watchConnections(browser?: string): void {
+    const generation = ++watchGeneration;
+    window.clearTimeout(watchTimer);
+    waitingFor = browser;
+    watchStarted = Date.now();
+    if (!settingsDialog.open || browserSetupState.closest("fieldset")?.hidden || !registeredBrowsers.length) return;
+    let baseline: Map<string, number> | undefined;
+    async function check(): Promise<void> {
+      const connections = await invoke<BrowserConnection[]>("browser_connections").catch(() => null);
+      if (generation !== watchGeneration) return;
+      if (connections) {
+        baseline ??= new Map(connections.map((entry) => [entry.browser, entry.checkedAt]));
+        renderConnections(connections, baseline);
+      } else {
+        delete browserSetupState.dataset.ready;
+        browserSetupState.textContent = "Could not check the browser connection.";
+      }
+      watchTimer = window.setTimeout(check, 1500);
+    }
+    void check();
   }
 
   async function refreshBrowserSetup(): Promise<void> {
     try {
-      renderBrowserSetup(await invoke<BrowserSetupStatus>("browser_setup_status"));
+      const status = await invoke<BrowserSetupStatus>("browser_setup_status");
+      registeredBrowsers = status.browsers
+        .filter((entry) => status.extensionDir && entry.registered && entry.browser !== "Firefox")
+        .map((entry) => entry.browser);
+      browserConnectChrome.hidden = !registeredBrowsers.includes("Chrome");
+      browserConnectEdge.hidden = !registeredBrowsers.includes("Edge");
+      browserManualDetails.hidden = !registeredBrowsers.length;
+      browserExtensionPath.textContent = status.extensionDir ?? "";
+      if (!registeredBrowsers.length) {
+        browserSetupSteps.hidden = true;
+        browserSetupState.dataset.ready = "false";
+        browserSetupState.textContent = "Browser integration unavailable";
+        browserSetupDetail.textContent = "Run Fetchpath Setup and select Browser integration.";
+      }
+      watchConnections();
     } catch (error) {
       browserSetupState.textContent = "Could not check the browser extension.";
       browserSetupDetail.textContent = errorMessage(error);
@@ -388,13 +445,10 @@ export function createSettingsPanel(ctx: SettingsPanelContext): SettingsPanel {
     button.addEventListener("click", async () => {
       clearSettingsError();
       try {
-        // Copied first: the folder picker the browser shows next needs it.
-        await navigator.clipboard.writeText(browserExtensionPath.textContent ?? "");
+        watchConnections(browser);
         await invoke("connect_browser", { browser });
-        setSettingsStatus(
-          `Opened ${browser}'s extensions page and the folder, and copied the folder path. Turn on Developer mode, choose Load unpacked and paste it.`,
-        );
       } catch (error) {
+        watchConnections();
         showSettingsError(error);
       }
     });

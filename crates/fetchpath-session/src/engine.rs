@@ -226,6 +226,7 @@ enum Outcome {
     Job(String),
     Jobs(Vec<String>),
     Control(ControlOutcome, String),
+    BrowserCancel(String),
     Removed(String),
     Settings,
     AgentPolicies,
@@ -237,7 +238,9 @@ enum Outcome {
 impl Outcome {
     fn jobs(&self) -> HashSet<String> {
         match self {
-            Self::Job(id) | Self::Control(_, id) | Self::Removed(id) => HashSet::from([id.clone()]),
+            Self::BrowserCancel(id) | Self::Job(id) | Self::Control(_, id) | Self::Removed(id) => {
+                HashSet::from([id.clone()])
+            }
             Self::Jobs(ids) => ids.iter().cloned().collect(),
             Self::Settings
             | Self::Offer(_)
@@ -531,6 +534,9 @@ impl Engine {
             }),
             Outcome::Inbox(offers) => Ok(CommandResult::Inbox {
                 offers: offers.clone(),
+            }),
+            Outcome::BrowserCancel(_) => Ok(CommandResult::BrowserCaptureStatus {
+                disposition: "stopping".into(),
             }),
             Outcome::Job(id) => snapshot_of(id).map(|job| CommandResult::Job { job }),
             Outcome::Jobs(ids) => ids
@@ -1038,6 +1044,28 @@ impl Engine {
                 .resume(job_id.as_str())
                 .map(|job| Outcome::Job(job.job_id))
                 .map_err(transition),
+            Command::CancelBrowserCapture { capture_id } => {
+                let id = session
+                    .browser_store
+                    .as_ref()
+                    .and_then(|store| store.processed_job(capture_id))
+                    .ok_or_else(unknown_job)?;
+                {
+                    let state = session.inner.lock().expect("desktop jobs poisoned");
+                    if !state.records.iter().any(|r| {
+                        r.id == id && r.credential_ref.as_deref() == Some(capture_id.as_str())
+                    }) {
+                        return Err(unknown_job());
+                    }
+                }
+                let stop = session.cancel(&id).map_err(transition)?;
+                if stop.outcome != "accepted" && stop.job.state != "cancelling" {
+                    return Err(transition(
+                        "The browser transfer changed while stopping.".into(),
+                    ));
+                }
+                Ok(Outcome::BrowserCancel(id))
+            }
             Command::Cancel {
                 job_id,
                 retain_partial,
@@ -1511,6 +1539,49 @@ impl Engine {
                     self.session.settings_repaired(),
                 ),
             }),
+            Command::BrowserCaptureStatus { capture_id } => {
+                let receipt = self
+                    .session
+                    .browser_store
+                    .as_ref()
+                    .and_then(|store| store.processed_job(capture_id));
+                let state = self.session.inner.lock().expect("desktop jobs poisoned");
+                let disposition = match receipt.as_deref() {
+                    Some("quarantined") => "resume",
+                    Some("link-review") => "review",
+                    None if state
+                        .link_reviews
+                        .iter()
+                        .any(|r| r.capture_id == *capture_id) =>
+                    {
+                        "review"
+                    }
+                    None => "pending",
+                    Some(id) => match state.records.iter().find(|record| record.id == id) {
+                        None => "removed",
+                        Some(record) => match record.view.state.as_str() {
+                            "completed" => "completed",
+                            "cancelled" => "cancelled",
+                            "failed" if record.retry_at_ms.is_none() => {
+                                let code = crate::failure_code(&record.view).unwrap_or_default();
+                                if code.starts_with("integrity.")
+                                    || code.starts_with("policy.")
+                                    || code == "source.certificate_untrusted"
+                                    || code == "source.host_key_rejected"
+                                {
+                                    "review"
+                                } else {
+                                    "resume"
+                                }
+                            }
+                            _ => "active",
+                        },
+                    },
+                };
+                Ok(CommandResult::BrowserCaptureStatus {
+                    disposition: disposition.into(),
+                })
+            }
             Command::TakeBrowserCaptures => {
                 // Intake runs with every commit of the queue; this one is now.
                 self.session.list().map_err(persistence)?;

@@ -1,19 +1,42 @@
 # Fetchpath browser extension privacy
 
-Updated 13 December 2026 for version 0.5.1. This page describes the Fetchpath extension for
+Updated 21 December 2026, including the unreleased post picker. This page describes the Fetchpath extension for
 Chrome and Microsoft Edge. It works with the Fetchpath app installed on your
 Windows computer.
 
 ## What the extension uses
 
+- On installation, reload, browser startup and when you open the popup, the
+  bundled extension checks the local connection. Fetchpath keeps the last
+  check time and extension build identifier for each browser on this PC.
+  This check sends no page addresses, cookies, account or profile identifiers.
+
 - Installing the extension gives it access to all HTTP and HTTPS websites. It
-  uses that access to read cookies for an address you send. It does not read or
-  change the pages you visit.
-- When you send a link, image, page, or video, the extension reads the selected
+  uses that access to read cookies for an address you send.
+- Opening the popup on a recognized social post lets the extension run a
+  script in the active tab's main page. It matches publication links and checks
+  image and video elements, their addresses, sizes, slide positions and
+  visibility. The results stay in memory. Listing items sends no files or
+  cookies to Fetchpath. **Copy post link** writes a link to your clipboard
+  without reading it. **Pick on page** listens for one click for up to 15
+  seconds and intercepts a matching click to send that item. Escape cancels.
+  There is no continuous page scanner or automatic carousel navigation.
+- **Send selected** and **Pick on page** omit cookies unless you check
+  **Use browser session** for that send or pick. This choice resets after
+  use. It applies only to cookies allowed for the selected file addresses.
+  The native host's encrypted retry storage described below still applies.
+  On an explicit Instagram photo send the extension also requests the first
+  16 bytes from the media host to check the filename extension. That request
+  omits cookies and referrer and refuses redirects.
+- On a YouTube watch page, **Use browser session** opens YouTube's own
+  download action or the video's More menu. YouTube handles offline viewing.
+  This action sends no address or credentials to the native host. Reviewing a
+  recognized social post in Fetchpath sends its address without cookies.
+- When you send a link, image, page, or video to Fetchpath, the extension reads the selected
   HTTP or HTTPS address and a referring page on the same site when available,
   and sends them straight to the Fetchpath native host on this computer.
-  **Since version 0.5.1 it also includes the cookies your browser has for that
-  address, including sign-in cookies, by default.** Fetchpath uses them to
+  **Ordinary page, right-click and automatic file sends include applicable
+  cookies, including sign-in cookies, by default.** Fetchpath uses them to
   download files that need you to be signed in. When the page you are
   on belongs to another site, cookies limited to their own site (`SameSite`) are
   left out. A neighbouring address, such as `media.example.com` on a
@@ -27,10 +50,14 @@ Windows computer.
   extension's site access in your browser's extension settings.
 - The extension does not run in private (InPrivate, Incognito) windows.
 - **Send downloads to Fetchpath automatically** is off until you turn it on.
-  Turning it on asks for download access. For a
-  browser download it can handle, the extension sends its address and
-  applicable cookies to the native host. If the native host refuses the
-  handoff, the extension tries to start the browser download again.
+  Turning it on in Chrome asks for download and web request access. The
+  extension matches recent response addresses and request methods in memory
+  to avoid replaying a form submission. It does not request headers or bodies
+  for this check. Only eligible downloads send an address and applicable
+  cookies to Fetchpath. The extension keeps the original paused until it
+  knows the result and tries to resume it on handoff or transfer failure.
+  It keeps local routing IDs, start time and handoff state until settlement,
+  plus your file type exceptions. The one-time bypass expires in two minutes.
 - The extension keeps your blocked sites, automatic-mode choice, and up to
   100 recent handoff results in browser-local storage. Each result includes a
   URL with its query and fragment removed, but its path remains and may still

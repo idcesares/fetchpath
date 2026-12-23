@@ -121,6 +121,11 @@ pub enum MediaError {
     HelperCrash,
     NoMediaFound,
     AuthRequired,
+    VerificationRequired,
+    RateLimited,
+    AttestationRequired,
+    RuntimeRequired,
+    FormatUnavailable,
     SourceUnavailable,
     SourceExpired,
     UnknownVariant,
@@ -150,7 +155,22 @@ impl std::fmt::Display for MediaError {
                 "no_media_found: No video or audio was found at this link. Fetchpath's media tools only save video and audio — for a photo, copy the direct image address instead."
             }
             Self::AuthRequired => {
-                "auth_required: This site requires signing in to view this media."
+                "auth_required: This media requires a signed-in account. Fetchpath checks video pages without your browser login."
+            }
+            Self::VerificationRequired => {
+                "verification_required: The site asked Fetchpath to verify that it is not a bot. The check stopped. You can still open the video in your browser."
+            }
+            Self::RateLimited => {
+                "rate_limited: The site is limiting requests. Wait before inspecting this link again."
+            }
+            Self::AttestationRequired => {
+                "attestation_required: YouTube requires a Proof of Origin (PO) token for this stream. Fetchpath cannot download it with the current media tools."
+            }
+            Self::RuntimeRequired => {
+                "runtime_required: The media helper could not run the player script. Check the yt-dlp version and JavaScript runtime in Media tools."
+            }
+            Self::FormatUnavailable => {
+                "format_unavailable: The requested format is unavailable. Inspect the link again to see the current qualities."
             }
             Self::SourceUnavailable => {
                 "source_unavailable: This media is unavailable or has been removed."
@@ -307,12 +327,12 @@ impl MediaTools {
         validate_source(source)?;
         let cancel = AtomicBool::new(false);
         let pid = AtomicU32::new(0);
-        let args = inspect_args(source, self.js_runtime.as_ref());
+        let args = inspect_args(source, self.js_runtime.as_ref())?;
         let output = run_helper(&self.yt_dlp, &args, &cancel, &pid, INSPECT_TIMEOUT)?;
         if !output.status.success() {
             return Err(classify_helper_failure(&output.stderr));
         }
-        parse_inspection(&output.stdout)
+        inspection_result(&output)
     }
 
     pub fn versions(&self) -> Result<(String, String), MediaError> {
@@ -424,9 +444,14 @@ impl MediaJob {
                         match error {
                             MediaError::SourceExpired
                             | MediaError::UnknownVariant
-                            | MediaError::AuthRequired => "refresh_source",
+                            | MediaError::AuthRequired
+                            | MediaError::VerificationRequired
+                            | MediaError::AttestationRequired
+                            | MediaError::FormatUnavailable => "refresh_source",
                             MediaError::DestinationConflict => "choose_new_path",
-                            MediaError::HelperUnavailable => "configure_media_tools",
+                            MediaError::HelperUnavailable | MediaError::RuntimeRequired => {
+                                "configure_media_tools"
+                            }
                             _ => "retry",
                         }
                         .into(),
@@ -516,7 +541,7 @@ impl MediaJob {
     }
 
     fn inspect_for_job(&self) -> Result<MediaInspection, MediaError> {
-        let args = inspect_args(&self.source, self.tools.js_runtime.as_ref());
+        let args = inspect_args(&self.source, self.tools.js_runtime.as_ref())?;
         let output = run_helper(
             &self.tools.yt_dlp,
             &args,
@@ -527,14 +552,13 @@ impl MediaJob {
         if !output.status.success() {
             return Err(classify_helper_failure(&output.stderr));
         }
-        parse_inspection(&output.stdout)
+        inspection_result(&output)
     }
 
     fn download_to_work(&self, variant: &MediaVariant, work: &Path) -> Result<PathBuf, MediaError> {
         let mut args = vec![
             "--ignore-config".into(),
             "--no-playlist".into(),
-            "--no-warnings".into(),
             "--newline".into(),
             "--ffmpeg-location".into(),
             self.tools.ffmpeg_dir.display().to_string(),
@@ -567,6 +591,7 @@ impl MediaJob {
                 "0".into(),
             ]),
         }
+        select_instagram_slide(&mut args, &self.source)?;
         args.push(self.source.clone());
         // What has arrived is the size of the work folder, measured while the
         // helper runs. The engine reads it as progress and stops an agent's
@@ -679,26 +704,60 @@ impl MediaJob {
     }
 }
 
+// Instagram mixed posts are playlists even with --no-playlist. Inspect and
+// download exactly the same entry. Never pass playlist syntax from a URL.
+fn select_instagram_slide(args: &mut Vec<String>, source: &str) -> Result<(), MediaError> {
+    let url = Url::parse(source).map_err(|_| MediaError::InvalidSource)?;
+    if !matches!(
+        url.host_str(),
+        Some("instagram.com" | "www.instagram.com" | "m.instagram.com")
+    ) {
+        return Ok(());
+    }
+    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    if !matches!(parts.as_slice(), ["p", _] | [_, "p", _]) {
+        return Ok(());
+    }
+    let mut indices = url.query_pairs().filter(|(key, _)| key == "img_index");
+    let Some((_, value)) = indices.next() else {
+        // An unindexed publication can also be a standalone video.
+        args.extend(["--playlist-items".into(), "1".into()]);
+        return Ok(());
+    };
+    let index = value
+        .parse::<u8>()
+        .ok()
+        .filter(|n| (1..=20).contains(n))
+        .ok_or(MediaError::InvalidSource)?;
+    if indices.next().is_some() {
+        return Err(MediaError::InvalidSource);
+    }
+    args.extend(["--playlist-items".into(), index.to_string()]);
+    // A stale link resolving to a single video must not stand in for N.
+    args.extend(["--match-filter".into(), format!("playlist_index = {index}")]);
+    Ok(())
+}
+
 /// Asks the helper for only the fields `parse_inspection` reads. The full
 /// `--dump-single-json` record of an ordinary YouTube talk is over 800 KiB,
 /// mostly automatic captions in 160 languages; it overran the output limit,
 /// was cut off mid-JSON, and every such video failed as "verification_failed".
-fn inspect_args(source: &str, js_runtime: Option<&JsRuntime>) -> Vec<String> {
+fn inspect_args(source: &str, js_runtime: Option<&JsRuntime>) -> Result<Vec<String>, MediaError> {
     let mut args = vec![
         "--ignore-config".into(),
         "--no-playlist".into(),
-        "--no-warnings".into(),
         "--skip-download".into(),
     ];
     if let Some(runtime) = js_runtime {
         args.extend(["--js-runtimes".into(), runtime.yt_dlp_arg()]);
     }
+    select_instagram_slide(&mut args, source)?;
     args.extend([
         "--print".into(),
         "%(.{title,duration,formats})j".into(),
         source.into(),
     ]);
-    args
+    Ok(args)
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -961,8 +1020,80 @@ fn drain_bounded(mut reader: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> 
     })
 }
 
+fn inspection_result(output: &CapturedOutput) -> Result<MediaInspection, MediaError> {
+    // yt-dlp can finish with a zero status but no usable streams. Successful
+    // variants take precedence over any warnings about other formats.
+    parse_inspection(&output.stdout).map_err(|error| {
+        match classify_helper_failure(&output.stderr) {
+            MediaError::HelperCrash => error,
+            diagnostic => diagnostic,
+        }
+    })
+}
+
 fn classify_helper_failure(stderr: &[u8]) -> MediaError {
-    let message = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    // Warnings about skipped formats are common even on working videos.
+    // Prefer the terminal error, consulting warnings only for missing formats.
+    // Never pass through stderr, which can include signed URLs or credentials.
+    let output = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let message = output
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("error:"))
+        .unwrap_or(&output);
+    if message.contains("not a bot")
+        || message.contains("verify you are human")
+        || message.contains("captcha required")
+    {
+        return MediaError::VerificationRequired;
+    }
+    if [
+        "http error 429",
+        "too many requests",
+        "rate-limit",
+        "rate limit exceeded",
+        "request limit reached",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+    {
+        return MediaError::RateLimited;
+    }
+    let formats_missing = [
+        "requested format is not available",
+        "no video formats found",
+        "no formats found",
+        "only images are available",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle));
+    let diagnostic = if formats_missing {
+        output.as_str()
+    } else {
+        message
+    };
+    if ["po token", "po_token", "proof of origin token"]
+        .iter()
+        .any(|needle| diagnostic.contains(needle))
+    {
+        return MediaError::AttestationRequired;
+    }
+    if [
+        "no supported javascript runtime",
+        "challenge solving failed",
+        "signature extraction failed",
+        "nsig extraction failed",
+        "javascript runtime is not available",
+        "no javascript runtime",
+    ]
+    .iter()
+    .any(|needle| diagnostic.contains(needle))
+    {
+        return MediaError::RuntimeRequired;
+    }
+    if message.contains("requested format is not available") {
+        return MediaError::FormatUnavailable;
+    }
     if [
         "is not a video",
         "no video could be found",
@@ -970,7 +1101,7 @@ fn classify_helper_failure(stderr: &[u8]) -> MediaError {
         "no video formats found",
         "does not contain a video",
         "unsupported url",
-        "requested format is not available",
+        "no formats found",
         "no media found",
     ]
     .iter()
@@ -993,15 +1124,9 @@ fn classify_helper_failure(stderr: &[u8]) -> MediaError {
     .any(|needle| message.contains(needle))
     {
         MediaError::AuthRequired
-    } else if [
-        "http error 401",
-        "http error 403",
-        "forbidden",
-        "expired",
-        "signature extraction failed",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
+    } else if ["http error 401", "http error 403", "forbidden", "expired"]
+        .iter()
+        .any(|needle| message.contains(needle))
     {
         MediaError::SourceExpired
     } else if [
@@ -1099,6 +1224,42 @@ mod tests {
         assert!(verified_probe(muxed, MediaKind::Video));
         assert!(verified_probe(audio, MediaKind::Audio));
         assert!(!verified_probe(audio, MediaKind::Video));
+    }
+
+    #[test]
+    fn distinguish_access_and_tool_failures_without_exposing_helper_output() {
+        for (text, code) in [
+            (
+                "ERROR: Sign in to confirm you’re not a bot. Use --cookies",
+                "verification_required",
+            ),
+            (
+                "WARNING: Some formats require a PO Token\nERROR: Private video. Sign in",
+                "auth_required",
+            ),
+            (
+                "WARNING: No supported JavaScript runtime could be found\nERROR: Requested format is not available",
+                "runtime_required",
+            ),
+            (
+                "WARNING: Missing GVS PO Token\nERROR: No video formats found",
+                "attestation_required",
+            ),
+            (
+                "WARNING: Missing PO Token\nERROR: HTTP Error 429: Too Many Requests",
+                "rate_limited",
+            ),
+            (
+                "ERROR: Requested format is not available",
+                "format_unavailable",
+            ),
+            ("ERROR: HTTP Error 403: Forbidden", "source_expired"),
+        ] {
+            let stderr = format!("{text} https://example.test/?token=private-value");
+            let message = classify_helper_failure(stderr.as_bytes()).to_string();
+            assert_eq!(message.split(':').next(), Some(code), "{text}");
+            assert!(!message.contains("example.test") && !message.contains("private-value"));
+        }
     }
 
     #[test]
@@ -1304,15 +1465,56 @@ mod tests {
     }
 
     #[test]
+    fn instagram_post_inspection_selects_one_bounded_slide() {
+        let base = "https://www.instagram.com/creator/p/ABC/";
+        let args = inspect_args(&format!("{base}?img_index=3"), None).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--playlist-items", "3"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--match-filter", "playlist_index = 3"])
+        );
+        let first = inspect_args("https://instagram.com/p/ABC/", None).unwrap();
+        assert!(!first.iter().any(|arg| arg == "--match-filter"));
+        let explicit = inspect_args(&format!("{base}?img_index=1"), None).unwrap();
+        assert!(
+            explicit
+                .windows(2)
+                .any(|pair| pair == ["--match-filter", "playlist_index = 1"])
+        );
+        assert!(
+            first
+                .windows(2)
+                .any(|pair| pair == ["--playlist-items", "1"])
+        );
+        for invalid in ["0", "1:5", "2,3", "21", "2&img_index=3"] {
+            assert!(inspect_args(&format!("{base}?img_index={invalid}"), None).is_err());
+        }
+        for source in [
+            "https://instagram.com.example.org/p/ABC/",
+            "https://instagram.com/reel/ABC/",
+        ] {
+            assert!(
+                !inspect_args(source, None)
+                    .unwrap()
+                    .iter()
+                    .any(|arg| arg == "--playlist-items")
+            );
+        }
+    }
+
+    #[test]
     fn js_runtime_arg_is_passed_to_yt_dlp_when_present() {
-        let without = inspect_args("https://example.test/watch?v=1", None);
+        let without = inspect_args("https://example.test/watch?v=1", None).unwrap();
         assert!(!without.iter().any(|arg| arg == "--js-runtimes"));
 
         let rt = JsRuntime {
             name: "node",
             path: PathBuf::from(r"C:\Program Files\nodejs\node.exe"),
         };
-        let with = inspect_args("https://example.test/watch?v=1", Some(&rt));
+        let with = inspect_args("https://example.test/watch?v=1", Some(&rt)).unwrap();
         let pos = with.iter().position(|arg| arg == "--js-runtimes").unwrap();
         assert_eq!(with[pos + 1], r"node:C:\Program Files\nodejs\node.exe");
     }

@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "fetchpath"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "crossterm",
  "ctrlc",
@@ -1768,13 +1768,14 @@ dependencies = [
 
 [[package]]
 name = "fetchpath-desktop"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "fetchpath-browser-inbox",
  "fetchpath-protocol",
  "qrcode",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

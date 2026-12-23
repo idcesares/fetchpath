@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-21",
+  "updated": "2026-12-23",
   "tasks": [
     {
       "id": "FP-001",
@@ -5280,6 +5280,202 @@
       ],
       "acceptance": "Update compatible dependencies, keep TypeScript 6, librqbit 9.0.1 and the FP-167 CLI pin, verify the 0.5.2 installer and resolve stale update PRs.",
       "verification": "Locked builds and tests, notices, Windows and Linux CI, and installer validation.",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md"
+      ]
+    },
+    {
+      "id": "FP-169",
+      "title": "Choose loaded social post media and review pasted publications",
+      "milestone": "M3",
+      "dependsOn": ["FP-013"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "extensions/browser",
+        "apps/desktop/index.html",
+        "apps/desktop/src/ui/composer.ts",
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-core/src/page_image.rs",
+        "docs/user/GUIDE.md",
+        "docs/user/BROWSER-PRIVACY.md",
+        "docs/development/README.md",
+        "docs/development/BROWSER-CAPTURE.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Copy a publication link, distinguish loaded carousel images and direct videos from page-only streams, and send chosen items with existing site, cookie and redaction boundaries. Offer intentional image and video paths for pasted social links.",
+      "verification": "Extension and native-host tests, 4 image and 19 media tests, Chromium fixtures, independent review and bounded recheck. Signed-in Chrome sent photos from slides 2 and 4 and a video from slide 3 of a mixed Instagram post. All decoded. YouTube verification, image suffixes and Firefox limitations are recorded in BROWSER-CAPTURE.md.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/policy.test.mjs",
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-core/src/page_image.rs"
+      ]
+    },
+    {
+      "id": "FP-170",
+      "title": "Choose a browser session for a post and correct Instagram photo suffixes",
+      "milestone": "M3",
+      "dependsOn": ["FP-169"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "extensions/browser",
+        "docs/user/BROWSER-PRIVACY.md",
+        "docs/user/GUIDE.md",
+        "docs/development/BROWSER-CAPTURE.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Keep session use optional and bound to the selected post. Test YouTube with Chrome. Save supported Instagram photos with an extension consistent with the image bytes.",
+      "verification": "29 extension tests, isolated Chromium, independent review and repair recheck passed. Reloaded the extension in signed-in Chrome. Instagram sends with session off and on saved two verified JPEGs. Slide 3 downloaded as a decodable 960p MP4 with audio. YouTube opened the correct offline menu and reset the option. Desktop media review still requires verification as recorded in BROWSER-CAPTURE.md.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/policy.test.mjs"
+      ]
+    },
+    {
+      "id": "FP-171",
+      "title": "Improve signed-out media diagnostics and avoid repeated failed inspections",
+      "milestone": "M3",
+      "dependsOn": ["FP-170"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-session/src/record.rs",
+        "crates/fetchpath-session/src/characterization.rs",
+        "apps/desktop/src/ui/composer.ts",
+        "apps/desktop/src/ui/format.ts",
+        "docs/user/GUIDE.md",
+        "docs/development/MEDIA-INTEGRATION.md"
+      ],
+      "acceptanceIds": ["A05", "A09"],
+      "acceptance": "Distinguish verification, PO Token, runtime, sign-in and rate limits without leaking helper output. Stop automatic retries on access failures, clear stale format choices and test public links. No account or token provider integration.",
+      "verification": "20 media and 27 session characterization tests passed. Isolated Chromium checked overlapping requests, mode changes, disabled queue submission and specific errors. Independent review and repair recheck passed. Signed-out release CLI identified YouTube verification and downloaded an Instagram MP4 that decoded with audio.",
+      "evidence": [
+        "adapters/media/src/lib.rs",
+        "crates/fetchpath-session/src/characterization.rs",
+        "apps/desktop/src/ui/composer.ts",
+        "docs/development/MEDIA-INTEGRATION.md"
+      ]
+    },
+    {
+      "id": "FP-172",
+      "title": "Guide unpacked Chrome installation and detect native connections across updates",
+      "milestone": "M3",
+      "dependsOn": ["FP-171"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "Cargo.lock",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/build.rs",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "apps/desktop/src-tauri/installer-hooks.nsh",
+        "apps/desktop/src-tauri/src/browser_setup.rs",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
+        "apps/desktop/src-tauri/src/lib.rs",
+        "apps/desktop/src/ui/settings.ts",
+        "apps/desktop/index.html",
+        "apps/desktop/src/styles.css",
+        "extensions/browser/background.js",
+        "extensions/browser/popup.js",
+        "extensions/browser/popup.html",
+        "extensions/browser/test",
+        "tests/installer",
+        "docs/development/BROWSER-CAPTURE.md",
+        "docs/user/BROWSER-PRIVACY.md",
+        "docs/user/GUIDE.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Guide Chrome unpacked setup without store publishing, distinguish a real probe from host registration and refresh the shipped files with desktop upgrades.",
+      "verification": "6 Rust browser tests, 73 Node tests, isolated Chromium startup, connection state checks, independent review and repair recheck passed. Two local updates verified all nine resources and retained permissions. Chrome confirmed the new revision after popup reload. External navigation needed the documented manual route.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/native-host.integration.test.mjs",
+        "tests/installer/browser-choice.test.mjs"
+      ]
+    },
+    {
+      "id": "FP-173",
+      "title": "Pause browser downloads during automatic handoff and recover failed transfers",
+      "milestone": "M3",
+      "dependsOn": ["FP-172"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "extensions/browser",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
+        "crates/fetchpath-browser-inbox/Cargo.toml",
+        "crates/fetchpath-browser-inbox/src/lib.rs",
+        "crates/fetchpath-protocol",
+        "crates/fetchpath-session/src/engine.rs",
+        "crates/fetchpath-session/src/policy.rs",
+        "crates/fetchpath-session/tests/policy.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/BROWSER-CAPTURE.md",
+        "docs/user/GUIDE.md",
+        "docs/user/BROWSER-PRIVACY.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Opt-in automatic routing with one-download bypass and site/file exclusions. Resume Chrome's original on unavailable host or exhausted transfer failure. Test on a local fixture and real Chrome.",
+      "verification": "Browser, native host, inbox, protocol, session policy and desktop checks passed. Independent review findings addressed. Local Windows update and seven byte-for-byte file checks in Chrome covered success, host outage, HTTP 403, POST, one-time bypass, recovery and a filename exception.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/native-host.integration.test.mjs",
+        "crates/fetchpath-browser-inbox/src/lib.rs",
+        "crates/fetchpath-session/tests/policy.rs",
+        "crates/fetchpath-protocol/tests/protocol.rs"
+      ]
+    },
+    {
+      "id": "FP-174",
+      "title": "Release Fetchpath 0.5.3 with browser routing and social media fixes",
+      "milestone": "M23",
+      "dependsOn": [
+        "FP-168",
+        "FP-173"
+      ],
+      "status": "in_progress",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "standard",
+      "files": [
+        "Cargo.lock",
+        "apps/cli/Cargo.toml",
+        "apps/desktop/package.json",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
+        "extensions/browser/manifest.chromium.json",
+        "extensions/browser/manifest.firefox.json",
+        "CHANGELOG.md",
+        "PROJECT.md",
+        "docs/development/README.md",
+        "docs/development/RELEASE-CANDIDATE.md",
+        "docs/tasks/backlog.json"
+      ],
+      "acceptanceIds": [
+        "A07",
+        "A09",
+        "A12"
+      ],
+      "acceptance": "Integrate the browser work with 0.5.2, verify the Windows installer and upgrade, merge after CI and publish and verify both assets.",
+      "verification": "Pending",
       "evidence": [
         "docs/development/RELEASE-CANDIDATE.md"
       ]
