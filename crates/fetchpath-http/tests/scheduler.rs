@@ -1323,11 +1323,11 @@ fn starved_width_probe_reverts_when_prefix_lane_is_healthy() {
     let gate = Arc::new(Mutex::new(Instant::now()));
     let server = server(move |req| {
         let mut reply = honest(&served, "\"v1\"", req);
-        // Shared ~1.8 MiB/s origin cap: max_ahead (~5.4 MiB) comfortably fits
-        // two 2 MiB lanes, and never fits four 2 MiB lanes while every lane is
-        // equally healthy.
+        // At ~1.25 MiB/s the 3.6 s horizon fits two 2 MiB claims with
+        // ~0.5 MiB to spare. Leave the probe blocked for the full 2 s grace
+        // before the frontier empties, even with some scheduling jitter.
         reply.chunk = 64 * 1024;
-        reply.pace = Duration::from_millis(35);
+        reply.pace = Duration::from_millis(50);
         reply.shared_gate = Some(Arc::clone(&gate));
         reply
     });
@@ -1335,7 +1335,7 @@ fn starved_width_probe_reverts_when_prefix_lane_is_healthy() {
     configured.min_segment_bytes = 2 * MIB;
     configured.min_adaptive_bytes = (4 * MIB) as u64;
     configured.max_concurrency = 4;
-    configured.max_ahead_seconds = 3.0;
+    configured.max_ahead_seconds = 3.6;
     let image = RefCell::new(Image::default());
     let report = fetch_with(&server, configured, None, &image).unwrap();
     assert_eq!(image.borrow().bytes, body);

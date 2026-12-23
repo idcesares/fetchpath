@@ -1105,18 +1105,17 @@ fn a_withdrawn_request_retried_by_its_agent_waits_for_the_person_again() {
 #[test]
 fn an_approved_job_given_a_new_link_by_its_agent_is_checked_again() {
     let s = setup(granting);
-    let asked = job(send(
-        &s.agent,
-        file("http://127.0.0.1:9/a.bin", &s.outside.join("a.bin")),
-    )
-    .unwrap());
-    send(
+    // Keep approval and cancellation independent of connection failures and retries.
+    let asked = job(send(&s.agent, later(&s.outside.join("a.bin"))).unwrap());
+    assert_eq!(asked.state, JobState::AwaitingApproval);
+    let approved = job(send(
         &s.user,
         Command::ApproveJob {
             job_id: asked.job_id.clone(),
         },
     )
-    .unwrap();
+    .unwrap());
+    assert_eq!(approved.state, JobState::Queued);
     send(
         &s.agent,
         Command::Cancel {
@@ -1126,7 +1125,7 @@ fn an_approved_job_given_a_new_link_by_its_agent_is_checked_again() {
     )
     .unwrap();
     wait_for(&s.engine, &s.agent, &asked.job_id, |job| {
-        matches!(job.state, JobState::Cancelled | JobState::Failed)
+        job.state == JobState::Cancelled
     });
     let redirected = job(send(
         &s.agent,
