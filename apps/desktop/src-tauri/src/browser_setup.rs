@@ -9,11 +9,88 @@
 //! The registry is read through `reg.exe` so this needs no unsafe FFI. `reg`
 //! prints type names such as `REG_SZ` untranslated on every Windows locale.
 
+use fetchpath_protocol::launch::EngineHome;
 use serde::Serialize;
+use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::UNIX_EPOCH;
 
 const HOST: &str = "com.fetchpath.browser";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    browser: &'static str,
+    checked_at: u64,
+    needs_reload: bool,
+}
+
+fn receipt_path(dir: &Path, browser: &str) -> Option<PathBuf> {
+    match browser {
+        "Chrome" => Some(dir.join("chrome.probe")),
+        "Edge" => Some(dir.join("edge.probe")),
+        _ => None,
+    }
+}
+
+fn valid_revision(revision: &str) -> bool {
+    revision.len() == 16 && revision.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// Advisory only. A probe must never start the engine, grant access or affect
+// capture. Store only the latest bundle revision per browser and use its mtime.
+pub fn record_probe(browser: &str, revision: &str) {
+    if let Ok(home) = EngineHome::from_env() {
+        let _ = write_probe(home.dir(), browser, revision);
+    }
+}
+
+fn write_probe(dir: &Path, browser: &str, revision: &str) -> std::io::Result<()> {
+    let Some(path) = receipt_path(dir, browser).filter(|_| valid_revision(revision)) else {
+        return Ok(());
+    };
+    fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(revision.as_bytes())?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn read_probe(dir: &Path, browser: &'static str, revision: &str) -> Option<Connection> {
+    let file = fs::File::open(receipt_path(dir, browser)?).ok()?;
+    let modified = file.metadata().ok()?.modified().ok()?;
+    let mut loaded = String::new();
+    file.take(17).read_to_string(&mut loaded).ok()?;
+    if !valid_revision(&loaded) {
+        return None;
+    }
+    Some(Connection {
+        browser,
+        checked_at: modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64,
+        needs_reload: loaded != revision,
+    })
+}
+
+pub fn connections(resource_dir: Option<&Path>) -> Vec<Connection> {
+    let manifest = resource_dir
+        .and_then(|dir| fs::read(dir.join("browser-extension/manifest.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let revision = manifest
+        .as_ref()
+        .and_then(|json| json["version_name"].as_str())
+        .and_then(|name| name.rsplit_once(" + "))
+        .map(|(_, revision)| revision)
+        .filter(|revision| valid_revision(revision));
+    let (Some(revision), Ok(home)) = (revision, EngineHome::from_env()) else {
+        return Vec::new();
+    };
+    ["Chrome", "Edge"]
+        .into_iter()
+        .filter_map(|browser| read_probe(home.dir(), browser, revision))
+        .collect()
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,11 +145,8 @@ pub fn reveal_extension_folder(resource_dir: Option<&Path>) -> Result<(), String
         .map_err(|error| format!("Could not open the folder: {error}"))
 }
 
-/// Opens the browser's extensions page and the extension folder together, so
-/// the person only turns on Developer mode, chooses Load unpacked and pastes
-/// the folder (which the page has copied). The browser is started with its
-/// internal address as an argument: that works, unlike handing the address to
-/// the shell. `browser` is one of the names `status` reports, never a path.
+/// Select the installed folder itself for dragging onto the extensions page.
+/// The browser always controls installation and permissions.
 pub fn connect_browser(browser: &str, resource_dir: Option<&Path>) -> Result<(), String> {
     let (exe, address) = match browser {
         "Chrome" => ("chrome.exe", "chrome://extensions"),
@@ -105,15 +179,23 @@ pub fn connect_browser(browser: &str, resource_dir: Option<&Path>) -> Result<(),
                 .find(|path| path.is_file())
         })
         .ok_or_else(|| format!("{browser} does not seem to be installed."))?;
-    reveal_extension_folder(resource_dir)?;
+    let dir = resource_dir
+        .map(|dir| dir.join("browser-extension"))
+        .filter(|dir| dir.join("manifest.json").is_file())
+        .ok_or("Install Browser integration in Fetchpath Setup first.")?;
     Command::new(program)
         .arg(address)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
+        .map_err(|error| format!("Could not open {browser}: {error}"))?;
+    Command::new("explorer.exe")
+        .arg("/select,")
+        .arg(dir)
+        .spawn()
         .map(|_| ())
-        .map_err(|error| format!("Could not open {browser}: {error}"))
+        .map_err(|error| format!("Could not select the extension folder: {error}"))
 }
 
 fn registered_manifest(key: &str) -> Option<PathBuf> {
@@ -151,6 +233,25 @@ fn parse_default_value(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probes_are_bounded_per_browser_and_detect_changed_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let old = "0123456789abcdef";
+        let new = "abcdeffedcba1234";
+        write_probe(dir, "../Chrome", old).unwrap();
+        write_probe(dir, "Chrome", "bad revision").unwrap();
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        write_probe(dir, "Chrome", old).unwrap();
+        assert!(read_probe(dir, "Edge", old).is_none());
+        assert!(read_probe(dir, "Chrome", new).unwrap().needs_reload);
+        write_probe(dir, "Chrome", new).unwrap();
+        let probe = read_probe(dir, "Chrome", new).unwrap();
+        assert!(!probe.needs_reload && probe.checked_at > 0);
+        fs::write(dir.join("chrome.probe"), old.repeat(2)).unwrap();
+        assert!(read_probe(dir, "Chrome", old).is_none());
+    }
 
     #[test]
     fn the_default_value_is_read_from_reg_output() {

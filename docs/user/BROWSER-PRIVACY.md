@@ -6,6 +6,11 @@ Windows computer.
 
 ## What the extension uses
 
+- On installation, reload, browser startup and when you open the popup, the
+  bundled extension checks the local connection. Fetchpath keeps the last
+  check time and extension build identifier for each browser on this PC.
+  This check sends no page addresses, cookies, account or profile identifiers.
+
 - Installing the extension gives it access to all HTTP and HTTPS websites. It
   uses that access to read cookies for an address you send.
 - Opening the popup on a recognized social post lets the extension run a

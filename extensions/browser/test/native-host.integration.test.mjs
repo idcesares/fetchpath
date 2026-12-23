@@ -50,6 +50,14 @@ test("native host durably accepts, deduplicates, redacts, and rejects unsupporte
   const dataDir = await mkdtemp(join(tmpdir(), "fetchpath-browser-host-"));
   const { host, binDir } = await isolatedHost();
   try {
+    const probe = { type: "probe", schema_version: 1 };
+    assert.equal((await invokeHost(host, probe, dataDir)).accepted, true);
+    const check = { ...probe, browser: "Chrome", revision: "0123456789abcdef" };
+    const file = join(dataDir, "chrome.probe");
+    assert.equal((await invokeHost(host, { ...check, schema_version: 2 }, dataDir)).accepted, false);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    assert.equal((await invokeHost(host, check, dataDir)).accepted, true);
+    assert.equal(await readFile(file, "utf8"), check.revision);
     const captureId = randomUUID();
     const request = {
       schema_version: 1,

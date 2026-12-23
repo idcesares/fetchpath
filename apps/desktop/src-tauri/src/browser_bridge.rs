@@ -13,7 +13,11 @@ const FIREFOX_EXTENSION_ID: &str = "browser@fetchpath.app";
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum HostRequest {
-    Probe { schema_version: u32 },
+    Probe {
+        schema_version: u32,
+        browser: Option<String>,
+        revision: Option<String>,
+    },
     Capture(CaptureRequest),
 }
 
@@ -42,7 +46,19 @@ pub fn run_native_host() {
         match read_message(io::stdin())
             .and_then(|bytes| serde_json::from_slice::<HostRequest>(&bytes).map_err(invalid_data))
         {
-            Ok(HostRequest::Probe { schema_version }) if schema_version == SCHEMA_VERSION => {
+            Ok(HostRequest::Probe {
+                schema_version,
+                browser,
+                revision,
+            }) if schema_version == SCHEMA_VERSION => {
+                if let (Some(browser), Some(revision)) = (browser, revision) {
+                    if args
+                        .iter()
+                        .any(|arg| arg == &format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/"))
+                    {
+                        crate::browser_setup::record_probe(&browser, &revision);
+                    }
+                }
                 accepted(None, false, "probe_ack")
             }
             Ok(HostRequest::Probe { .. }) => rejected(None, "contract.unsupported_version"),

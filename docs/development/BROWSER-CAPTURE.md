@@ -2,6 +2,39 @@
 
 Verified 21 September 2026 for FP-013 and acceptance criteria A07/A08.
 
+## Guided installation and updates (FP-172)
+
+The Windows installer offers the desktop guide on its finish page. A custom
+installation without Desktop retains the folder instructions. Settings selects
+the installed folder in Explorer. Chrome can ignore an external request for
+`chrome://extensions`, so the guide also gives the Manage extensions route,
+the address and the Load unpacked fallback. Chrome controls installation.
+
+The Browser integration component replaces the unpacked files in place.
+`apps/desktop/src-tauri/build.rs` labels the bundled manifest with a revision
+of the extension resources, including changes within one release version.
+This label compares builds and provides no proof of publisher identity.
+The popup compares the loaded manifest with the local file and offers an
+explicit reload. Chrome's own Reload action remains available for old popups.
+
+The bundled worker probes at install, reload, startup and popup open. For a
+supported Chromium caller, the host saves only a 16-character revision in
+`chrome.probe` or `edge.probe` in app data. Settings reads the timestamp and
+revision while Integrations is open. This is advisory, shared across profiles
+of a browser, and cannot prove that a previously seen extension remains
+enabled. An older, untagged probe still receives an acknowledgement.
+
+On 22 December 2026 two local Full 0.5.1 updates replaced all nine extension
+resources without changing the key or permissions. The guide selected the
+folder in Explorer. Chrome ignored the external navigation request, so the
+Extensions page was opened manually. Reloading the existing card checked in.
+After the second update, Settings showed **Reload Fetchpath in Chrome**.
+The popup's **Reload extension** loaded the new revision and Settings showed
+**Chrome connected**. Reopening the popup confirmed the prompt had cleared.
+A fresh isolated Chromium run acknowledged the automatic probe without
+claiming to be Google Chrome. First-time drag and drop in the personal profile
+and Edge runtime behavior were not tested.
+
 ## Social publications (FP-169 and FP-170, 21 December 2026)
 
 The toolbar recognizes individual Instagram, Facebook, X, TikTok and YouTube

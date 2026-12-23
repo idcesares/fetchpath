@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-function harness() {
+function harness(userAgent = "", userAgentData) {
   const state = {};
+  const events = {};
   const nativeRequests = [];
   let messageListener;
   const noOpEvent = { addListener() {} };
@@ -34,8 +35,9 @@ function harness() {
       },
     },
     runtime: {
-      onInstalled: noOpEvent,
-      onStartup: noOpEvent,
+      getManifest: () => ({ version_name: "0.5.1 + abcdef1234567890" }),
+      onInstalled: { addListener(listener) { events.installed = listener; } },
+      onStartup: { addListener(listener) { events.startup = listener; } },
       onMessage: { addListener(listener) { messageListener = listener; } },
       async sendNativeMessage(host, request) {
         nativeRequests.push({ host, request });
@@ -55,14 +57,71 @@ function harness() {
   const context = vm.createContext({
     URL,
     browser,
+    navigator: { userAgent, userAgentData },
     crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000001" },
     setTimeout() {},
     clearTimeout() {},
   });
   vm.runInContext(readFileSync(new URL("../policy.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../background.js", import.meta.url), "utf8"), context);
-  return { state, nativeRequests, sendMessage: (message, sender) => messageListener(message, sender) };
+  return { state, events, nativeRequests, sendMessage: (message, sender) => messageListener(message, sender) };
 }
+
+test("install, browser startup and popup report only browser family and loaded revision", async () => {
+  for (const browser of ["Chrome", "Edge"]) {
+    const app = harness("private-UA Chrome/150.0 " + (browser === "Edge" ? "Edg/150.0" : ""));
+    app.events.installed();
+    app.events.startup();
+    await app.sendMessage({ type: "probe" }, {});
+    assert.equal(app.nativeRequests.length, 3);
+    for (const { request } of app.nativeRequests) {
+      assert.deepEqual({ ...request }, { type: "probe", schema_version: 1, browser, revision: "abcdef1234567890" });
+    }
+  }
+  const app = harness("Chrome/150.0", { brands: [{ brand: "Microsoft Edge" }] });
+  app.events.installed();
+  assert.equal(app.nativeRequests[0].request.browser, "Edge");
+  const other = harness("Chrome/150.0", { brands: [{ brand: "Chromium" }] });
+  other.events.installed();
+  assert.deepEqual({ ...other.nativeRequests[0].request }, { type: "probe", schema_version: 1 });
+});
+
+test("the popup only reloads changed bundled files after an explicit click", async () => {
+  for (const installed of ["same", "updated", null]) {
+    const nodes = new Map();
+    const document = {
+      getElementById(id) {
+        if (!nodes.has(id)) nodes.set(id, {
+          hidden: true, dataset: {}, classList: { remove() {} }, replaceChildren() {},
+          addEventListener(event, fn) { this[event] = fn; },
+        });
+        return nodes.get(id);
+      },
+    };
+    let reloads = 0;
+    const runtime = {
+      getManifest: () => ({ version_name: "same" }),
+      getURL: (file) => "chrome-extension://test/" + file,
+      sendMessage: async () => ({ connected: true }),
+      reload: () => { reloads++; },
+    };
+    const context = vm.createContext({
+      document, URL, chrome: { runtime, tabs: { query: async () => [] } },
+      fetch: async (url) => ({
+        ok: url === "chrome-extension://test/manifest.json",
+        json: async () => ({ version_name: installed }),
+      }),
+    });
+    vm.runInContext(readFileSync(new URL("../popup.js", import.meta.url), "utf8"), context);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(reloads, 0);
+    assert.equal(document.getElementById("extension-update").hidden, installed !== "updated");
+    if (installed === "updated") {
+      document.getElementById("reload-extension").click();
+      assert.equal(reloads, 1);
+    }
+  }
+});
 
 test("excluded origins never reach native messaging and explicit authenticated sends stay redacted", async () => {
   const app = harness();

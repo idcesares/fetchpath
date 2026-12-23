@@ -91,11 +91,23 @@ function sendToHost(message) {
 
 /** Asks the Fetchpath host whether it is installed and answering. */
 async function probe() {
+  const request = { type: "probe", schema_version: SCHEMA_VERSION };
+  const label = browserApi.runtime.getManifest?.().version_name ?? "";
+  const revision = / [+] ([0-9a-f]{16})$/.exec(label)?.[1];
+  const agent = globalThis.navigator;
+  const brands = agent?.userAgentData?.brands?.map(({ brand }) => brand);
+  const family = brands
+    ? brands.includes("Microsoft Edge") ? "Edge" : brands.includes("Google Chrome") ? "Chrome" : null
+    : /Edg\//.test(agent?.userAgent) ? "Edge" : /Chrome\//.test(agent?.userAgent) ? "Chrome" : null;
+  if (revision && family) {
+    request.browser = family;
+    request.revision = revision;
+  }
   // The first native message after the worker wakes can fail once; a second try
   // tells a real absence from a hiccup.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const response = await sendToHost({ type: "probe", schema_version: SCHEMA_VERSION });
+      const response = await sendToHost(request);
       return { connected: response?.accepted === true, reason: response?.reason ?? null };
     } catch (error) {
       if (attempt >= 1) return { connected: false, reason: "native_host_unavailable" };
@@ -451,8 +463,12 @@ async function sweepStalePending() {
 
 // MV3 context menus persist across service-worker wakes; recreating them at
 // top level would wipe menus mid-interaction and race with onInstalled.
-browserApi.runtime.onInstalled.addListener(() => void createMenus());
-browserApi.runtime.onStartup.addListener(() => void createMenus());
+function initializeBrowser() {
+  void createMenus();
+  if (browserApi.runtime.getManifest?.().version_name) void probe();
+}
+browserApi.runtime.onInstalled.addListener(initializeBrowser);
+browserApi.runtime.onStartup.addListener(initializeBrowser);
 void sweepStalePending().catch(() => {});
 void watchDownloads();
 

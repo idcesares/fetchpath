@@ -790,6 +790,11 @@ fn browser_setup_status(app: AppHandle) -> browser_setup::BrowserSetupStatus {
     browser_setup::status(app.path().resource_dir().ok().as_deref())
 }
 
+#[tauri::command]
+fn browser_connections(app: AppHandle) -> Vec<browser_setup::Connection> {
+    browser_setup::connections(app.path().resource_dir().ok().as_deref())
+}
+
 /// What setup installed, read-only (FP-099). `None` for a copy that setup did
 /// not install, such as a development build. The components are changed by
 /// running Fetchpath setup again, so Settings only says so.
@@ -984,6 +989,7 @@ pub fn run() {
             install_media_tools,
             use_media_tools_dir,
             browser_setup_status,
+            browser_connections,
             installed_components,
             cli_path,
             agent_host_setup,

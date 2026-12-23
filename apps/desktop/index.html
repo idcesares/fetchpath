@@ -562,6 +562,32 @@
           </div>
         </fieldset>
 
+        <fieldset class="settings-group" data-settings-panel="integrations" hidden>
+          <legend>Browser extension</legend>
+          <p id="browser-setup-state" role="status" class="field-note">Checking…</p>
+          <p id="browser-setup-detail" class="hint field-note"></p>
+          <ol id="browser-setup-steps" class="setup-steps" hidden>
+            <li>Choose a browser below. Fetchpath selects the folder in File Explorer.</li>
+            <li>Open <strong>Extensions → Manage extensions</strong> (in Chrome, <code>chrome://extensions</code>) and turn on <strong>Developer mode</strong>.</li>
+            <li>Drag the selected <strong>browser-extension</strong> folder onto that page. Leave the folder in place for updates.</li>
+          </ol>
+          <div class="media-tools-actions">
+            <button id="browser-connect-chrome" class="secondary primary-action" type="button" hidden>Install Chrome extension</button>
+            <button id="browser-connect-edge" class="secondary" type="button" hidden>Set up Edge</button>
+          </div>
+          <details id="browser-manual-details" class="advanced" hidden>
+            <summary>Copy addresses or use Load unpacked</summary>
+            <p class="hint field-note">Open the extensions page, enable Developer mode and choose <strong>Load unpacked</strong>. Paste the folder path into the address bar, press Enter and choose <strong>Select Folder</strong>.</p>
+            <code id="browser-extension-path" class="inline-path"></code>
+            <div class="media-tools-actions">
+              <button id="browser-copy-folder" class="secondary" type="button">Copy folder path</button>
+              <button id="browser-open-folder" class="secondary" type="button">Open extension folder</button>
+              <button id="browser-copy-chrome" class="secondary" type="button">Copy Chrome address</button>
+              <button id="browser-copy-edge" class="secondary" type="button">Copy Edge address</button>
+            </div>
+          </details>
+        </fieldset>
+
         <fieldset class="settings-group" id="setup-checklist-group" data-settings-panel="integrations" hidden>
           <legend>Setup checklist</legend>
           <p class="hint field-note">
@@ -583,31 +609,6 @@
             <button id="media-tools-locate" class="secondary" type="button">I already have them<span aria-hidden="true">…</span></button>
           </div>
           <p id="media-tools-licence" class="hint field-note"></p>
-        </fieldset>
-
-        <fieldset class="settings-group" data-settings-panel="integrations" hidden>
-          <legend>Browser extension</legend>
-          <p id="browser-setup-state" class="field-note">Checking…</p>
-          <p id="browser-setup-detail" class="hint field-note"></p>
-          <ol id="browser-setup-steps" class="setup-steps" hidden>
-            <li>Choose <strong>Connect Chrome</strong> or <strong>Connect Edge</strong> below. The browser opens its extensions page and the folder path is copied.</li>
-            <li>Turn on <strong>Developer mode</strong> and choose <strong>Load unpacked</strong>.</li>
-            <li>In the folder picker, paste the folder into the address bar and choose <strong>Select Folder</strong>: <code id="browser-extension-path" class="inline-path"></code></li>
-            <li>Right-click any download link and choose <strong>Send link to Fetchpath</strong>.</li>
-          </ol>
-          <div class="media-tools-actions">
-            <button id="browser-connect-chrome" class="secondary primary-action" type="button">Connect Chrome</button>
-            <button id="browser-connect-edge" class="secondary primary-action" type="button">Connect Edge</button>
-          </div>
-          <details id="browser-manual-details" class="advanced" hidden>
-            <summary>Manual setup paths</summary>
-            <div class="media-tools-actions">
-              <button id="browser-copy-folder" class="secondary" type="button">Copy folder path</button>
-              <button id="browser-open-folder" class="secondary" type="button">Open extension folder</button>
-              <button id="browser-copy-chrome" class="secondary" type="button">Copy Chrome address</button>
-              <button id="browser-copy-edge" class="secondary" type="button">Copy Edge address</button>
-            </div>
-          </details>
         </fieldset>
 
         <fieldset class="settings-group" id="agents-group" data-settings-panel="automation" hidden>

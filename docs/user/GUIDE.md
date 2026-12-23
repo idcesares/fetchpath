@@ -72,10 +72,10 @@ option, sets the terms for using Fetchpath.
    [Choosing components](#choosing-components). On the same page, an unticked
    box offers to download the video and audio tools from their publishers now;
    it defaults to No, and you can do it later in Settings. If you installed
-   browser integration, you can also choose to open the bundled browser
-   extension folder and see the Chrome or Edge setup steps; that choice
-   defaults to No too, and silent setup skips both. The browser still asks you
-   to load the extension.
+   browser integration, choose **Run Fetchpath and connect my browser** on
+   the finish page to see the Chrome or Edge setup steps. Without the desktop
+   app, Setup offers to open the extension folder instead. Silent setup skips
+   both. You choose whether to load the extension in the browser.
    Fetchpath installs just for you, doesn't ask for administrator rights,
    and goes into `%LOCALAPPDATA%\Fetchpath`. If you install the desktop app
    and your PC doesn't have the Microsoft Edge WebView2 Runtime (almost every
@@ -398,24 +398,21 @@ extension to your browser once:
 The [browser extension privacy page](BROWSER-PRIVACY.md) explains what the
 extension reads, sends to the local app, and keeps on your computer.
 
-1. Open **Settings → Integrations → Browser extension**. It should say Fetchpath is
-   connected to Chrome and Edge.
-2. Choose **Connect Chrome** or **Connect Edge** to open your browser's
-   extensions page and copy the extension folder path (or use **Copy Chrome
-   address** / **Copy Edge address** to open the page manually).
-3. Turn on **Developer mode** (a switch on that page).
-4. Choose **Load unpacked**. In the folder picker, paste the copied folder path
-   into the address bar at the top and press <kbd>Enter</kbd>, then choose
-   **Select Folder**:
+1. Open **Settings → Integrations → Browser extension** and choose
+   **Install Chrome extension** or **Set up Edge**.
+2. In the profile you want, choose **Extensions → Manage extensions** and
+   turn on **Developer mode**. In Chrome, you can also enter `chrome://extensions`.
+3. Drag the **browser-extension** folder selected in File Explorer onto that page.
+   Leave the folder in its original location. If dragging fails, expand **Copy
+   addresses or use Load unpacked** in Settings and follow the folder picker instructions.
+4. Settings confirms the connection automatically. To recheck, click Fetchpath
+   in the browser toolbar. The popup should say **Connected to Fetchpath**.
 
-   ```text
-   %LOCALAPPDATA%\Fetchpath\browser-extension
-   ```
-
-   **Copy folder path** in Settings copies exactly this folder, and
-   **Open extension folder** shows it in File Explorer.
-5. Pin Fetchpath to the toolbar (the puzzle-piece icon, then the pin) and
-   click it. It should say **Connected to Fetchpath**.
+Desktop updates replace the files in the same folder while Browser integration
+is installed. Click Fetchpath in the toolbar and choose **Reload extension**
+when offered, or choose **Reload** on its card in **Manage extensions**.
+A past confirmation in Settings shows
+the last check for that browser on this PC, across profiles.
 
 **Using it:**
 

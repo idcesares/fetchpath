@@ -352,4 +352,21 @@ autoCapture.addEventListener("change", async () => {
   show(enabled ? "Downloads will go to Fetchpath." : "Downloads will stay in the browser.", true);
 });
 
+// getManifest describes the currently loaded worker. The unpacked manifest on
+// disk can be newer after Desktop Setup runs. Reload only on an explicit click.
+async function checkExtensionUpdate() {
+  const loaded = api.runtime.getManifest?.()?.version_name;
+  if (!loaded) return;
+  const response = await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" });
+  if (!response.ok) return;
+  const installed = (await response.json()).version_name;
+  if (!installed || installed === loaded) return;
+  const button = document.getElementById("reload-extension");
+  button.addEventListener("click", () => {
+    if (!pendingPostSend) api.runtime.reload();
+  });
+  document.getElementById("extension-update").hidden = false;
+}
+
+void checkExtensionUpdate().catch(() => {}); // Manage extensions also offers Reload.
 void render();

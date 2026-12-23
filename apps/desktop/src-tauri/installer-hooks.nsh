@@ -275,16 +275,16 @@ FunctionEnd
     MessageBox MB_OK|MB_ICONEXCLAMATION "Fetchpath is installed, but the optional video and audio tools could not be set up. You can retry from Settings."
     fetchpath_media_done:
 
-    ; Chrome and Edge require the person to add an unpacked extension in the
-    ; browser. Opening this folder only starts those steps; it grants no browser
-    ; permission and automatic capture remains off until enabled in the popup.
+    ; Desktop offers guided installation on the finish page. Only a custom
+    ; installation without Desktop needs the folder-only fallback.
     ${If} ${SectionIsSelected} ${SecBrowser}
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Show how to add the optional Fetchpath browser extension to Chrome or Edge?$\r$\n$\r$\nYour browser will ask you to load it. You can also find these steps later in Fetchpath Settings." IDNO fetchpath_browser_done
+    ${AndIfNot} ${SectionIsSelected} ${SecDesktop}
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Show how to add the optional Fetchpath browser extension to Chrome or Edge?$\r$\n$\r$\nYour browser will ask you to load it." IDNO fetchpath_browser_done
       ExecShell "open" "$INSTDIR\browser-extension"
       ${If} ${Errors}
-        DetailPrint "Could not open the browser extension folder. Open it from Fetchpath Settings later."
+        DetailPrint "Could not open $INSTDIR\browser-extension."
       ${EndIf}
-      MessageBox MB_OK|MB_ICONINFORMATION "In Chrome, open chrome://extensions; in Edge, open edge://extensions. Turn on Developer mode, choose Load unpacked, then select the browser-extension folder that Setup opened. To check the connection later, open Fetchpath Settings > Browser extension."
+      MessageBox MB_OK|MB_ICONINFORMATION "In Chrome, open chrome://extensions; in Edge, open edge://extensions. Turn on Developer mode, choose Load unpacked, then select $INSTDIR\browser-extension. Open the Fetchpath toolbar button to check the connection."
     ${EndIf}
     fetchpath_browser_done:
   ${EndIf}

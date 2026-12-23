@@ -5330,6 +5330,46 @@
         "apps/desktop/src/ui/composer.ts",
         "docs/development/MEDIA-INTEGRATION.md"
       ]
+    },
+    {
+      "id": "FP-172",
+      "title": "Guide unpacked Chrome installation and detect native connections across updates",
+      "milestone": "M3",
+      "dependsOn": ["FP-171"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "Cargo.lock",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/build.rs",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "apps/desktop/src-tauri/installer-hooks.nsh",
+        "apps/desktop/src-tauri/src/browser_setup.rs",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
+        "apps/desktop/src-tauri/src/lib.rs",
+        "apps/desktop/src/ui/settings.ts",
+        "apps/desktop/index.html",
+        "apps/desktop/src/styles.css",
+        "extensions/browser/background.js",
+        "extensions/browser/popup.js",
+        "extensions/browser/popup.html",
+        "extensions/browser/test",
+        "tests/installer",
+        "docs/development/BROWSER-CAPTURE.md",
+        "docs/user/BROWSER-PRIVACY.md",
+        "docs/user/GUIDE.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Guide Chrome unpacked setup without store publishing, distinguish a real probe from host registration and refresh the shipped files with desktop upgrades.",
+      "verification": "6 Rust browser tests, 73 Node tests, isolated Chromium startup, connection state checks, independent review and repair recheck passed. Two local updates verified all nine resources and retained permissions. Chrome confirmed the new revision after popup reload. External navigation needed the documented manual route.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/native-host.integration.test.mjs",
+        "tests/installer/browser-choice.test.mjs"
+      ]
     }
   ]
 }
