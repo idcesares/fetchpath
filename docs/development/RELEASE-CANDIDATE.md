@@ -1,5 +1,13 @@
 # Release record
 
+## 0.5.3 (FP-174)
+
+Windows x64 candidate combining the [browser integration](BROWSER-CAPTURE.md)
+and [media diagnostics](MEDIA-INTEGRATION.md) changes from FP-169 through
+FP-173 with the 0.5.2 dependency updates. The installer remains unsigned.
+Publication requires passing Windows and Linux checks, installer validation
+and verification of the downloadable installer and SHA-256 file.
+
 ## 0.5.2 (FP-168)
 
 **Published 21 December 2026** as [v0.5.2](https://github.com/idcesares/fetchpath/releases/tag/v0.5.2)

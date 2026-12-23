@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.3 (23 December 2026)
+
+### Browser downloads
+
+- Set up the unpacked Chrome extension from Fetchpath settings. Check the
+  connection there and reload the extension after a desktop update.
+- Optionally send eligible downloads to Fetchpath automatically. Chrome keeps
+  the original paused while Fetchpath works and can resume it if Fetchpath
+  is unavailable or the transfer fails. Keep one download, specific file
+  types or an entire site in the browser.
+
+### Social posts and media
+
+- Choose loaded photos and videos from supported posts, including mixed
+  Instagram carousels. Fetchpath keeps the selected slide and checks the
+  image format before naming Instagram photos.
+- See clearer explanations when a media provider requires verification.
+  Fetchpath discards outdated inspection results when you change the link.
+  YouTube account credentials stay out of the media helper.
+
 ## 0.5.2 (21 December 2026)
 
 ### Maintenance

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-21",
+  "updated": "2026-12-23",
   "tasks": [
     {
       "id": "FP-001",
@@ -5440,6 +5440,43 @@
         "crates/fetchpath-browser-inbox/src/lib.rs",
         "crates/fetchpath-session/tests/policy.rs",
         "crates/fetchpath-protocol/tests/protocol.rs"
+      ]
+    },
+    {
+      "id": "FP-174",
+      "title": "Release Fetchpath 0.5.3 with browser routing and social media fixes",
+      "milestone": "M23",
+      "dependsOn": [
+        "FP-168",
+        "FP-173"
+      ],
+      "status": "in_progress",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "standard",
+      "files": [
+        "Cargo.lock",
+        "apps/cli/Cargo.toml",
+        "apps/desktop/package.json",
+        "apps/desktop/src-tauri/Cargo.toml",
+        "apps/desktop/src-tauri/tauri.conf.json",
+        "extensions/browser/manifest.chromium.json",
+        "extensions/browser/manifest.firefox.json",
+        "CHANGELOG.md",
+        "PROJECT.md",
+        "docs/development/README.md",
+        "docs/development/RELEASE-CANDIDATE.md",
+        "docs/tasks/backlog.json"
+      ],
+      "acceptanceIds": [
+        "A07",
+        "A09",
+        "A12"
+      ],
+      "acceptance": "Integrate the browser work with 0.5.2, verify the Windows installer and upgrade, merge after CI and publish and verify both assets.",
+      "verification": "Pending",
+      "evidence": [
+        "docs/development/RELEASE-CANDIDATE.md"
       ]
     }
   ]
