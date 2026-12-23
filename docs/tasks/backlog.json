@@ -5460,6 +5460,7 @@
         "apps/desktop/package.json",
         "apps/desktop/src-tauri/Cargo.toml",
         "apps/desktop/src-tauri/tauri.conf.json",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
         "extensions/browser/manifest.chromium.json",
         "extensions/browser/manifest.firefox.json",
         "CHANGELOG.md",

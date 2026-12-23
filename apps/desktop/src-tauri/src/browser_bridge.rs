@@ -60,13 +60,12 @@ pub fn run_native_host() {
                 browser,
                 revision,
             }) if schema_version == SCHEMA_VERSION => {
-                if let (Some(browser), Some(revision)) = (browser, revision) {
-                    if args
+                if let (Some(browser), Some(revision)) = (browser, revision)
+                    && args
                         .iter()
                         .any(|arg| arg == &format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/"))
-                    {
-                        crate::browser_setup::record_probe(&browser, &revision);
-                    }
+                {
+                    crate::browser_setup::record_probe(&browser, &revision);
                 }
                 accepted(None, false, "probe_ack")
             }
