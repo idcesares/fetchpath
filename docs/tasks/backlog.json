@@ -5370,6 +5370,41 @@
         "extensions/browser/test/native-host.integration.test.mjs",
         "tests/installer/browser-choice.test.mjs"
       ]
+    },
+    {
+      "id": "FP-173",
+      "title": "Pause browser downloads during automatic handoff and recover failed transfers",
+      "milestone": "M3",
+      "dependsOn": ["FP-172"],
+      "status": "done",
+      "owner": "lead",
+      "priority": "P1",
+      "review": "strong",
+      "files": [
+        "extensions/browser",
+        "apps/desktop/src-tauri/src/browser_bridge.rs",
+        "crates/fetchpath-browser-inbox/Cargo.toml",
+        "crates/fetchpath-browser-inbox/src/lib.rs",
+        "crates/fetchpath-protocol",
+        "crates/fetchpath-session/src/engine.rs",
+        "crates/fetchpath-session/src/policy.rs",
+        "crates/fetchpath-session/tests/policy.rs",
+        "docs/architecture/JOB-CONTRACT.md",
+        "docs/development/BROWSER-CAPTURE.md",
+        "docs/user/GUIDE.md",
+        "docs/user/BROWSER-PRIVACY.md"
+      ],
+      "acceptanceIds": ["A07", "A08"],
+      "acceptance": "Opt-in automatic routing with one-download bypass and site/file exclusions. Resume Chrome's original on unavailable host or exhausted transfer failure. Test on a local fixture and real Chrome.",
+      "verification": "Browser, native host, inbox, protocol, session policy and desktop checks passed. Independent review findings addressed. Local Windows update and seven byte-for-byte file checks in Chrome covered success, host outage, HTTP 403, POST, one-time bypass, recovery and a filename exception.",
+      "evidence": [
+        "docs/development/BROWSER-CAPTURE.md",
+        "extensions/browser/test/background.test.mjs",
+        "extensions/browser/test/native-host.integration.test.mjs",
+        "crates/fetchpath-browser-inbox/src/lib.rs",
+        "crates/fetchpath-session/tests/policy.rs",
+        "crates/fetchpath-protocol/tests/protocol.rs"
+      ]
     }
   ]
 }

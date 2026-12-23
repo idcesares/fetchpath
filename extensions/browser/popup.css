@@ -40,6 +40,10 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .post-head h2 { margin: 0 auto 0 0; }
 .secondary { background: transparent; color: var(--fp-text); border-color: var(--fp-line-strong); }
 .secondary:hover:not(:disabled) { background: var(--fp-surface-inset); }
+#routing summary { cursor: pointer; margin: var(--fp-space-3) 0; font-weight: var(--fp-weight-strong); }
+.file-rules { display: flex; gap: var(--fp-space-2); margin-top: var(--fp-space-2); }
+.file-rules input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--fp-line-strong); border-radius: var(--fp-radius-md); background: var(--fp-surface-inset); color: inherit; font: inherit; }
+.file-rules button { width: auto; padding-inline: var(--fp-space-3); }
 .post-head button { width: auto; min-height: 30px; font-size: var(--fp-text-sm); }
 #post-items { max-height: 172px; overflow: auto; margin-bottom: var(--fp-space-2); }
 #post-items label { padding: 6px; border-bottom: 1px solid var(--fp-line); cursor: pointer; }

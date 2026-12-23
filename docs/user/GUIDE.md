@@ -476,10 +476,25 @@ website. The extension does not run in private windows. (Video pages are handed 
 [extension privacy](BROWSER-PRIVACY.md).
 
 **Automatic mode.** In the toolbar popup, turn on **Send downloads to Fetchpath
-automatically** and allow the download permission the browser asks for. From then on,
-downloads you start in the browser go to Fetchpath instead. If the native host
-refuses a handoff, the extension tries to restart the browser download. It's
-off until you turn it on.
+automatically** and allow the download and request permissions. Fetchpath
+becomes the default for eligible HTTP and HTTPS file downloads in this profile.
+Form submissions, private windows, unverified requests and files Chrome
+finishes before they can be paused stay in the browser.
+
+- Choose **Keep next download in browser** for a one-time exception. It expires
+  after two minutes. Use **File types to keep in the browser** to save a list
+  such as `pdf, zip, tar.gz`. Clear the list and save to remove the exceptions.
+  You can also turn off **Allow Fetchpath on** for the current website.
+- Chrome keeps the original paused while Fetchpath works, including retries.
+  When Fetchpath succeeds, the extension clears that paused copy. If the host
+  is unavailable before handoff, refuses the request or reports a final transfer
+  failure, the extension tries to resume the original. The site must still
+  allow the download to continue.
+- Cancelling a job, a required review or a checksum failure does not start
+  a browser retry. If contact is lost after submission, the extension waits
+  for the result to avoid a duplicate. Reopen Fetchpath to restore contact.
+  Manage active jobs in Fetchpath. If you resume or cancel the original in
+  Chrome, the extension also asks Fetchpath to stop that transfer.
 
 **Why "Developer mode"?** The extension isn't listed in the Chrome Web Store
 or Edge Add-ons yet, so the browser treats it as an extension you added

@@ -265,6 +265,36 @@ pub fn attach_or_launch(
     }
 }
 
+/// Check or release a single automatic capture without exposing queue details.
+pub fn browser_capture_status(home: &EngineHome, capture_id: &str, cancel: bool) -> Option<String> {
+    let name = endpoint::read(&home.endpoint_path()).ok()?;
+    let secret = EngineSecret::load(&home.secret_path()).ok()?;
+    let pipe = PipeClient::connect_as(
+        &name,
+        &secret,
+        Limits::default(),
+        Duration::from_secs(1),
+        &crate::principal::Principal::Browser,
+    )
+    .ok()?;
+    let capture_id = capture_id.to_owned();
+    let command = if cancel {
+        Command::CancelBrowserCapture { capture_id }
+    } else {
+        Command::BrowserCaptureStatus { capture_id }
+    };
+    match pipe
+        .call(
+            &CommandEnvelope::new(ClientId::random(), command),
+            Duration::from_secs(2),
+        )
+        .ok()?
+    {
+        crate::message::CommandResult::BrowserCaptureStatus { disposition } => Some(disposition),
+        _ => None,
+    }
+}
+
 /// What [`nudge_for_browser`] achieved. The capture is safe in the inbox in
 /// every case; this only says how soon it reaches the queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

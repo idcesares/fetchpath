@@ -55,6 +55,8 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "GetSettings",
     "TakeLinkReviews",
     "TakeBrowserCaptures",
+    "BrowserCaptureStatus",
+    "CancelBrowserCapture",
     "UpdateSettings",
     "OfferFile",
     "ListInbox",

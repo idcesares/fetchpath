@@ -79,6 +79,14 @@ test("native host durably accepts, deduplicates, redacts, and rejects unsupporte
       user_initiated: true,
     };
     const accepted = await invokeHost(host, request, dataDir);
+    const absent = { type: "capture_status", schema_version: 1, capture_id: randomUUID(), resolve_missing: true };
+    const returned = await invokeHost(host, absent, dataDir);
+    assert.equal(returned.type, "resume");
+    assert.equal(returned.capture_id, absent.capture_id);
+    assert.equal((await invokeHost(host, { ...request, capture_id: absent.capture_id }, dataDir)).accepted, false);
+    const unavailable = await invokeHost(host, { ...request, type: "automatic", capture_id: randomUUID() }, dataDir);
+    assert.equal(unavailable.reason, "bridge.engine_unavailable");
+    await assert.rejects(readFile(join(dataDir, "browser-inbox", unavailable.capture_id + ".json")), { code: "ENOENT" });
     assert.equal(accepted.accepted, true);
     assert.equal(accepted.deduplicated, false);
     const duplicate = await invokeHost(host, request, dataDir);

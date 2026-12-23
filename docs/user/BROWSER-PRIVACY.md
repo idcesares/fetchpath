@@ -50,10 +50,14 @@ Windows computer.
   extension's site access in your browser's extension settings.
 - The extension does not run in private (InPrivate, Incognito) windows.
 - **Send downloads to Fetchpath automatically** is off until you turn it on.
-  Turning it on asks for download access. For a
-  browser download it can handle, the extension sends its address and
-  applicable cookies to the native host. If the native host refuses the
-  handoff, the extension tries to start the browser download again.
+  Turning it on in Chrome asks for download and web request access. The
+  extension matches recent response addresses and request methods in memory
+  to avoid replaying a form submission. It does not request headers or bodies
+  for this check. Only eligible downloads send an address and applicable
+  cookies to Fetchpath. The extension keeps the original paused until it
+  knows the result and tries to resume it on handoff or transfer failure.
+  It keeps local routing IDs, start time and handoff state until settlement,
+  plus your file type exceptions. The one-time bypass expires in two minutes.
 - The extension keeps your blocked sites, automatic-mode choice, and up to
   100 recent handoff results in browser-local storage. Each result includes a
   URL with its query and fragment removed, but its path remains and may still

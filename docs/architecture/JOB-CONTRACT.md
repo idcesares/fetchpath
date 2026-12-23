@@ -395,6 +395,12 @@ process. Source: `crates/fetchpath-protocol/src/command.rs`.
   host sends it after each accepted capture, or starts an engine, which takes
   the inbox in before it serves; an engine that does not know it answers
   `contract.unknown_command` and takes the inbox in at its next tick.
+- **`BrowserCaptureStatus`** (FP-173) queries one automatic capture UUID.
+  It returns only a routing disposition, never a snapshot, link, job ID or
+  credentials. **`CancelBrowserCapture`** is a ledgered request to stop the
+  job for that automatic receipt if its credential reference still matches.
+  It returns `stopping`. The extension checks status again for completion.
+  Both commands are limited to the browser and user principals.
 
 ### D3 · An agent reads its own access (FP-065, 27 September 2026)
 

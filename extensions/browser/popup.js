@@ -21,6 +21,10 @@ const pickItem = document.getElementById("pick-item");
 const copyPost = document.getElementById("copy-post");
 const sessionOption = document.getElementById("session-option");
 const useSession = document.getElementById("use-session");
+const routing = document.getElementById("routing");
+const bypass = document.getElementById("bypass-next");
+const fileTypes = document.getElementById("skip-extensions");
+const rulesFeedback = document.getElementById("rules-feedback");
 const sessionHelp = document.getElementById("session-help");
 
 const REASONS = {
@@ -250,14 +254,19 @@ async function render() {
       : "On by default. What you send includes your cookies for its website, so signed-in downloads work. Turn off to block Fetchpath on this website.";
   }
   autoCapture.checked = state?.autoCapture === true;
+  routing.hidden = !autoCapture.checked;
+  fileTypes.value = (state?.skipExtensions ?? []).join(", ");
+  renderBypass(state?.bypassNext === true);
 
-  const events = (state?.events ?? []).filter((event) => event.redactedUrl).slice(-5).reverse();
+  const events = (state?.events ?? []).filter((event) => event.redactedUrl || event.reason === "browser_resumed").slice(-5).reverse();
   recentSection.hidden = events.length === 0;
   recent.replaceChildren(
     ...events.map((event) => {
       const item = document.createElement("li");
-      item.textContent = `${event.accepted ? "✓" : "✕"} ${event.redactedUrl}`;
-      item.title = event.redactedUrl;
+      item.textContent = event.reason === "browser_resumed"
+        ? "↩ Download resumed in the browser"
+        : `${event.accepted ? "✓" : "✕"} ${event.redactedUrl}`;
+      item.title = event.redactedUrl ?? "";
       return item;
     }),
   );
@@ -323,6 +332,22 @@ siteCookies.addEventListener("change", async () => {
   );
 });
 
+function renderBypass(armed) {
+  bypass.dataset.armed = String(armed);
+  bypass.textContent = armed ? "Undo next download bypass (2 min)" : "Keep next download in browser";
+}
+
+bypass.addEventListener("click", async () => {
+  const enabled = bypass.dataset.armed !== "true";
+  if (await api.runtime.sendMessage({ type: "set_bypass_next", enabled })) renderBypass(enabled);
+});
+
+document.getElementById("save-extensions").addEventListener("click", async () => {
+  const result = await api.runtime.sendMessage({ type: "set_skip_extensions", value: fileTypes.value });
+  if (result?.saved) fileTypes.value = result.extensions.join(", ");
+  rulesFeedback.textContent = result?.saved ? "File types saved." : "Enter up to 100 file extensions, without paths.";
+});
+
 autoCapture.addEventListener("change", async () => {
   if (autoCapture.checked) {
     // Chrome's permission prompt can close the popup before set_auto_capture
@@ -331,14 +356,14 @@ autoCapture.addEventListener("change", async () => {
     const pendingWrite = pendingStorage().set({ pendingAutoCapture: { at: Date.now() } });
     const granted = await api.permissions
       .request({
-        permissions: ["downloads"],
+        permissions: ["downloads", "webRequest"],
       })
       .catch(() => false);
     await pendingWrite.catch(() => {});
     if (!granted) {
       await pendingStorage().remove("pendingAutoCapture").catch(() => {});
       autoCapture.checked = false;
-      show("Automatic sending needs permission to watch downloads in this browser.", false);
+      show("Automatic sending needs download access and permission to check the request method.", false);
       return;
     }
   }

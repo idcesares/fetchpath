@@ -200,6 +200,14 @@ pub enum Command {
     /// rather than at the next tick (FP-056). Idempotent; the inbox stays the
     /// durable handoff. The browser host and the person only.
     TakeBrowserCaptures,
+    /// Stop an automatic capture whose browser original was resumed or cancelled.
+    CancelBrowserCapture {
+        capture_id: String,
+    },
+    /// Only the routing disposition for a browser-issued capture UUID.
+    BrowserCaptureStatus {
+        capture_id: String,
+    },
     UpdateSettings {
         settings: EngineSettings,
     },
@@ -389,6 +397,8 @@ impl Command {
             Self::History { .. } => "History",
             Self::GetSettings => "GetSettings",
             Self::TakeLinkReviews => "TakeLinkReviews",
+            Self::CancelBrowserCapture { .. } => "CancelBrowserCapture",
+            Self::BrowserCaptureStatus { .. } => "BrowserCaptureStatus",
             Self::TakeBrowserCaptures => "TakeBrowserCaptures",
             Self::UpdateSettings { .. } => "UpdateSettings",
             Self::OfferFile { .. } => "OfferFile",
@@ -439,6 +449,7 @@ impl Command {
             Self::ListJobs { .. }
                 | Self::ListInbox
                 | Self::TakeLinkReviews
+                | Self::BrowserCaptureStatus { .. }
                 | Self::TakeBrowserCaptures
                 | Self::GetJob { .. }
                 | Self::JobDetails { .. }

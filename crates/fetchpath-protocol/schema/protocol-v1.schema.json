@@ -882,6 +882,40 @@
           "type": "object"
         },
         {
+          "description": "Stop an automatic capture whose browser original was resumed or cancelled.",
+          "properties": {
+            "capture_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "CancelBrowserCapture",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "capture_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only the routing disposition for a browser-issued capture UUID.",
+          "properties": {
+            "capture_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "BrowserCaptureStatus",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "capture_id"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "settings": {
               "$ref": "#/$defs/EngineSettings"
@@ -2072,6 +2106,23 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No job details, file names, links or failure messages are returned.",
+          "properties": {
+            "disposition": {
+              "type": "string"
+            },
+            "type": {
+              "const": "BrowserCaptureStatus",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "disposition"
           ],
           "type": "object"
         },

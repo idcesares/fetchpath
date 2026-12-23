@@ -586,8 +586,23 @@ fn only_the_person_approves_denies_or_changes_access_and_settings() {
     );
 
     // The browser host may add downloads and have its inbox taken in
-    // (FP-056), and nothing else.
+    // (FP-056), and query only a browser capture disposition.
     let browser = InProcessClient::manual(Arc::clone(&s.engine)).with_principal(Principal::Browser);
+    let check = Command::BrowserCaptureStatus {
+        capture_id: "4430cd29-84d6-47ce-ae88-6f3ed40989cf".into(),
+    };
+    assert_eq!(
+        send(&browser, check.clone()).unwrap(),
+        CommandResult::BrowserCaptureStatus {
+            disposition: "pending".into()
+        }
+    );
+    assert_eq!(code(send(&s.agent, check)), "policy.not_permitted");
+    let stop = Command::CancelBrowserCapture {
+        capture_id: "4430cd29-84d6-47ce-ae88-6f3ed40989cf".into(),
+    };
+    assert!(send(&browser, stop.clone()).is_err());
+    assert_eq!(code(send(&s.agent, stop)), "policy.not_permitted");
     let captured = job(send(&browser, later(&s.outside.join("captured.bin"))).unwrap());
     assert_eq!(captured.principal, Principal::Browser);
     assert_eq!(captured.state, JobState::Queued);

@@ -56,7 +56,19 @@
       <input id="auto-capture" type="checkbox" />
       <span>Send downloads to Fetchpath automatically</span>
     </label>
-    <p class="help">When on, downloads you start in this browser go to Fetchpath instead. If Fetchpath can't take one, the browser downloads it as usual.</p>
+    <p class="help">Fetchpath pauses eligible downloads here while it works. If it can’t take one or the transfer fails, the browser tries to resume it.</p>
+    <div id="routing" hidden>
+      <button type="button" class="secondary" id="bypass-next">Keep next download in browser</button>
+      <details>
+        <summary>File types to keep in the browser</summary>
+        <label class="help" for="skip-extensions">Separate extensions with commas, for example pdf, zip, tar.gz</label>
+        <div class="file-rules">
+          <input id="skip-extensions" type="text" maxlength="500" spellcheck="false" autocomplete="off" />
+          <button type="button" id="save-extensions">Save</button>
+        </div>
+        <p class="help" id="rules-feedback" role="status"></p>
+      </details>
+    </div>
 
     <section id="recent-section" hidden>
       <h2>Recently sent</h2>

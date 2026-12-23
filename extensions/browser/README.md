@@ -1,6 +1,6 @@
 # Fetchpath browser extension
 
-This is the production browser-control surface for FP-013. It offers an explicit **Send link to Fetchpath** context-menu action. Automatic capture is separate and off until the person enables it in the popup; then the extension watches browser downloads, hands supported ones to the native host, and tries to restart a browser download if the native host refuses it. Unsupported URLs, denied site permissions, and excluded origins remain in the browser.
+The browser extension offers an explicit **Send link to Fetchpath** context-menu action. Once enabled in the popup, automatic capture pauses eligible originals until Fetchpath reports the outcome. A rejected handoff or a final transfer failure returns the original to Chrome. Unsupported requests, blocked sites, file exclusions and a one-time bypass stay in the browser.
 
 Manual sends (**Send link**, **Send page**, **Send video**, and the popup button) send immediately with the applicable cookies, unless the origin is blocked in the popup. Cookies are filtered to RFC 6265 scope and sent only through native messaging; they are left out when the browser withholds site access. The Windows host independently validates their domain/path/secure scope, protects the source URL, referrer, and cookie records with current-user DPAPI, commits a durable idempotent inbox record, and only then acknowledges. Routine extension events and inbox JSON contain a query-free, credential-free URL and cookie count, never cookie names, values, or signed query values.
 
@@ -23,8 +23,10 @@ settings and recent redacted results; `activeTab` lets the popup use the page
 the person opened it on. `scripting` runs the on-demand top-frame post picker
 for recognized publications (FP-169). The picker returns loaded file choices
 to the popup and routes selections through the embedded-media cookie policy.
-`downloads` is optional: automatic capture
-requests it only when turned on and revokes it when turned off.
+Chrome requests optional `downloads` and `webRequest` access when automatic
+capture is turned on. It matches recent GET responses locally without asking
+for request headers or bodies. Turning automatic capture off releases the
+permissions once pending handoffs settle.
 
 Run the policy and native tests from the repository root:
 
