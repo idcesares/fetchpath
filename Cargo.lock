@@ -1710,7 +1710,7 @@ dependencies = [
  "fetchpath-protocol",
  "fetchpath-relay",
  "fetchpath-session",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -1819,7 +1819,7 @@ dependencies = [
  "curve25519-dalek",
  "ed25519-dalek",
  "fetchpath-cache",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hkdf",
  "hmac",
  "secret-service",
@@ -1852,7 +1852,7 @@ dependencies = [
 name = "fetchpath-protocol"
 version = "0.1.0"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hmac",
  "libc",
  "schemars 1.2.3",
@@ -1883,7 +1883,7 @@ dependencies = [
 name = "fetchpath-relay"
 version = "0.1.0"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hmac",
  "httparse",
  "instant-acme",
@@ -1908,7 +1908,7 @@ dependencies = [
  "fetchpath-protocol",
  "fetchpath-providers",
  "fetchpath-torrent",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hkdf",
  "libc",
  "rcgen",
@@ -6953,7 +6953,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
