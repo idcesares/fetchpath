@@ -1729,7 +1729,7 @@ dependencies = [
  "toml_edit",
  "unicode-width",
  "url",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -1743,7 +1743,7 @@ dependencies = [
  "tempfile",
  "url",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1780,7 +1780,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1824,7 +1824,7 @@ dependencies = [
  "hmac",
  "secret-service",
  "sha2 0.11.3",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -1861,7 +1861,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -1925,7 +1925,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -1934,7 +1934,7 @@ name = "fetchpath-storage"
 version = "0.1.0"
 dependencies = [
  "sha2 0.10.9",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1949,7 +1949,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
