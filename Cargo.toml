@@ -22,7 +22,7 @@ tempfile = "3.23.0"
 tokio = { version = "1.48.0", default-features = false }
 url = "2.5.8"
 uuid = { version = "1.18.1", features = ["v4"] }
-windows-sys = "0.61.2"
+windows-sys = "0.101.0"
 zeroize = "1.9.0"
 
 # Hashing hot loops dominate verified-chunk reuse; keep them optimized in dev/test builds.
