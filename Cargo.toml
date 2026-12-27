@@ -9,7 +9,7 @@ rust-version = "1.98"
 
 [workspace.dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
-getrandom = "0.3.4"
+getrandom = "0.4.4"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 qrcode = { version = "=0.15.0", default-features = false }
